@@ -77,7 +77,8 @@ struct AyuGramAssistantProvider {
         AyuGramAssistantProvider(id: "pollinations", title: "Pollinations", endpoint: "https://text.pollinations.ai/openai", model: "openai", keyHint: "", needsKey: false),
         AyuGramAssistantProvider(id: "groq", title: "Groq", endpoint: "https://api.groq.com/openai/v1/chat/completions", model: "llama-3.3-70b-versatile", keyHint: "gsk_...", needsKey: true),
         AyuGramAssistantProvider(id: "gemini", title: "Google Gemini", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", model: "gemini-flash-latest", keyHint: "AIza...", needsKey: true),
-        AyuGramAssistantProvider(id: "openrouter", title: "OpenRouter", endpoint: "https://openrouter.ai/api/v1/chat/completions", model: "meta-llama/llama-3.3-70b-instruct:free", keyHint: "sk-or-...", needsKey: true)
+        AyuGramAssistantProvider(id: "openrouter", title: "OpenRouter", endpoint: "https://openrouter.ai/api/v1/chat/completions", model: "meta-llama/llama-3.3-70b-instruct:free", keyHint: "sk-or-...", needsKey: true),
+        AyuGramAssistantProvider(id: "deepseek", title: "DeepSeek", endpoint: "https://api.deepseek.com/chat/completions", model: "deepseek-flash", keyHint: "sk-...", needsKey: true)
     ]
 }
 
@@ -461,6 +462,330 @@ private func ayuGramAssistantPostCounted(config: AyuGramAssistantConfig, url: UR
     }).resume()
 }
 
+final class AyuGramAssistantHandle {
+    private let lock = NSLock()
+    private var cancelBlock: (() -> Void)?
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.cancelled
+    }
+
+    func attach(_ block: @escaping () -> Void) {
+        self.lock.lock()
+        if self.cancelled {
+            self.lock.unlock()
+            block()
+            return
+        }
+        self.cancelBlock = block
+        self.lock.unlock()
+    }
+
+    func cancel() {
+        self.lock.lock()
+        let wasCancelled = self.cancelled
+        self.cancelled = true
+        let block = self.cancelBlock
+        self.cancelBlock = nil
+        self.lock.unlock()
+        if !wasCancelled {
+            block?()
+        }
+    }
+}
+
+private final class AyuGramAssistantStreamOperation: NSObject, URLSessionDataDelegate {
+    private let config: AyuGramAssistantConfig
+    private let url: URL
+    private let body: [String: Any]
+    private let timeout: Double
+    private let locale: String
+    private let model: String
+    private let onUpdate: ((String) -> Void)?
+    private let completion: (String?, String?, Int?, Bool, String?) -> Void
+
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var buffer = Data()
+    private var text = ""
+    private var tokens: Int?
+    private var httpResponse: HTTPURLResponse?
+    private var sawStream = false
+    private var apiError: String?
+    private var servedModel: String?
+    private var ended = false
+    private let cancelLock = NSLock()
+    private var cancelled = false
+
+    init(config: AyuGramAssistantConfig, url: URL, body: [String: Any], timeout: Double, locale: String, model: String, onUpdate: ((String) -> Void)?, completion: @escaping (String?, String?, Int?, Bool, String?) -> Void) {
+        self.config = config
+        self.url = url
+        self.body = body
+        self.timeout = timeout
+        self.locale = locale
+        self.model = model
+        self.onUpdate = onUpdate
+        self.completion = completion
+        super.init()
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        if !config.key.isEmpty {
+            request.setValue("Bearer " + config.key, forHTTPHeaderField: "Authorization")
+            if config.provider.id == "gemini" {
+                request.setValue(config.key, forHTTPHeaderField: "x-goog-api-key")
+            }
+        }
+        var payload = body
+        payload["model"] = model
+        payload["stream"] = true
+        if config.provider.id == "deepseek" || config.provider.id == "groq" {
+            payload["stream_options"] = ["include_usage": true]
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = timeout
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        self.session = session
+        let task = session.dataTask(with: request)
+        self.task = task
+        task.resume()
+    }
+
+    func cancel() {
+        self.cancelLock.lock()
+        self.cancelled = true
+        self.cancelLock.unlock()
+        self.task?.cancel()
+    }
+
+    private var isCancelled: Bool {
+        self.cancelLock.lock()
+        defer { self.cancelLock.unlock() }
+        return self.cancelled
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.httpResponse = response as? HTTPURLResponse
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        self.buffer.append(data)
+        while let range = self.nextEventRange() {
+            let eventData = self.buffer.subdata(in: range)
+            self.buffer = Data(self.buffer[range.upperBound...])
+            self.consume(event: eventData)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        self.finish(error: error)
+    }
+
+    private func nextEventRange() -> Range<Int>? {
+        let lf = self.buffer.range(of: Data([0x0A, 0x0A]))
+        let crlf = self.buffer.range(of: Data([0x0D, 0x0A, 0x0D, 0x0A]))
+        switch (lf, crlf) {
+        case let (lf?, crlf?):
+            return lf.lowerBound <= crlf.lowerBound ? lf : crlf
+        case let (lf?, nil):
+            return lf
+        case let (nil, crlf?):
+            return crlf
+        default:
+            return nil
+        }
+    }
+
+    private func consume(event: Data) {
+        guard let raw = String(data: event, encoding: .utf8) else {
+            return
+        }
+        var values: [String] = []
+        for line in raw.components(separatedBy: "\n") {
+            let clean = line.hasSuffix("\r") ? String(line.dropLast()) : line
+            guard clean.hasPrefix("data:") else {
+                continue
+            }
+            let value = String(clean.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty {
+                values.append(value)
+            }
+        }
+        guard !values.isEmpty else {
+            return
+        }
+        self.sawStream = true
+        if self.apply(payload: values.joined(separator: "\n")) {
+            return
+        }
+        if values.count > 1 {
+            for value in values {
+                _ = self.apply(payload: value)
+            }
+        }
+    }
+
+    @discardableResult
+    private func apply(payload: String) -> Bool {
+        if payload == "[DONE]" {
+            return true
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else {
+            return false
+        }
+        if let model = object["model"] as? String, !model.isEmpty {
+            self.servedModel = model
+        }
+        if let usage = object["usage"] as? [String: Any] {
+            if let total = (usage["total_tokens"] as? NSNumber)?.intValue, total > 0 {
+                self.tokens = total
+            } else {
+                let sum = ((usage["prompt_tokens"] as? NSNumber)?.intValue ?? 0) + ((usage["completion_tokens"] as? NSNumber)?.intValue ?? 0)
+                if sum > 0 {
+                    self.tokens = sum
+                }
+            }
+        }
+        if let error = object["error"] as? [String: Any], let message = error["message"] as? String {
+            self.apiError = message
+            return true
+        }
+        guard let choices = object["choices"] as? [[String: Any]], let choice = choices.first else {
+            return true
+        }
+        var piece: String?
+        if let delta = choice["delta"] as? [String: Any] {
+            if let content = delta["content"] as? String, !content.isEmpty {
+                piece = content
+            }
+        } else if let message = choice["message"] as? [String: Any], let content = message["content"] as? String, !content.isEmpty {
+            piece = content
+        }
+        guard let piece else {
+            return true
+        }
+        self.text += piece
+        let value = self.text
+        DispatchQueue.main.async {
+            self.onUpdate?(value)
+        }
+        return true
+    }
+
+    private func consumeWholeBody() {
+        guard !self.buffer.isEmpty else {
+            return
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: self.buffer) as? [String: Any] else {
+            if (self.httpResponse?.statusCode ?? 0) == 200, let raw = String(data: self.buffer, encoding: .utf8) {
+                let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    self.text = value
+                }
+            }
+            return
+        }
+        if let model = object["model"] as? String, !model.isEmpty {
+            self.servedModel = model
+        }
+        if let usage = object["usage"] as? [String: Any] {
+            if let total = (usage["total_tokens"] as? NSNumber)?.intValue, total > 0 {
+                self.tokens = total
+            } else {
+                let sum = ((usage["prompt_tokens"] as? NSNumber)?.intValue ?? 0) + ((usage["completion_tokens"] as? NSNumber)?.intValue ?? 0)
+                if sum > 0 {
+                    self.tokens = sum
+                }
+            }
+        }
+        if let choices = object["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any], let content = message["content"] as? String {
+            self.text = content
+        }
+    }
+
+    private func finish(error: Error?) {
+        if self.ended {
+            return
+        }
+        self.ended = true
+
+        if !self.buffer.isEmpty {
+            self.consume(event: self.buffer)
+        }
+        if !self.sawStream {
+            self.consumeWholeBody()
+        }
+
+        let cancelled = self.isCancelled
+        let status = self.httpResponse?.statusCode ?? 0
+        let resultText = self.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokens = self.tokens
+        var failure: String?
+        var retryable = false
+
+        if resultText.isEmpty && !cancelled {
+            if let apiError = self.apiError {
+                failure = apiError
+            } else {
+                failure = ayuGramAssistantFailure(data: self.sawStream ? nil : self.buffer, response: self.httpResponse, error: error, locale: self.locale)
+            }
+            retryable = error != nil || [404, 408, 429, 500, 502, 503, 504].contains(status)
+        }
+
+        self.session?.invalidateAndCancel()
+        self.session = nil
+        self.task = nil
+
+        let finalText: String? = resultText.isEmpty ? nil : resultText
+        let finalFailure: String? = finalText == nil ? failure : nil
+        let served = self.servedModel
+        DispatchQueue.main.async {
+            self.completion(finalText, finalFailure, tokens, retryable, served)
+        }
+    }
+}
+
+private func ayuGramAssistantStreamCounted(config: AyuGramAssistantConfig, url: URL, body: [String: Any], timeout: Double, locale: String, models: [String], handle: AyuGramAssistantHandle, onUpdate: ((String) -> Void)?, completion: @escaping (String?, String?, Int?) -> Void) {
+    guard let model = models.first else {
+        DispatchQueue.main.async {
+            completion(nil, i18n("Ayu.AIError", locale), nil)
+        }
+        return
+    }
+    guard !handle.isCancelled else {
+        DispatchQueue.main.async {
+            completion(nil, nil, nil)
+        }
+        return
+    }
+    let operation = AyuGramAssistantStreamOperation(config: config, url: url, body: body, timeout: timeout, locale: locale, model: model, onUpdate: onUpdate, completion: { text, failure, tokens, retryable, served in
+        if text == nil, failure != nil, retryable, models.count > 1, !handle.isCancelled {
+            ayuGramAssistantStreamCounted(config: config, url: url, body: body, timeout: timeout, locale: locale, models: Array(models.dropFirst()), handle: handle, onUpdate: onUpdate, completion: completion)
+            return
+        }
+        if text != nil && config.provider.id == "gemini" {
+            UserDefaults.standard.set(model, forKey: ayuGramGeminiWorkingKey)
+        }
+        if text != nil {
+            let value = (served?.isEmpty == false ? served : nil) ?? model
+            ayuGramLastServedModel = value
+        }
+        completion(text, failure, tokens)
+    })
+    handle.attach {
+        operation.cancel()
+    }
+}
+
 func ayuGramAssistantMeta(started: Date, tokens: Int?, locale: String) -> String {
     let formatter = DateFormatter()
     formatter.dateFormat = "HH:mm"
@@ -484,7 +809,11 @@ func ayuGramAssistantComplete(system: String, prompt: String, maxTokens: Int, lo
         return
     }
     var userContent: Any = prompt
-    if !images.isEmpty && (config.provider.id == "ayugram" || config.provider.id == "gemini") {
+    var supportsImages = config.provider.id == "ayugram" || config.provider.id == "gemini"
+    if config.provider.id == "deepseek" {
+        supportsImages = config.model.contains("flash")
+    }
+    if !images.isEmpty && supportsImages {
         var parts: [[String: Any]] = [["type": "text", "text": prompt]]
         for image in images.prefix(4) {
             parts.append(["type": "image_url", "image_url": ["url": image]])
@@ -562,7 +891,7 @@ private func ayuGramNeedsWeb(_ question: String) -> Bool {
     return words.contains(where: { lower.contains($0) })
 }
 
-private func ayuGramAssistantRequest(messages: [AyuGramAssistantMessage], locale: String, completion: @escaping (String?, String?, Int?) -> Void) {
+private func ayuGramAssistantRequest(messages: [AyuGramAssistantMessage], locale: String, handle: AyuGramAssistantHandle, onUpdate: ((String) -> Void)?, completion: @escaping (String?, String?, Int?) -> Void) {
     var config = AyuGramAssistantConfig.current
     var fallback: AyuGramAssistantConfig?
     if config.provider.id == "gemini", !config.key.isEmpty, AyuGramAssistantPreferences.serverHelp, let question = messages.last(where: { $0.outgoing && !$0.failed }), question.imagePayload == nil, ayuGramNeedsWeb(question.text) {
@@ -572,10 +901,6 @@ private func ayuGramAssistantRequest(messages: [AyuGramAssistantMessage], locale
     }
     if config.provider.needsKey && config.key.isEmpty {
         completion(nil, i18n("Ayu.AINeedKey", locale), nil)
-        return
-    }
-    guard let url = URL(string: config.provider.endpoint) else {
-        completion(nil, i18n("Ayu.AIError", locale), nil)
         return
     }
     let history = Array(messages.filter({ !$0.failed }).suffix(20))
@@ -600,9 +925,24 @@ private func ayuGramAssistantRequest(messages: [AyuGramAssistantMessage], locale
         }
     }
     let body: [String: Any] = ["messages": payload]
-    ayuGramAssistantPostCounted(config: config, url: url, body: body, timeout: 90.0, locale: locale, models: ayuGramAssistantModels(config), completion: { text, failure, tokens in
-        if text == nil, let fallback, let fallbackUrl = URL(string: fallback.provider.endpoint) {
-            ayuGramAssistantPostCounted(config: fallback, url: fallbackUrl, body: body, timeout: 90.0, locale: locale, models: ayuGramAssistantModels(fallback), completion: { text, failure, tokens in
+
+    func send(_ config: AyuGramAssistantConfig, done: @escaping (String?, String?, Int?) -> Void) {
+        guard let url = URL(string: config.provider.endpoint) else {
+            done(nil, i18n("Ayu.AIError", locale), nil)
+            return
+        }
+        ayuGramAssistantStreamCounted(config: config, url: url, body: body, timeout: 90.0, locale: locale, models: ayuGramAssistantModels(config), handle: handle, onUpdate: onUpdate, completion: { text, failure, tokens in
+            if text == nil, failure != nil, !handle.isCancelled, (config.provider.id == "ayugram" || config.provider.id == "pollinations") {
+                ayuGramAssistantPostCounted(config: config, url: url, body: body, timeout: 90.0, locale: locale, models: ayuGramAssistantModels(config), completion: done)
+                return
+            }
+            done(text, failure, tokens)
+        })
+    }
+
+    send(config, done: { text, failure, tokens in
+        if text == nil, let fallback, !handle.isCancelled {
+            send(fallback, done: { text, failure, tokens in
                 if text != nil {
                     ayuGramNoteServedModel(ayuGramLastServedModel)
                 }
@@ -1689,6 +2029,12 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
     private var suggestionButtons: [UIButton] = []
     private var loading = false
     private var typingChat: AyuGramAssistantChat?
+    private let stopButton = UIButton(type: .system)
+    private var streamHandle: AyuGramAssistantHandle?
+    private var streamingChat: AyuGramAssistantChat?
+    private var streamingText = ""
+    private var streamingRaw = ""
+    private var streamFlushScheduled = false
     private var writingChat: AyuGramAssistantChat?
     private var writingRow = 0
     private var writingFull: NSAttributedString?
@@ -1763,6 +2109,9 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.micButton.addTarget(self, action: #selector(self.micPressed), for: .touchUpInside)
         self.sendButton.setImage(UIImage(systemName: "arrow.up.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30.0)), for: .normal)
         self.sendButton.addTarget(self, action: #selector(self.sendPressed), for: .touchUpInside)
+        self.stopButton.setImage(UIImage(systemName: "stop.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30.0)), for: .normal)
+        self.stopButton.addTarget(self, action: #selector(self.stopPressed), for: .touchUpInside)
+        self.stopButton.isHidden = true
         self.indicator.hidesWhenStopped = true
 
         self.preview.contentMode = .scaleAspectFill
@@ -1787,6 +2136,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.inputBar.addSubview(self.field)
         self.inputBar.addSubview(self.micButton)
         self.inputBar.addSubview(self.sendButton)
+        self.inputBar.addSubview(self.stopButton)
         self.inputBar.addSubview(self.indicator)
         self.view.addSubview(self.inputBar)
         self.modelPillLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
@@ -1885,6 +2235,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
     }
 
     deinit {
+        self.streamHandle?.cancel()
         self.writingTimer?.invalidate()
         self.recorder?.stop()
         if let recordingFile = self.recordingFile {
@@ -1920,6 +2271,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.field.keyboardAppearance = theme.overallDarkAppearance ? .dark : .light
         self.attachButton.tintColor = theme.list.itemSecondaryTextColor
         self.sendButton.tintColor = theme.list.itemAccentColor
+        self.stopButton.tintColor = theme.list.itemAccentColor
         self.removeButton.tintColor = theme.list.itemSecondaryTextColor
         self.indicator.color = theme.list.itemAccentColor
         self.emptyIcon.tintColor = theme.list.itemAccentColor
@@ -1960,6 +2312,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         let row = previewHeight + 6.0
         self.attachButton.frame = CGRect(x: side + 12.0, y: row, width: 40.0, height: 40.0)
         self.sendButton.frame = CGRect(x: size.width - side - 52.0, y: row, width: 40.0, height: 40.0)
+        self.stopButton.frame = self.sendButton.frame
         self.micButton.frame = CGRect(x: self.sendButton.frame.minX - 40.0, y: row, width: 40.0, height: 40.0)
         self.indicator.center = self.sendButton.center
         self.field.frame = CGRect(x: self.attachButton.frame.maxX + 4.0, y: row + 2.0, width: max(0.0, self.micButton.frame.minX - self.attachButton.frame.maxX - 8.0), height: 36.0)
@@ -2022,8 +2375,14 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
 
     private func setLoading(_ value: Bool) {
         self.loading = value
-        self.sendButton.isHidden = value
-        if value {
+        self.updateLoadingControls()
+    }
+
+    private func updateLoadingControls() {
+        let canStop = self.loading && self.streamHandle != nil
+        self.sendButton.isHidden = self.loading
+        self.stopButton.isHidden = !canStop
+        if self.loading && !canStop {
             self.indicator.startAnimating()
         } else {
             self.indicator.stopAnimating()
@@ -2120,7 +2479,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.append(message, to: AyuGramAssistantStore.shared.current)
     }
 
-    private func append(_ message: AyuGramAssistantMessage, to chat: AyuGramAssistantChat) {
+    private func append(_ message: AyuGramAssistantMessage, to chat: AyuGramAssistantChat, streamed: Bool = false) {
         AyuGramAssistantStore.shared.append(message, to: chat)
         self.drawer.reload()
         guard chat === AyuGramAssistantStore.shared.current else {
@@ -2132,7 +2491,9 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.appearingRow = chat.messages.count - 1
         if !message.outgoing && !message.failed {
             self.appearingRow = nil
-            self.startWriting(text: message.text, chat: chat)
+            if !streamed {
+                self.startWriting(text: message.text, chat: chat)
+            }
         }
         self.tableView.reloadData()
         self.tableView.layoutIfNeeded()
@@ -2163,11 +2524,22 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
             return
         }
         self.setTyping(chat)
+        let handle = AyuGramAssistantHandle()
+        self.streamHandle = handle
+        self.updateLoadingControls()
         let recentPayload = attachment?.1 ?? chat.messages.suffix(4).last(where: { $0.outgoing && $0.imagePayload != nil })?.imagePayload
-        ayuGramAssistantRequest(messages: chat.messages, locale: self.locale, completion: { [weak self] reply, failure, tokens in
+        ayuGramAssistantRequest(messages: chat.messages, locale: self.locale, handle: handle, onUpdate: { [weak self] text in
+            self?.streamUpdate(text, chat: chat)
+        }, completion: { [weak self] reply, failure, tokens in
             guard let self else {
                 return
             }
+            self.streamHandle = nil
+            let streamed = !self.streamingRaw.isEmpty
+            self.streamingText = ""
+            self.streamingRaw = ""
+            self.streamingChat = nil
+            self.updateLoadingControls()
             if let reply, let prompt = ayuGramAssistantImageRequest(reply) {
                 self.runImage(prompt: prompt, payload: recentPayload, chat: chat, started: started)
                 return
@@ -2178,11 +2550,73 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
                 self.showModelPill(changed)
             }
             if let reply {
-                self.append(AyuGramAssistantMessage(outgoing: false, text: reply, failed: false, meta: ayuGramAssistantMeta(started: started, tokens: tokens, locale: self.locale)), to: chat)
+                self.append(AyuGramAssistantMessage(outgoing: false, text: reply, failed: false, meta: ayuGramAssistantMeta(started: started, tokens: tokens, locale: self.locale)), to: chat, streamed: streamed)
+            } else if let failure {
+                self.append(AyuGramAssistantMessage(outgoing: false, text: failure, failed: true), to: chat)
             } else {
-                self.append(AyuGramAssistantMessage(outgoing: false, text: failure ?? "", failed: true), to: chat)
+                self.reloadMessages()
             }
         })
+    }
+
+    private func streamUpdate(_ text: String, chat: AyuGramAssistantChat) {
+        guard self.loading, chat === AyuGramAssistantStore.shared.current else {
+            return
+        }
+        self.streamingChat = chat
+        self.streamingRaw = text
+        self.scheduleStreamFlush()
+    }
+
+    private func scheduleStreamFlush() {
+        guard !self.streamFlushScheduled else {
+            return
+        }
+        self.streamFlushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.streamFlushScheduled = false
+            self.flushStreamingCell()
+        })
+    }
+
+    private func flushStreamingCell() {
+        guard self.streamingChat === AyuGramAssistantStore.shared.current else {
+            return
+        }
+        if self.streamingRaw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[[") {
+            self.streamingText = ""
+        } else {
+            self.streamingText = ayuGramRemoveEmoji(self.streamingRaw)
+        }
+        guard !self.streamingText.isEmpty else {
+            return
+        }
+        let indexPath = IndexPath(row: self.rowCount - 1, section: 0)
+        guard indexPath.row >= 0, self.tableView.numberOfRows(inSection: 0) > indexPath.row else {
+            return
+        }
+        let nearBottom = self.tableView.contentOffset.y + self.tableView.bounds.height >= self.tableView.contentSize.height - 80.0
+        if let cell = self.tableView.cellForRow(at: indexPath) as? AyuGramAssistantCell {
+            cell.update(message: AyuGramAssistantMessage(outgoing: false, text: self.streamingText, failed: false), theme: self.presentationData.theme)
+        }
+        UIView.performWithoutAnimation {
+            self.tableView.beginUpdates()
+            self.tableView.endUpdates()
+        }
+        if nearBottom {
+            self.tableView.scrollToRow(at: indexPath, at: .bottom, animated: false)
+        }
+    }
+
+    @objc private func stopPressed() {
+        guard let handle = self.streamHandle else {
+            return
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        handle.cancel()
     }
 
     private func runImage(prompt: String, payload: String?, chat: AyuGramAssistantChat, started: Date) {
@@ -2406,11 +2840,16 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
                     cell.setWriting(prefix)
                 }
             } else {
-                cell.update(message: AyuGramAssistantMessage(outgoing: false, text: "", failed: false), theme: self.presentationData.theme)
-                if self.generatingImage {
-                    cell.showGenerating(theme: self.presentationData.theme, expanded: self.canvasExpanded)
+                let streamedText = self.streamingChat === AyuGramAssistantStore.shared.current ? self.streamingText : ""
+                if !streamedText.isEmpty && !self.generatingImage {
+                    cell.update(message: AyuGramAssistantMessage(outgoing: false, text: streamedText, failed: false), theme: self.presentationData.theme)
                 } else {
-                    cell.showTyping(theme: self.presentationData.theme)
+                    cell.update(message: AyuGramAssistantMessage(outgoing: false, text: "", failed: false), theme: self.presentationData.theme)
+                    if self.generatingImage {
+                        cell.showGenerating(theme: self.presentationData.theme, expanded: self.canvasExpanded)
+                    } else {
+                        cell.showTyping(theme: self.presentationData.theme)
+                    }
                 }
             }
         }
