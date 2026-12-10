@@ -3,11 +3,9 @@ import UIKit
 import SGSimpleSettings
 
 public enum AyuGramTextReveal {
-    private static let wordDuration: Double = 0.032
-    private static let minimumWordDuration: Double = 0.025
-    private static let maximumDuration: Double = 0.8
-    private static let edgeWidth: CGFloat = 36.0
     private static let revealedLimit = 512
+    private static let maximumSlices = 48
+    private static let tokenKey = "ayuTextRevealToken"
 
     public static let freshnessInterval: Int32 = 20
 
@@ -35,18 +33,71 @@ public enum AyuGramTextReveal {
         }
     }
 
+    public static func totalDuration(characters: Int) -> Double {
+        return min(1.5, max(0.42, 0.3 + Double(max(1, characters)) * 0.0105))
+    }
+
     @discardableResult
     public static func animate(layer: CALayer, lineRects: [CGRect], text: String, rightToLeft: Bool) -> Bool {
         let bounds = layer.bounds
-        guard bounds.width > 1.0, bounds.height > 1.0, layer.mask == nil else {
+        guard bounds.width > 1.0, bounds.height > 1.0, layer.mask == nil, layer.opacity > 0.0, layer.superlayer != nil, layer.value(forKey: self.tokenKey) == nil else {
+            return false
+        }
+        let token = UUID().uuidString
+        let previousOpacity = layer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.setValue(token, forKey: self.tokenKey)
+        layer.opacity = 0.0
+        CATransaction.commit()
+        self.attempt(layer: layer, lineRects: lineRects, text: text, rightToLeft: rightToLeft, token: token, previousOpacity: previousOpacity, remaining: 30)
+        return true
+    }
+
+    private static func restore(layer: CALayer, token: String, previousOpacity: Float) {
+        guard (layer.value(forKey: self.tokenKey) as? String) == token else {
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.setValue(nil, forKey: self.tokenKey)
+        if layer.opacity == 0.0 {
+            layer.opacity = previousOpacity
+        }
+        CATransaction.commit()
+    }
+
+    private static func attempt(layer: CALayer, lineRects: [CGRect], text: String, rightToLeft: Bool, token: String, previousOpacity: Float, remaining: Int) {
+        guard (layer.value(forKey: self.tokenKey) as? String) == token else {
+            return
+        }
+        if layer.contents == nil || layer.superlayer == nil {
+            if remaining <= 0 {
+                self.restore(layer: layer, token: token, previousOpacity: previousOpacity)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak layer] in
+                guard let layer else {
+                    return
+                }
+                AyuGramTextReveal.attempt(layer: layer, lineRects: lineRects, text: text, rightToLeft: rightToLeft, token: token, previousOpacity: previousOpacity, remaining: remaining - 1)
+            }
+            return
+        }
+        if !self.run(layer: layer, lineRects: lineRects, text: text, rightToLeft: rightToLeft, token: token, previousOpacity: previousOpacity) {
+            self.restore(layer: layer, token: token, previousOpacity: previousOpacity)
+        }
+    }
+
+    private static func run(layer: CALayer, lineRects: [CGRect], text: String, rightToLeft: Bool, token: String, previousOpacity: Float) -> Bool {
+        let bounds = layer.bounds
+        guard bounds.width > 1.0, bounds.height > 1.0, let host = layer.superlayer else {
             return false
         }
         var lines = lineRects.filter { $0.height > 0.0 && $0.width > 0.0 }.sorted { $0.minY < $1.minY }
         if lines.isEmpty {
             lines = [CGRect(origin: CGPoint(), size: bounds.size)]
         }
-        let wordCount = max(1, text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count)
-
         var bands: [CGRect] = []
         for index in 0 ..< lines.count {
             let minY: CGFloat = index == 0 ? 0.0 : floor((lines[index - 1].maxY + lines[index].minY) / 2.0)
@@ -55,79 +106,111 @@ public enum AyuGramTextReveal {
                 bands.append(CGRect(x: 0.0, y: minY, width: bounds.width, height: maxY - minY))
             }
         }
+        if bands.count > self.maximumSlices {
+            let head = Array(bands.prefix(self.maximumSlices - 1))
+            let tailTop = bands[self.maximumSlices - 1].minY
+            bands = head + [CGRect(x: 0.0, y: tailTop, width: bounds.width, height: bounds.height - tailTop)]
+        }
         guard !bands.isEmpty else {
             return false
         }
 
-        let mask = CALayer()
-        mask.frame = bounds
-
-        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
-        var perWord = self.wordDuration
-        if Double(wordCount) * perWord > self.maximumDuration {
-            perWord = self.maximumDuration / Double(wordCount)
+        let scale = layer.contentsScale > 0.0 ? layer.contentsScale : UIScreen.main.scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let hiddenOpacity = layer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = previousOpacity
+        let snapshot = UIGraphicsImageRenderer(size: bounds.size, format: format).image { context in
+            context.cgContext.translateBy(x: -bounds.minX, y: -bounds.minY)
+            layer.render(in: context.cgContext)
         }
+        layer.opacity = hiddenOpacity
+        CATransaction.commit()
+        guard let image = snapshot.cgImage else {
+            return false
+        }
+
+        let total = self.totalDuration(characters: text.count)
+        let count = bands.count
+        let lineDuration = count == 1 ? total : min(0.62, max(0.34, total * 0.5))
+        let stagger = count > 1 ? max(0.0, (total - lineDuration) / Double(count - 1)) : 0.0
+        let edge: CGFloat = 0.45
+
+        let container = CALayer()
+        container.bounds = bounds
+        container.anchorPoint = layer.anchorPoint
+        container.position = layer.position
+        container.transform = layer.transform
+        container.zPosition = layer.zPosition
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock({ [weak layer, weak mask] in
-            if let layer, let mask, layer.mask === mask {
-                layer.mask = nil
-            }
-        })
+        let now = CACurrentMediaTime()
+        for (index, band) in bands.enumerated() {
+            let slice = CALayer()
+            slice.frame = band
+            slice.contents = image
+            slice.contentsScale = scale
+            slice.contentsGravity = .resize
+            slice.contentsRect = CGRect(x: 0.0, y: (band.minY - bounds.minY) / bounds.height, width: 1.0, height: band.height / bounds.height)
 
-        if perWord < self.minimumWordDuration {
-            let lineDuration = 0.22
-            let stagger = min(0.06, max(0.0, (self.maximumDuration - lineDuration) / Double(max(1, bands.count - 1))))
-            for (index, band) in bands.enumerated() {
-                let bandLayer = CALayer()
-                bandLayer.frame = band
-                bandLayer.backgroundColor = UIColor.black.cgColor
-                let animation = CABasicAnimation(keyPath: "opacity")
-                animation.fromValue = 0.0 as NSNumber
-                animation.toValue = 1.0 as NSNumber
-                animation.duration = lineDuration
-                animation.beginTime = now + Double(index) * stagger
-                animation.fillMode = .backwards
-                animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                bandLayer.add(animation, forKey: "ayuReveal")
-                mask.addSublayer(bandLayer)
-            }
-        } else {
-            let totalHeight = bands.reduce(0.0) { $0 + $1.height }
-            let lineWeights = lines.prefix(bands.count).map { max(1.0, $0.width) }
-            let totalWeight = lineWeights.reduce(0.0, +)
-            let totalDuration = Double(wordCount) * perWord
-            var delay = 0.0
-            for (index, band) in bands.enumerated() {
-                let share = totalWeight > 0.0 ? Double(lineWeights[index] / totalWeight) : Double(band.height / max(1.0, totalHeight))
-                let duration = max(0.08, totalDuration * share)
-                let edge = min(0.5, self.edgeWidth / max(1.0, band.width))
+            let sweep = CAGradientLayer()
+            sweep.frame = CGRect(origin: CGPoint(), size: band.size)
+            sweep.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+            sweep.startPoint = rightToLeft ? CGPoint(x: 1.0, y: 0.5) : CGPoint(x: 0.0, y: 0.5)
+            sweep.endPoint = rightToLeft ? CGPoint(x: 0.0, y: 0.5) : CGPoint(x: 1.0, y: 0.5)
+            let finalLocations: [NSNumber] = [1.0 as NSNumber, NSNumber(value: Double(1.0 + edge))]
+            sweep.locations = finalLocations
+            slice.mask = sweep
 
-                let bandLayer = CAGradientLayer()
-                bandLayer.frame = band
-                bandLayer.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
-                bandLayer.startPoint = rightToLeft ? CGPoint(x: 1.0, y: 0.5) : CGPoint(x: 0.0, y: 0.5)
-                bandLayer.endPoint = rightToLeft ? CGPoint(x: 0.0, y: 0.5) : CGPoint(x: 1.0, y: 0.5)
-                let finalLocations: [NSNumber] = [1.0 as NSNumber, NSNumber(value: Double(1.0 + edge))]
-                bandLayer.locations = finalLocations
+            let begin = now + Double(index) * stagger
+            let rise = min(11.0, max(5.0, band.height * 0.5))
 
-                let animation = CABasicAnimation(keyPath: "locations")
-                animation.fromValue = [NSNumber(value: Double(-edge)), 0.0 as NSNumber]
-                animation.toValue = finalLocations
-                animation.duration = duration
-                animation.beginTime = now + delay
-                animation.fillMode = .backwards
-                animation.timingFunction = CAMediaTimingFunction(name: .linear)
-                bandLayer.add(animation, forKey: "ayuReveal")
-                mask.addSublayer(bandLayer)
+            let position = CABasicAnimation(keyPath: "position.y")
+            position.fromValue = NSNumber(value: Double(band.midY + rise))
+            position.toValue = NSNumber(value: Double(band.midY))
+            position.duration = lineDuration
+            position.beginTime = begin
+            position.fillMode = .backwards
+            position.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
+            slice.add(position, forKey: "ayuRevealRise")
 
-                delay += duration
-            }
+            let opacity = CABasicAnimation(keyPath: "opacity")
+            opacity.fromValue = 0.0 as NSNumber
+            opacity.toValue = 1.0 as NSNumber
+            opacity.duration = lineDuration * 0.8
+            opacity.beginTime = begin
+            opacity.fillMode = .backwards
+            opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            slice.add(opacity, forKey: "ayuRevealFade")
+
+            let locations = CABasicAnimation(keyPath: "locations")
+            locations.fromValue = [NSNumber(value: Double(-edge)), 0.0 as NSNumber]
+            locations.toValue = finalLocations
+            locations.duration = lineDuration * 0.92
+            locations.beginTime = begin
+            locations.fillMode = .backwards
+            locations.timingFunction = CAMediaTimingFunction(controlPoints: 0.35, 0.1, 0.4, 1.0)
+            sweep.add(locations, forKey: "ayuRevealSweep")
+
+            container.addSublayer(slice)
         }
-
-        layer.mask = mask
+        host.insertSublayer(container, above: layer)
         CATransaction.commit()
+
+        let finish: () -> Void = { [weak layer, weak container] in
+            if let layer {
+                AyuGramTextReveal.restore(layer: layer, token: token, previousOpacity: previousOpacity)
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            container?.removeFromSuperlayer()
+            CATransaction.commit()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.12, execute: finish)
         return true
     }
 }

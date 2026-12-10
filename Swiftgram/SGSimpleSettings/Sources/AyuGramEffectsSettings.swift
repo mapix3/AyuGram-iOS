@@ -33,6 +33,7 @@ public struct AyuGramEffectsSettings: Codable, Equatable {
         case neon = 103
         case fire = 104
         case rainbow = 105
+        case custom = 200
     }
 
     public var enabled = true
@@ -55,6 +56,9 @@ public struct AyuGramEffectsSettings: Codable, Equatable {
 
     public var avatarRings = false
     public var avatarRingColor: RingColor = .accent
+    public var avatarRingCustomColors: [String] = ["FFFFFF", "000000"]
+    public var avatarRingCustomStops: [Double] = [0.0, 0.5]
+    public var avatarRingOpacity: Double = 1.0
 
     public var profileBubbles = true
 
@@ -79,6 +83,16 @@ public struct AyuGramEffectsSettings: Codable, Equatable {
         self.incomingTextReveal = try container.decodeIfPresent(Bool.self, forKey: .incomingTextReveal) ?? defaults.incomingTextReveal
         self.avatarRings = try container.decodeIfPresent(Bool.self, forKey: .avatarRings) ?? defaults.avatarRings
         self.avatarRingColor = (try? container.decodeIfPresent(RingColor.self, forKey: .avatarRingColor)) ?? defaults.avatarRingColor
+        let customColors = (try? container.decodeIfPresent([String].self, forKey: .avatarRingCustomColors)) ?? nil
+        let customStops = (try? container.decodeIfPresent([Double].self, forKey: .avatarRingCustomStops)) ?? nil
+        if let customColors, let customStops, customColors.count == customStops.count, customColors.count >= 2 {
+            self.avatarRingCustomColors = customColors
+            self.avatarRingCustomStops = customStops.map { min(1.0, max(0.0, $0)) }
+        } else {
+            self.avatarRingCustomColors = defaults.avatarRingCustomColors
+            self.avatarRingCustomStops = defaults.avatarRingCustomStops
+        }
+        self.avatarRingOpacity = min(1.0, max(0.1, ((try? container.decodeIfPresent(Double.self, forKey: .avatarRingOpacity)) ?? nil) ?? defaults.avatarRingOpacity))
         self.profileBubbles = try container.decodeIfPresent(Bool.self, forKey: .profileBubbles) ?? defaults.profileBubbles
     }
 

@@ -1159,9 +1159,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
         let insets = layout.insets
         let lineRects = layout.linesRects().map { $0.offsetBy(dx: insets.left, dy: insets.top) }
-        if AyuGramTextReveal.animate(layer: textLayer, lineRects: lineRects, text: string.string, rightToLeft: layout.segments.contains(where: { $0.hasRTL })) {
-            AyuGramTextReveal.markRevealed(stableId: item.message.stableId)
-        }
+        AyuGramTextReveal.markRevealed(stableId: item.message.stableId)
+        AyuGramTextReveal.animate(layer: textLayer, lineRects: lineRects, text: string.string, rightToLeft: layout.segments.contains(where: { $0.hasRTL }))
     }
     
     override public func animateInsertion(_ currentTimestamp: Double, duration: Double) {

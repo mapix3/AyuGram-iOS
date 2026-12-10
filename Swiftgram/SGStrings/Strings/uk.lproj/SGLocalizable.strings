@@ -777,7 +777,7 @@
 "Ayu.Effects.Send.Sparkles" = "Іскри";
 "Ayu.Effects.Send.Warp" = "Варп";
 "Ayu.Effects.TextReveal" = "Проявлення тексту";
-"Ayu.Effects.TextRevealInfo" = "Нові вхідні повідомлення з'являються слово за словом";
+"Ayu.Effects.TextRevealInfo" = "Нові вхідні повідомлення випливають знизу рядок за рядком, як текст пісні; довгі — трохи довше";
 "Ayu.Effects.AnimationsFooter" = "Коли увімкнено «Зменшення руху», використовуються стандартні анімації Telegram.";
 "Ayu.Effects.InterfaceSection" = "Інтерфейс";
 "Ayu.Effects.AvatarRings" = "Кільця «в мережі»";
@@ -800,6 +800,7 @@
 "Ayu.Effects.RingColor.Neon" = "Градієнт: Неон";
 "Ayu.Effects.RingColor.Fire" = "Градієнт: Вогонь";
 "Ayu.Effects.RingColor.Rainbow" = "Градієнт: Веселка";
+"Ayu.Effects.RingColor.Custom" = "Свій";
 "Ayu.Effects.ProfileBubbles" = "Бульбашки в профілі";
 "Ayu.Effects.ProfileBubblesInfo" = "У профілях, де їх увімкнули, подарунки плавають навколо аватара у скляних бульбашках";
 "Ayu.AIStyleLearn" = "Вчити мій стиль спілкування";

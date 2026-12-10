@@ -104,16 +104,23 @@ public final class AyuGramAvatarRingNode: ASDisplayNode {
     }
 
     private func updateColors() {
-        let style = AyuGramEffectsRuntime.settings.avatarRingColor
+        let settings = AyuGramEffectsRuntime.settings
+        let style = settings.avatarRingColor
         let accent = self.accentColor ?? UIColor(rgb: 0x007aff)
-        let key = "\(style.rawValue):\(AyuGramAvatarRingNode.colorKey(accent))"
+        var key = "\(style.rawValue):\(AyuGramAvatarRingNode.colorKey(accent)):\(settings.avatarRingOpacity)"
+        if style == .custom {
+            key += ":" + settings.avatarRingCustomColors.joined(separator: ",") + ":" + settings.avatarRingCustomStops.map { String($0) }.joined(separator: ",")
+        }
         if self.appliedColorKey == key {
             return
         }
         self.appliedColorKey = key
+        let gradient = AyuGramAvatarRingNode.gradient(settings: settings, accent: accent)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        self.gradientLayer.colors = AyuGramAvatarRingNode.colors(style: style, accent: accent).map { $0.cgColor }
+        self.gradientLayer.colors = gradient.colors.map { $0.cgColor }
+        self.gradientLayer.locations = gradient.locations
+        self.gradientLayer.opacity = Float(min(1.0, max(0.1, settings.avatarRingOpacity)))
         CATransaction.commit()
     }
 
@@ -175,8 +182,53 @@ public final class AyuGramAvatarRingNode: ASDisplayNode {
         return "\(Int(r * 255.0)),\(Int(g * 255.0)),\(Int(b * 255.0))"
     }
 
-    private static func colors(style: AyuGramEffectsSettings.RingColor, accent: UIColor) -> [UIColor] {
+    public static func gradient(settings: AyuGramEffectsSettings, accent: UIColor) -> (colors: [UIColor], locations: [NSNumber]?) {
+        if settings.avatarRingColor == .custom {
+            return self.customGradient(colors: settings.avatarRingCustomColors, stops: settings.avatarRingCustomStops)
+        }
+        return (self.colors(style: settings.avatarRingColor, accent: accent), nil)
+    }
+
+    public static func customGradient(colors hexColors: [String], stops: [Double]) -> (colors: [UIColor], locations: [NSNumber]?) {
+        var pairs: [(Double, UIColor)] = []
+        for (index, hex) in hexColors.enumerated() where index < stops.count {
+            guard let value = UInt32(hex, radix: 16) else {
+                continue
+            }
+            pairs.append((min(1.0, max(0.0, stops[index])), UIColor(rgb: value)))
+        }
+        pairs.sort { $0.0 < $1.0 }
+        if pairs.isEmpty {
+            pairs = [(0.0, .white), (1.0, .black)]
+        } else if pairs.count == 1 {
+            pairs.append((1.0, pairs[0].1))
+        }
+        var colors = pairs.map { $0.1 }
+        var locations = pairs.map { NSNumber(value: $0.0) }
+        if let first = pairs.first, let last = pairs.last, first.0 > 0.0 || last.0 < 1.0 {
+            let gap = (1.0 - last.0) + first.0
+            let t = gap > 0.0 ? CGFloat((1.0 - last.0) / gap) : 0.0
+            var r0: CGFloat = 0.0, g0: CGFloat = 0.0, b0: CGFloat = 0.0, a0: CGFloat = 0.0
+            var r1: CGFloat = 0.0, g1: CGFloat = 0.0, b1: CGFloat = 0.0, a1: CGFloat = 0.0
+            _ = last.1.getRed(&r0, green: &g0, blue: &b0, alpha: &a0)
+            _ = first.1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+            let wrap = UIColor(red: r0 + (r1 - r0) * t, green: g0 + (g1 - g0) * t, blue: b0 + (b1 - b0) * t, alpha: 1.0)
+            if first.0 > 0.0 {
+                colors.insert(wrap, at: 0)
+                locations.insert(0.0, at: 0)
+            }
+            if last.0 < 1.0 {
+                colors.append(wrap)
+                locations.append(1.0)
+            }
+        }
+        return (colors, locations)
+    }
+
+    public static func colors(style: AyuGramEffectsSettings.RingColor, accent: UIColor) -> [UIColor] {
         switch style {
+        case .custom:
+            return self.customGradient(colors: AyuGramEffectsSettings().avatarRingCustomColors, stops: AyuGramEffectsSettings().avatarRingCustomStops).colors
         case .accent:
             return self.accentGradient(accent)
         case .blue:

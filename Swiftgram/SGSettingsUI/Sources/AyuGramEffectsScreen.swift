@@ -136,6 +136,7 @@ private func ayuEffectsRingColorKey(_ value: AyuGramEffectsSettings.RingColor) -
     case .neon: return "Ayu.Effects.RingColor.Neon"
     case .fire: return "Ayu.Effects.RingColor.Fire"
     case .rainbow: return "Ayu.Effects.RingColor.Rainbow"
+    case .custom: return "Ayu.Effects.RingColor.Custom"
     }
 }
 
@@ -270,9 +271,7 @@ public func ayuGramEffectsController(context: AccountContext) -> ViewController 
                 AyuGramSettings.shared.updateEffects { $0.sendStyle = value }
             })
         case .ringColor:
-            ayuEffectsPresentChoice(context: context, present: presentController, options: AyuGramEffectsSettings.RingColor.allCases, current: effects.avatarRingColor, title: { i18n(ayuEffectsRingColorKey($0), locale) }, select: { value in
-                AyuGramSettings.shared.updateEffects { $0.avatarRingColor = value }
-            })
+            presentController?(AyuRingPaletteController(presentationData: context.sharedContext.currentPresentationData.with { $0 }))
         case .profileExtras:
             pushController?(ayuGramProfileExtrasController(context: context))
         case .glassStyle:

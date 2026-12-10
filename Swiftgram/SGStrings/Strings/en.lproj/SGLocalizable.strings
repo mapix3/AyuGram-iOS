@@ -695,7 +695,7 @@
 "Ayu.Effects.Send.Sparkles" = "Sparkles";
 "Ayu.Effects.Send.Warp" = "Warp";
 "Ayu.Effects.TextReveal" = "Text Reveal";
-"Ayu.Effects.TextRevealInfo" = "New incoming messages appear word by word";
+"Ayu.Effects.TextRevealInfo" = "New incoming messages rise in line by line, like synced lyrics; longer messages take a little longer";
 "Ayu.Effects.AnimationsFooter" = "While Reduce Motion is on, Telegram's standard animations are used.";
 "Ayu.Effects.InterfaceSection" = "Interface";
 "Ayu.Effects.AvatarRings" = "Online Rings";
@@ -718,6 +718,7 @@
 "Ayu.Effects.RingColor.Neon" = "Gradient: Neon";
 "Ayu.Effects.RingColor.Fire" = "Gradient: Fire";
 "Ayu.Effects.RingColor.Rainbow" = "Gradient: Rainbow";
+"Ayu.Effects.RingColor.Custom" = "Custom";
 "Ayu.Video.Section" = "Video";
 "Ayu.Video.Title" = "Video settings";
 "Ayu.Video.SectionFooter" = "Quality and frame rate of round videos, sending gallery videos as round ones, and the quality of regular videos.";

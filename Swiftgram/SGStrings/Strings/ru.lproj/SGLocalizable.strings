@@ -690,7 +690,7 @@
 "Ayu.Effects.Send.Sparkles" = "Искры";
 "Ayu.Effects.Send.Warp" = "Варп";
 "Ayu.Effects.TextReveal" = "Проявление текста";
-"Ayu.Effects.TextRevealInfo" = "Новые входящие сообщения появляются слово за словом";
+"Ayu.Effects.TextRevealInfo" = "Новые входящие сообщения выплывают снизу строка за строкой, как текст песни; длинные — чуть дольше";
 "Ayu.Effects.AnimationsFooter" = "Когда включено «Уменьшение движения», используются стандартные анимации Telegram.";
 "Ayu.Effects.InterfaceSection" = "Интерфейс";
 "Ayu.Effects.AvatarRings" = "Кольца «в сети»";
@@ -713,6 +713,7 @@
 "Ayu.Effects.RingColor.Neon" = "Градиент: Неон";
 "Ayu.Effects.RingColor.Fire" = "Градиент: Огонь";
 "Ayu.Effects.RingColor.Rainbow" = "Градиент: Радуга";
+"Ayu.Effects.RingColor.Custom" = "Свой";
 "Ayu.Video.Section" = "Видео";
 "Ayu.Video.Title" = "Настройки видео";
 "Ayu.Video.SectionFooter" = "Качество и частота кадров кружков, отправка видео из галереи кружком и качество обычных видео.";
