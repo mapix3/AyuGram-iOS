@@ -7,6 +7,7 @@ import AppBundle
 
 /// Rounded, Settings-style icon with a white SF Symbol (iOS 13+).
 func ayuGramRowIcon(_ symbol: String, color: UIColor) -> UIImage {
+    let color = AyuGramAdaptiveIcons.resolve(color)
     let size = CGSize(width: 29.0, height: 29.0)
     return UIGraphicsImageRenderer(size: size).image { _ in
         color.setFill()
@@ -99,7 +100,8 @@ private final class AyuGramSettingsHeroNode: ListViewItemNode {
         super.init(layerBacked: false)
         card.isUserInteractionEnabled = false
         card.clipsToBounds = true
-        card.layer.cornerRadius = 22.0
+        card.layer.cornerRadius = AyuLegacyUI.isEnabled ? 11.0 : 26.0
+        card.layer.cornerCurve = .continuous
         card.layer.addSublayer(gradient)
         card.layer.addSublayer(glow)
         gradient.startPoint = CGPoint(x: 0.0, y: 0.0)
@@ -140,7 +142,7 @@ private final class AyuGramSettingsHeroNode: ListViewItemNode {
     }
 
     func update(_ item: AyuGramSettingsHeroItem, params: ListViewItemLayoutParams) -> ListViewItemNodeLayout {
-        let width = max(200.0, params.width - params.leftInset - params.rightInset - 32.0)
+        let width = max(200.0, params.width - params.leftInset - params.rightInset)
         let colors: [UIColor]
         if item.isActive {
             colors = [UIColor(red: 0.42, green: 0.22, blue: 0.93, alpha: 1.0), UIColor(red: 0.20, green: 0.15, blue: 0.48, alpha: 1.0)]
@@ -172,7 +174,7 @@ private final class AyuGramSettingsHeroNode: ListViewItemNode {
         detailLabel.frame = CGRect(x: 28.0, y: 3.0, width: labelWidth, height: 20.0)
 
         let height = detailBackground.frame.maxY + inset
-        card.frame = CGRect(x: params.leftInset + 16.0, y: 10.0, width: width, height: height)
+        card.frame = CGRect(x: params.leftInset, y: 10.0, width: width, height: height)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = card.bounds

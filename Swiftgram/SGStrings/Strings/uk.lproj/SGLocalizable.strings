@@ -1072,6 +1072,7 @@
 "Ayu.Spotify.Copied" = "Скопійовано";
 "Ayu.Spotify.UnavailableInfo" = "У цій збірці Spotify недоступний.";
 "Ayu.Spotify.PlayingFrom" = "Грає зі Spotify";
+"Ayu.Player.PlayingFromAppleMusic" = "Грає з Apple Music";
 "Ayu.Spotify.QueueUnavailable" = "Spotify не віддає чергу іншим застосункам. Перемішування й повтор працюють.";
 "Ayu.Spotify.SwitchToTelegram" = "Плеєр Telegram";
 "Ayu.Spotify.SwitchToSpotify" = "Spotify";

@@ -53,8 +53,7 @@ private func ayuInlineFormatTime(_ seconds: Double, negative: Bool = false) -> S
 }
 
 private func ayuInlineIsThermallyConstrained() -> Bool {
-    let state = ProcessInfo.processInfo.thermalState
-    return state == .serious || state == .critical
+    return !AyuGramThermalBudget.allowsDecorativeMotion
 }
 
 func ayuInlineMakeFallbackArtwork(title: String, isVoiceOrVideo: Bool, isDark: Bool) -> UIImage {
@@ -448,145 +447,131 @@ private final class AyuInlineScrubberView: UIView {
     }
 }
 
-final class AyuInlineMusicExpandedView: UIView, UIGestureRecognizerDelegate {
-    private let cardContainer = UIView()
-    private let glassView = UIVisualEffectView(effect: nil)
-    private let tintOverlayView = UIView()
-    private let contentContainer = UIView()
+public final class AyuMusicIslandStore {
+    public private(set) static var version: Int = 0
 
-    private let headerTapArea = UIView()
-    private let artworkImageView = UIImageView()
+    static func bump() {
+        AyuMusicIslandStore.version += 1
+    }
+}
+
+final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
+    static let collapsedHeight: CGFloat = 40.0
+    static let expandedHeight: CGFloat = 156.0
+
+    private let artworkView = UIImageView()
+    private let titleContainer = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let closeButton = UIButton(type: .system)
+    private let miniPlayButton = UIButton(type: .custom)
+    private let closeButton = UIButton(type: .custom)
+    private let miniTrack = UIView()
+    private let miniFill = UIView()
 
+    private let expandedContainer = UIView()
     private let scrubberView = AyuInlineScrubberView()
-
-    private let controlsRow = UIView()
-    private let backwardButton = UIButton(type: .system)
-    private let playPauseButton = UIButton(type: .custom)
-    private let playPauseImageView = UIImageView()
-    private let forwardButton = UIButton(type: .system)
+    private let stopButton = UIButton(type: .custom)
+    private let previousButton = UIButton(type: .custom)
+    private let playButton = UIButton(type: .custom)
+    private let nextButton = UIButton(type: .custom)
     private let equalizerView = AyuInlineEqualizerView()
 
-    private var anchorFrame: CGRect = .zero
-    private var state: AyuInlineMusicState?
-    private var currentIsDark: Bool?
-    private var currentIsPlaying: Bool?
-    private var isExpanded = false
-    private var isCollapsing = false
-    private var isAppActive = true
+    private var panRecognizer: UIPanGestureRecognizer?
+    private var panMode: PanMode = .none
+    private var scrubbingTime: Double?
+    private var hapticGenerator: UIImpactFeedbackGenerator?
 
+    private enum PanMode {
+        case none
+        case track
+        case scrub
+        case collapse
+    }
+
+    private(set) var state: AyuInlineMusicState?
+    private(set) var isExpanded = false
     private var displayLink: CADisplayLink?
     private var eqPhase: Double = 0.0
-    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var lastTick: Double = 0.0
+    private var currentArtworkKey: String?
+    private var isPlayingIcon: Bool?
 
+    var onTap: (() -> Void)?
+    var onLongPress: (() -> Void)?
+    var onRequestCollapse: (() -> Void)?
     var onTogglePlayPause: (() -> Void)?
     var onPrevious: (() -> Void)?
     var onNext: (() -> Void)?
     var onSeek: ((Double) -> Void)?
-    var onClosePlayer: (() -> Void)?
-    var onOpenPlayer: (() -> Void)?
-    var onRequestCollapse: (() -> Void)?
-
-    private let expandedHeight: CGFloat = 152.0
-    private let collapsedCornerRadius: CGFloat = 20.0
-    private let expandedCornerRadius: CGFloat = 24.0
+    var onHide: (() -> Void)?
+    var onStop: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        self.backgroundColor = .clear
+        self.clipsToBounds = true
 
-        let outsideTap = UITapGestureRecognizer(target: self, action: #selector(self.handleOutsideTap(_:)))
-        outsideTap.delegate = self
-        self.addGestureRecognizer(outsideTap)
+        self.artworkView.contentMode = .scaleAspectFill
+        self.artworkView.clipsToBounds = true
+        self.artworkView.layer.cornerCurve = .continuous
+        self.artworkView.layer.cornerRadius = 6.0
+        self.artworkView.isUserInteractionEnabled = false
+        self.addSubview(self.artworkView)
 
-        self.cardContainer.backgroundColor = .clear
-        self.cardContainer.layer.shadowColor = UIColor.black.cgColor
-        self.cardContainer.layer.shadowRadius = 18.0
-        self.cardContainer.layer.shadowOffset = CGSize(width: 0.0, height: 8.0)
-        self.cardContainer.layer.shadowOpacity = 0.0
-        self.addSubview(self.cardContainer)
-
-        self.glassView.clipsToBounds = true
-        self.glassView.layer.cornerCurve = .continuous
-        self.glassView.layer.cornerRadius = self.collapsedCornerRadius
-        self.glassView.layer.borderWidth = UIScreenPixel
-        self.cardContainer.addSubview(self.glassView)
-
-        self.tintOverlayView.isUserInteractionEnabled = false
-        self.glassView.contentView.addSubview(self.tintOverlayView)
-
-        self.contentContainer.alpha = 0.0
-        self.glassView.contentView.addSubview(self.contentContainer)
-
-        self.contentContainer.addSubview(self.headerTapArea)
-        let headerTap = UITapGestureRecognizer(target: self, action: #selector(self.handleHeaderTap))
-        self.headerTapArea.addGestureRecognizer(headerTap)
-
-        self.artworkImageView.contentMode = .scaleAspectFill
-        self.artworkImageView.clipsToBounds = true
-        self.artworkImageView.layer.cornerRadius = 8.0
-        self.artworkImageView.layer.cornerCurve = .continuous
-        self.headerTapArea.addSubview(self.artworkImageView)
-
-        self.titleLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        self.titleContainer.isUserInteractionEnabled = false
+        self.titleLabel.font = Font.semibold(14.0)
         self.titleLabel.lineBreakMode = .byTruncatingTail
-        self.headerTapArea.addSubview(self.titleLabel)
-
-        self.subtitleLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .regular)
+        self.subtitleLabel.font = Font.regular(12.0)
         self.subtitleLabel.lineBreakMode = .byTruncatingTail
-        self.headerTapArea.addSubview(self.subtitleLabel)
+        self.titleContainer.addSubview(self.titleLabel)
+        self.titleContainer.addSubview(self.subtitleLabel)
+        self.addSubview(self.titleContainer)
 
-        let closeConfig = UIImage.SymbolConfiguration(pointSize: 13.0, weight: .semibold)
-        self.closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: closeConfig), for: .normal)
+        self.miniTrack.isUserInteractionEnabled = false
+        self.miniTrack.addSubview(self.miniFill)
+        self.addSubview(self.miniTrack)
+
+        self.miniPlayButton.addTarget(self, action: #selector(self.playPausePressed), for: .touchUpInside)
+        self.addSubview(self.miniPlayButton)
+
         self.closeButton.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
-        self.contentContainer.addSubview(self.closeButton)
+        self.addSubview(self.closeButton)
 
-        self.scrubberView.onSeek = { [weak self] target in
-            self?.onSeek?(target)
+        self.expandedContainer.alpha = 0.0
+        self.expandedContainer.isHidden = true
+        self.addSubview(self.expandedContainer)
+
+        self.scrubberView.onSeek = { [weak self] seconds in
+            self?.onSeek?(seconds)
         }
-        self.contentContainer.addSubview(self.scrubberView)
+        self.expandedContainer.addSubview(self.scrubberView)
 
-        self.contentContainer.addSubview(self.controlsRow)
+        self.stopButton.addTarget(self, action: #selector(self.stopPressed), for: .touchUpInside)
+        self.previousButton.addTarget(self, action: #selector(self.previousPressed), for: .touchUpInside)
+        self.playButton.addTarget(self, action: #selector(self.playPausePressed), for: .touchUpInside)
+        self.nextButton.addTarget(self, action: #selector(self.nextPressed), for: .touchUpInside)
+        for button in [self.stopButton, self.previousButton, self.playButton, self.nextButton] {
+            self.expandedContainer.addSubview(button)
+        }
+        self.expandedContainer.addSubview(self.equalizerView)
 
-        let skipConfig = UIImage.SymbolConfiguration(pointSize: 20.0, weight: .semibold)
-        self.backwardButton.setImage(UIImage(systemName: "backward.fill", withConfiguration: skipConfig), for: .normal)
-        self.backwardButton.addTarget(self, action: #selector(self.backwardPressed), for: .touchUpInside)
-        self.controlsRow.addSubview(self.backwardButton)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(self.handleTap(_:)))
+        tap.delegate = self
+        self.addGestureRecognizer(tap)
 
-        self.playPauseImageView.contentMode = .center
-        self.playPauseButton.addSubview(self.playPauseImageView)
-        self.playPauseButton.addTarget(self, action: #selector(self.playPausePressed), for: .touchUpInside)
-        self.controlsRow.addSubview(self.playPauseButton)
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.35
+        longPress.delegate = self
+        self.addGestureRecognizer(longPress)
 
-        self.forwardButton.setImage(UIImage(systemName: "forward.fill", withConfiguration: skipConfig), for: .normal)
-        self.forwardButton.addTarget(self, action: #selector(self.forwardPressed), for: .touchUpInside)
-        self.controlsRow.addSubview(self.forwardButton)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(self.handlePan(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        self.panRecognizer = pan
+        self.addGestureRecognizer(pan)
 
-        self.controlsRow.addSubview(self.equalizerView)
-
-        let swipeUpPan = UIPanGestureRecognizer(target: self, action: #selector(self.handleCardPan(_:)))
-        swipeUpPan.delegate = self
-        self.cardContainer.addGestureRecognizer(swipeUpPan)
-
-        let collapseLongPress = UILongPressGestureRecognizer(target: self, action: #selector(self.handleCardLongPress(_:)))
-        collapseLongPress.minimumPressDuration = 0.35
-        collapseLongPress.delegate = self
-        self.cardContainer.addGestureRecognizer(collapseLongPress)
-
-        let center = NotificationCenter.default
-        self.lifecycleObservers.append(center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: { [weak self] _ in
-            self?.isAppActive = false
-            self?.updateDisplayLinkState()
-        }))
-        self.lifecycleObservers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: { [weak self] _ in
-            self?.isAppActive = true
-            self?.updateDisplayLinkState()
-        }))
-        self.lifecycleObservers.append(center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
-            self?.updateEqualizerIdleIfNeeded()
-        }))
+        self.isAccessibilityElement = false
+        self.miniPlayButton.accessibilityTraits = [.button]
+        self.closeButton.accessibilityTraits = [.button]
     }
 
     required init?(coder: NSCoder) {
@@ -594,366 +579,454 @@ final class AyuInlineMusicExpandedView: UIView, UIGestureRecognizerDelegate {
     }
 
     deinit {
-        self.stopDisplayLink()
-        for observer in self.lifecycleObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        self.lifecycleObservers.removeAll()
+        self.displayLink?.invalidate()
     }
 
-    func updateAnchorFrame(_ frame: CGRect) {
-        self.anchorFrame = frame
-        if self.isExpanded && !self.isCollapsing {
-            let target = self.expandedFrame(from: frame)
-            self.cardContainer.frame = target
-            self.glassView.frame = self.cardContainer.bounds
-            self.tintOverlayView.frame = self.glassView.bounds
-            self.contentContainer.frame = self.glassView.bounds
-            self.layoutInnerContent(size: target.size)
-        }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        self.updateDisplayLink()
     }
 
-    func applyState(_ state: AyuInlineMusicState, animated: Bool) {
-        let trackChanged = self.state?.trackId != state.trackId
+    private func symbol(_ name: String, size: CGFloat, weight: UIImage.SymbolWeight, color: UIColor) -> UIImage? {
+        let config = UIImage.SymbolConfiguration(pointSize: size, weight: weight)
+        return UIImage(systemName: name, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal)
+    }
+
+    func apply(state: AyuInlineMusicState, strings: (hide: String, stop: String, play: String, pause: String, previous: String, next: String)) {
+        let previous = self.state
         self.state = state
 
-        if self.currentIsDark != state.isDark {
-            self.currentIsDark = state.isDark
-            self.glassView.effect = UIBlurEffect(style: state.isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
-            self.glassView.layer.borderColor = (state.isDark ? UIColor.white.withAlphaComponent(0.16) : UIColor.black.withAlphaComponent(0.08)).cgColor
-            if self.isExpanded && !self.isCollapsing {
-                self.cardContainer.layer.shadowOpacity = state.isDark ? 0.34 : 0.14
-            }
-        }
-
-        self.tintOverlayView.backgroundColor = state.glassTintColor.withAlphaComponent(state.isDark ? 0.35 : 0.45)
-        self.titleLabel.textColor = state.primaryTextColor
-        self.subtitleLabel.textColor = state.secondaryTextColor
-        self.closeButton.tintColor = state.controlColor
-        self.backwardButton.tintColor = state.primaryTextColor
-        self.playPauseImageView.tintColor = state.primaryTextColor
-        self.forwardButton.tintColor = state.primaryTextColor
-        self.equalizerView.setColor(state.controlColor)
-        self.scrubberView.applyColors(primary: state.primaryTextColor, secondary: state.secondaryTextColor)
-
-        let applyText = {
+        if previous?.title != state.title || previous?.subtitle != state.subtitle || previous?.primaryTextColor != state.primaryTextColor {
             self.titleLabel.text = state.title
             self.subtitleLabel.text = state.subtitle
+            self.titleLabel.textColor = state.primaryTextColor
+            self.subtitleLabel.textColor = state.secondaryTextColor
+            self.titleContainer.accessibilityLabel = "\(state.title), \(state.subtitle)"
         }
-        if animated && trackChanged && self.isExpanded && !UIAccessibility.isReduceMotionEnabled {
-            UIView.transition(with: self.headerTapArea, duration: 0.2, options: .transitionCrossDissolve, animations: applyText, completion: nil)
-        } else {
-            applyText()
+        if previous?.controlColor != state.controlColor || previous == nil {
+            let color = state.controlColor
+            self.closeButton.setImage(self.symbol("xmark", size: 13.0, weight: .semibold, color: color), for: .normal)
+            self.stopButton.setImage(self.symbol("stop.fill", size: 17.0, weight: .regular, color: color), for: .normal)
+            self.previousButton.setImage(self.symbol("backward.fill", size: 22.0, weight: .regular, color: color), for: .normal)
+            self.nextButton.setImage(self.symbol("forward.fill", size: 22.0, weight: .regular, color: color), for: .normal)
+            self.miniTrack.backgroundColor = state.secondaryTextColor.withAlphaComponent(0.2)
+            self.miniFill.backgroundColor = color
+            self.equalizerView.setColor(color)
+            self.scrubberView.applyColors(primary: state.primaryTextColor, secondary: state.secondaryTextColor)
+            self.isPlayingIcon = nil
+            self.artworkView.backgroundColor = state.secondaryTextColor.withAlphaComponent(0.15)
         }
+        if self.isPlayingIcon != state.isPlaying {
+            self.isPlayingIcon = state.isPlaying
+            let name = state.isPlaying ? "pause.fill" : "play.fill"
+            self.miniPlayButton.setImage(self.symbol(name, size: 17.0, weight: .regular, color: state.controlColor), for: .normal)
+            self.playButton.setImage(self.symbol(name, size: 30.0, weight: .regular, color: state.controlColor), for: .normal)
+            let label = state.isPlaying ? strings.pause : strings.play
+            self.miniPlayButton.accessibilityLabel = label
+            self.playButton.accessibilityLabel = label
+        }
+        self.closeButton.accessibilityLabel = strings.hide
+        self.stopButton.accessibilityLabel = strings.stop
+        self.previousButton.accessibilityLabel = strings.previous
+        self.nextButton.accessibilityLabel = strings.next
 
-        self.backwardButton.isEnabled = state.hasPrevious
-        self.backwardButton.alpha = state.hasPrevious ? 1.0 : 0.3
-        self.forwardButton.isEnabled = state.hasNext
-        self.forwardButton.alpha = state.hasNext ? 1.0 : 0.3
+        self.previousButton.isEnabled = state.hasPrevious
+        self.previousButton.alpha = state.hasPrevious ? 1.0 : 0.35
+        self.nextButton.isEnabled = state.hasNext
+        self.nextButton.alpha = state.hasNext ? 1.0 : 0.35
 
-        self.updatePlayPauseIcon(isPlaying: state.isPlaying, animated: animated && self.isExpanded)
-        self.scrubberView.update(currentTime: state.livePosition(), duration: state.duration, canSeek: state.canSeek)
-        self.updateEqualizerIdleIfNeeded()
-        self.updateDisplayLinkState()
+        self.renderProgress()
+        self.updateDisplayLink()
     }
 
-    func applyArtwork(_ image: UIImage, animated: Bool) {
-        if animated && self.isExpanded && !UIAccessibility.isReduceMotionEnabled {
-            UIView.transition(with: self.artworkImageView, duration: 0.2, options: .transitionCrossDissolve, animations: {
-                self.artworkImageView.image = image
+    func applyArtwork(_ image: UIImage?, key: String, animated: Bool) {
+        if self.currentArtworkKey == key && self.artworkView.image != nil && image == nil {
+            return
+        }
+        self.currentArtworkKey = key
+        if animated && self.artworkView.image != nil {
+            UIView.transition(with: self.artworkView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+                self.artworkView.image = image
             }, completion: nil)
         } else {
-            self.artworkImageView.image = image
+            self.artworkView.image = image
         }
     }
 
-    private func updatePlayPauseIcon(isPlaying: Bool, animated: Bool) {
-        guard self.currentIsPlaying != isPlaying else {
+    func setExpanded(_ expanded: Bool) {
+        guard self.isExpanded != expanded else {
             return
         }
-        self.currentIsPlaying = isPlaying
-        let config = UIImage.SymbolConfiguration(pointSize: 26.0, weight: .bold)
-        guard let image = UIImage(systemName: isPlaying ? "pause.fill" : "play.fill", withConfiguration: config) else {
-            return
+        self.isExpanded = expanded
+        if expanded {
+            self.expandedContainer.isHidden = false
         }
-        if animated && !UIAccessibility.isReduceMotionEnabled {
-            if #available(iOS 17.0, *) {
-                self.playPauseImageView.setSymbolImage(image, contentTransition: .replace)
+        self.updateDisplayLink()
+    }
+
+    func layout(size: CGSize, animated: Bool) {
+        let apply = {
+            self.layoutContent(size: size)
+        }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if animated && !reduceMotion {
+            UIView.animate(withDuration: 0.45, delay: 0.0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply, completion: nil)
+        } else {
+            apply()
+        }
+
+        let expanded = self.isExpanded
+        let contentAnimations = {
+            self.expandedContainer.alpha = expanded ? 1.0 : 0.0
+            self.expandedContainer.transform = expanded ? .identity : CGAffineTransform(scaleX: 0.92, y: 0.92)
+            self.miniPlayButton.alpha = expanded ? 0.0 : 1.0
+            self.miniTrack.alpha = expanded ? 0.0 : 1.0
+        }
+        let contentCompletion: (Bool) -> Void = { _ in
+            if !self.isExpanded {
+                self.expandedContainer.isHidden = true
+            }
+        }
+        if animated {
+            if reduceMotion {
+                UIView.animate(withDuration: 0.2, delay: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: contentAnimations, completion: contentCompletion)
+            } else if expanded {
+                self.expandedContainer.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+                UIView.animate(withDuration: 0.32, delay: 0.08, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: contentAnimations, completion: contentCompletion)
             } else {
-                UIView.transition(with: self.playPauseImageView, duration: 0.18, options: .transitionCrossDissolve, animations: {
-                    self.playPauseImageView.image = image
-                }, completion: nil)
+                UIView.animate(withDuration: 0.2, delay: 0.0, options: [.curveEaseIn, .allowUserInteraction, .beginFromCurrentState], animations: contentAnimations, completion: contentCompletion)
             }
         } else {
-            self.playPauseImageView.image = image
+            contentAnimations()
+            contentCompletion(true)
         }
     }
 
-    private func expandedFrame(from anchor: CGRect) -> CGRect {
-        return CGRect(x: anchor.minX, y: anchor.minY, width: anchor.width, height: self.expandedHeight)
+    private func layoutContent(size: CGSize) {
+        let width = size.width
+        let expanded = self.isExpanded
+
+        let closeFrame: CGRect
+        let artworkFrame: CGRect
+        let titleFrame: CGRect
+        if expanded {
+            artworkFrame = CGRect(x: 14.0, y: 12.0, width: 56.0, height: 56.0)
+            closeFrame = CGRect(x: width - 46.0, y: 10.0, width: 40.0, height: 40.0)
+            let titleX = artworkFrame.maxX + 12.0
+            titleFrame = CGRect(x: titleX, y: 19.0, width: max(0.0, closeFrame.minX - titleX - 4.0), height: 42.0)
+        } else {
+            artworkFrame = CGRect(x: 10.0, y: 6.0, width: 28.0, height: 28.0)
+            closeFrame = CGRect(x: width - 42.0, y: 0.0, width: 40.0, height: 40.0)
+            let titleX = artworkFrame.maxX + 10.0
+            titleFrame = CGRect(x: titleX, y: 2.0, width: max(0.0, closeFrame.minX - 40.0 - titleX), height: 36.0)
+        }
+        self.artworkView.frame = artworkFrame
+        self.artworkView.layer.cornerRadius = expanded ? 10.0 : 6.0
+        self.closeButton.frame = closeFrame
+        self.miniPlayButton.frame = CGRect(x: width - 82.0, y: 0.0, width: 40.0, height: 40.0)
+
+        self.titleContainer.bounds = CGRect(origin: CGPoint(), size: titleFrame.size)
+        self.titleContainer.center = CGPoint(x: titleFrame.midX, y: titleFrame.midY)
+        self.titleContainer.transform = .identity
+        self.titleContainer.alpha = 1.0
+        let titleFont = expanded ? Font.semibold(16.0) : Font.semibold(14.0)
+        let subtitleFont = expanded ? Font.regular(14.0) : Font.regular(12.0)
+        self.titleLabel.font = titleFont
+        self.subtitleLabel.font = subtitleFont
+        let titleHeight = ceil(titleFont.lineHeight)
+        let subtitleHeight = ceil(subtitleFont.lineHeight)
+        let spacing: CGFloat = expanded ? 3.0 : 1.0
+        let totalHeight = titleHeight + spacing + subtitleHeight
+        let textY = floor((titleFrame.height - totalHeight) * 0.5)
+        self.titleLabel.frame = CGRect(x: 0.0, y: textY, width: titleFrame.width, height: titleHeight)
+        self.subtitleLabel.frame = CGRect(x: 0.0, y: textY + titleHeight + spacing, width: titleFrame.width, height: subtitleHeight)
+
+        self.miniTrack.frame = CGRect(x: 0.0, y: AyuMusicIslandView.collapsedHeight - 2.0, width: width, height: 2.0)
+
+        self.expandedContainer.bounds = CGRect(x: 0.0, y: 0.0, width: width, height: AyuMusicIslandView.expandedHeight - 72.0)
+        self.expandedContainer.center = CGPoint(x: width * 0.5, y: 72.0 + (AyuMusicIslandView.expandedHeight - 72.0) * 0.5)
+        self.scrubberView.frame = CGRect(x: 14.0, y: 6.0, width: width - 28.0, height: 22.0)
+        let rowY: CGFloat = 34.0
+        let rowHeight: CGFloat = 46.0
+        let centerX = floor(width * 0.5)
+        self.playButton.frame = CGRect(x: centerX - 26.0, y: rowY, width: 52.0, height: rowHeight)
+        self.previousButton.frame = CGRect(x: centerX - 26.0 - 64.0, y: rowY, width: 52.0, height: rowHeight)
+        self.nextButton.frame = CGRect(x: centerX + 26.0 + 12.0, y: rowY, width: 52.0, height: rowHeight)
+        self.stopButton.frame = CGRect(x: 8.0, y: rowY, width: 46.0, height: rowHeight)
+        self.equalizerView.frame = CGRect(x: width - 14.0 - 34.0, y: rowY + 11.0, width: 34.0, height: 24.0)
+        self.renderProgress()
     }
 
-    private func layoutInnerContent(size: CGSize) {
-        let side: CGFloat = 14.0
-        let top: CGFloat = 12.0
-        let closeSize: CGFloat = 34.0
-        let artworkSize: CGFloat = 38.0
-
-        self.closeButton.frame = CGRect(x: size.width - side - closeSize + 6.0, y: top + 2.0, width: closeSize, height: closeSize)
-        self.headerTapArea.frame = CGRect(x: side, y: top, width: max(40.0, self.closeButton.frame.minX - side - 6.0), height: artworkSize)
-
-        self.artworkImageView.frame = CGRect(x: 0.0, y: 0.0, width: artworkSize, height: artworkSize)
-        let textX = artworkSize + 10.0
-        let textWidth = max(20.0, self.headerTapArea.bounds.width - textX)
-        self.titleLabel.frame = CGRect(x: textX, y: 1.0, width: textWidth, height: 19.0)
-        self.subtitleLabel.frame = CGRect(x: textX, y: 20.0, width: textWidth, height: 17.0)
-
-        let scrubberY = top + artworkSize + 10.0
-        self.scrubberView.frame = CGRect(x: side, y: scrubberY, width: size.width - side * 2.0, height: 28.0)
-
-        let controlsY = scrubberY + 28.0 + 8.0
-        self.controlsRow.frame = CGRect(x: side, y: controlsY, width: size.width - side * 2.0, height: 42.0)
-
-        let rowCenterX = self.controlsRow.bounds.width * 0.5
-        let rowCenterY = self.controlsRow.bounds.height * 0.5
-        let playSize: CGFloat = 42.0
-        let skipSize: CGFloat = 38.0
-        let skipOffset: CGFloat = 58.0
-
-        self.playPauseButton.frame = CGRect(x: rowCenterX - playSize * 0.5, y: rowCenterY - playSize * 0.5, width: playSize, height: playSize)
-        self.playPauseImageView.frame = self.playPauseButton.bounds
-        self.backwardButton.frame = CGRect(x: rowCenterX - skipOffset - skipSize * 0.5, y: rowCenterY - skipSize * 0.5, width: skipSize, height: skipSize)
-        self.forwardButton.frame = CGRect(x: rowCenterX + skipOffset - skipSize * 0.5, y: rowCenterY - skipSize * 0.5, width: skipSize, height: skipSize)
-
-        let eqSize = CGSize(width: 26.0, height: 18.0)
-        self.equalizerView.frame = CGRect(
-            x: self.controlsRow.bounds.width - eqSize.width - 2.0,
-            y: rowCenterY - eqSize.height * 0.5,
-            width: eqSize.width,
-            height: eqSize.height
-        )
+    private func currentPosition() -> Double {
+        if let scrubbingTime = self.scrubbingTime {
+            return scrubbingTime
+        }
+        return self.state?.livePosition() ?? 0.0
     }
 
-    func animateExpand(from anchorFrame: CGRect) {
-        self.anchorFrame = anchorFrame
-        self.isExpanded = true
-        self.isCollapsing = false
-
-        let targetFrame = self.expandedFrame(from: anchorFrame)
-        let targetShadowOpacity: Float = (self.state?.isDark ?? true) ? 0.34 : 0.14
-        self.layoutInnerContent(size: targetFrame.size)
-
-        if UIAccessibility.isReduceMotionEnabled {
-            self.cardContainer.frame = targetFrame
-            self.glassView.frame = self.cardContainer.bounds
-            self.glassView.layer.cornerRadius = self.expandedCornerRadius
-            self.tintOverlayView.frame = self.glassView.bounds
-            self.contentContainer.frame = self.glassView.bounds
-            self.contentContainer.transform = .identity
-            self.contentContainer.alpha = 1.0
-            self.cardContainer.alpha = 0.0
-            self.cardContainer.layer.shadowOpacity = targetShadowOpacity
-
-            UIView.animate(withDuration: 0.2, delay: 0.0, options: [.curveEaseOut], animations: {
-                self.cardContainer.alpha = 1.0
-            }, completion: { [weak self] _ in
-                self?.updateDisplayLinkState()
-            })
+    private func renderProgress() {
+        guard let state = self.state else {
             return
         }
-
-        self.cardContainer.alpha = 1.0
-        self.cardContainer.transform = .identity
-        self.cardContainer.frame = anchorFrame
-        self.glassView.frame = self.cardContainer.bounds
-        self.glassView.layer.cornerRadius = min(self.collapsedCornerRadius, anchorFrame.height * 0.5)
-        self.tintOverlayView.frame = self.glassView.bounds
-        self.contentContainer.frame = CGRect(origin: .zero, size: targetFrame.size)
-        self.contentContainer.alpha = 0.0
-        self.contentContainer.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
-
-        UIView.animate(
-            withDuration: 0.45,
-            delay: 0.0,
-            usingSpringWithDamping: 0.8,
-            initialSpringVelocity: 0.0,
-            options: [.allowUserInteraction, .beginFromCurrentState],
-            animations: {
-                self.cardContainer.frame = targetFrame
-                self.glassView.frame = self.cardContainer.bounds
-                self.glassView.layer.cornerRadius = self.expandedCornerRadius
-                self.tintOverlayView.frame = self.glassView.bounds
-                self.cardContainer.layer.shadowOpacity = targetShadowOpacity
-            },
-            completion: { [weak self] _ in
-                self?.updateDisplayLinkState()
-            }
-        )
-
-        UIView.animate(
-            withDuration: 0.28,
-            delay: 0.08,
-            options: [.curveEaseOut, .allowUserInteraction],
-            animations: {
-                self.contentContainer.alpha = 1.0
-                self.contentContainer.transform = .identity
-            },
-            completion: nil
-        )
+        let position = self.currentPosition()
+        let fraction = state.duration > 0.0 ? CGFloat(max(0.0, min(1.0, position / state.duration))) : 0.0
+        let trackHeight: CGFloat = self.panMode == .scrub ? 4.0 : 2.0
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.miniTrack.frame = CGRect(x: 0.0, y: AyuMusicIslandView.collapsedHeight - trackHeight, width: self.bounds.width, height: trackHeight)
+        self.miniFill.frame = CGRect(x: 0.0, y: 0.0, width: self.bounds.width * fraction, height: trackHeight)
+        CATransaction.commit()
+        if self.isExpanded {
+            self.scrubberView.update(currentTime: position, duration: state.duration, canSeek: state.canSeek)
+        }
     }
 
-    func animateCollapse(to anchorFrame: CGRect, completion: @escaping () -> Void) {
-        guard !self.isCollapsing else {
-            return
+    private func shouldAnimateEqualizer() -> Bool {
+        guard let state = self.state else {
+            return false
         }
-        self.isCollapsing = true
-        self.isExpanded = false
-        self.stopDisplayLink()
-
-        if UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.18, delay: 0.0, options: [.curveEaseIn], animations: {
-                self.cardContainer.alpha = 0.0
-            }, completion: { _ in
-                completion()
-            })
-            return
-        }
-
-        UIView.animate(withDuration: 0.16, delay: 0.0, options: [.curveEaseIn], animations: {
-            self.contentContainer.alpha = 0.0
-            self.contentContainer.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
-        }, completion: nil)
-
-        UIView.animate(
-            withDuration: 0.45,
-            delay: 0.0,
-            usingSpringWithDamping: 0.8,
-            initialSpringVelocity: 0.0,
-            options: [.beginFromCurrentState],
-            animations: {
-                self.cardContainer.transform = .identity
-                self.cardContainer.frame = anchorFrame
-                self.glassView.frame = self.cardContainer.bounds
-                self.glassView.layer.cornerRadius = min(self.collapsedCornerRadius, anchorFrame.height * 0.5)
-                self.tintOverlayView.frame = self.glassView.bounds
-                self.cardContainer.layer.shadowOpacity = 0.0
-            },
-            completion: { _ in
-                completion()
-            }
-        )
+        return state.isPlaying && !ayuInlineIsThermallyConstrained() && !UIAccessibility.isReduceMotionEnabled
     }
 
-    private func updateDisplayLinkState() {
-        let shouldRun = self.isExpanded && !self.isCollapsing && self.isAppActive
-        if shouldRun {
-            if self.displayLink == nil {
-                let link = CADisplayLink(target: self, selector: #selector(self.tick(_:)))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+    private func updateDisplayLink() {
+        let playing = self.state?.isPlaying ?? false
+        let needsLink = self.window != nil && (playing || self.scrubbingTime != nil)
+        if needsLink {
+            let fps = self.isExpanded ? 30 : 10
+            if let link = self.displayLink {
+                link.preferredFramesPerSecond = fps
+            } else {
+                let link = CADisplayLink(target: AyuMusicIslandWeakTarget(self), selector: #selector(AyuMusicIslandWeakTarget.tick(_:)))
+                link.preferredFramesPerSecond = fps
                 link.add(to: .main, forMode: .common)
                 self.displayLink = link
             }
-        } else {
-            self.stopDisplayLink()
+        } else if let link = self.displayLink {
+            link.invalidate()
+            self.displayLink = nil
         }
-    }
-
-    private func stopDisplayLink() {
-        self.displayLink?.invalidate()
-        self.displayLink = nil
-    }
-
-    private func updateEqualizerIdleIfNeeded() {
-        let shouldBounce = (self.state?.isPlaying ?? false) && self.isExpanded && !self.isCollapsing && self.isAppActive && !UIAccessibility.isReduceMotionEnabled && !ayuInlineIsThermallyConstrained()
-        if !shouldBounce {
+        if !self.shouldAnimateEqualizer() {
             self.equalizerView.render(phase: self.eqPhase, active: false, animated: true)
         }
+        self.renderProgress()
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
-        guard let state = self.state, self.isExpanded && !self.isCollapsing else {
-            self.stopDisplayLink()
-            return
-        }
-        self.scrubberView.update(currentTime: state.livePosition(), duration: state.duration, canSeek: state.canSeek)
-        let shouldBounce = state.isPlaying && !UIAccessibility.isReduceMotionEnabled && !ayuInlineIsThermallyConstrained()
-        if shouldBounce {
-            self.eqPhase += link.duration
+    fileprivate func tick() {
+        let now = CACurrentMediaTime()
+        let delta = self.lastTick > 0.0 ? min(0.1, now - self.lastTick) : 0.0
+        self.lastTick = now
+        self.renderProgress()
+        if self.isExpanded && self.shouldAnimateEqualizer() {
+            self.eqPhase += delta
             self.equalizerView.render(phase: self.eqPhase, active: true, animated: false)
-        } else {
-            self.equalizerView.render(phase: self.eqPhase, active: false, animated: false)
         }
-    }
-
-    @objc private func handleOutsideTap(_ recognizer: UITapGestureRecognizer) {
-        if recognizer.state == .ended {
-            self.onRequestCollapse?()
-        }
-    }
-
-    @objc private func handleHeaderTap() {
-        self.onOpenPlayer?()
     }
 
     @objc private func closePressed() {
-        self.onClosePlayer?()
+        self.onHide?()
     }
 
-    @objc private func backwardPressed() {
+    @objc private func stopPressed() {
+        self.onStop?()
+    }
+
+    @objc private func previousPressed() {
         self.onPrevious?()
+    }
+
+    @objc private func nextPressed() {
+        self.onNext?()
     }
 
     @objc private func playPausePressed() {
         self.onTogglePlayPause?()
     }
 
-    @objc private func forwardPressed() {
-        self.onNext?()
-    }
-
-    @objc private func handleCardLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        if recognizer.state == .began {
-            self.onRequestCollapse?()
-        }
-    }
-
-    @objc private func handleCardPan(_ recognizer: UIPanGestureRecognizer) {
-        guard self.isExpanded && !self.isCollapsing else {
+    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else {
             return
         }
+        if self.isExpanded {
+            let location = recognizer.location(in: self)
+            if self.artworkView.frame.insetBy(dx: -6.0, dy: -6.0).contains(location) {
+                self.onTap?()
+            }
+        } else {
+            self.onTap?()
+        }
+    }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began {
+            self.onLongPress?()
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view: UIView? = touch.view
+        while let current = view, current !== self {
+            if current is UIControl || current === self.scrubberView {
+                return false
+            }
+            view = current.superview
+        }
+        if self.isExpanded, gestureRecognizer is UILongPressGestureRecognizer {
+            return touch.location(in: self).y < 72.0
+        }
+        return true
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === self.panRecognizer, let pan = self.panRecognizer else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        let velocity = pan.velocity(in: self)
+        let location = pan.location(in: self)
+        if self.isExpanded {
+            if location.y > 72.0 {
+                return false
+            }
+            if velocity.y < 0.0 && abs(velocity.y) > abs(velocity.x) {
+                return true
+            }
+            return abs(velocity.x) > abs(velocity.y) * 1.3
+        }
+        return abs(velocity.x) > abs(velocity.y) * 1.3
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return false
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === self.panRecognizer {
+            return otherGestureRecognizer.view !== self && otherGestureRecognizer is UIPanGestureRecognizer
+        }
+        return false
+    }
+
+    @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         let translation = recognizer.translation(in: self)
         let velocity = recognizer.velocity(in: self)
         switch recognizer.state {
-        case .changed:
-            if translation.y < 0.0 {
-                let dampened = -pow(-translation.y, 0.8)
-                self.cardContainer.transform = CGAffineTransform(translationX: 0.0, y: dampened)
+        case .began:
+            let location = recognizer.location(in: self)
+            if self.isExpanded && velocity.y < 0.0 && abs(velocity.y) > abs(velocity.x) {
+                self.panMode = .collapse
+            } else if !self.isExpanded && location.y >= AyuMusicIslandView.collapsedHeight - 14.0 && (self.state?.canSeek ?? false) {
+                self.panMode = .scrub
+                self.scrubbingTime = self.scrubTime(at: location.x)
+                self.hapticGenerator = UIImpactFeedbackGenerator(style: .light)
+                self.hapticGenerator?.impactOccurred()
+                self.showScrubbingLabel()
+                self.updateDisplayLink()
             } else {
-                self.cardContainer.transform = .identity
+                self.panMode = .track
             }
-        case .ended, .cancelled:
-            if translation.y < -24.0 || velocity.y < -260.0 {
-                self.onRequestCollapse?()
-            } else {
-                UIView.animate(withDuration: 0.3, delay: 0.0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.0, options: [.allowUserInteraction], animations: {
-                    self.cardContainer.transform = .identity
-                }, completion: nil)
+        case .changed:
+            switch self.panMode {
+            case .track:
+                var offset = translation.x
+                let canGo = offset < 0.0 ? (self.state?.hasNext ?? false) : (self.state?.hasPrevious ?? false)
+                if !canGo {
+                    offset = offset * 0.25
+                }
+                self.titleContainer.transform = CGAffineTransform(translationX: offset, y: 0.0)
+                self.titleContainer.alpha = max(0.25, 1.0 - abs(offset) / max(1.0, self.titleContainer.bounds.width))
+            case .scrub:
+                self.scrubbingTime = self.scrubTime(at: recognizer.location(in: self).x)
+                self.showScrubbingLabel()
+                self.renderProgress()
+            case .collapse, .none:
+                break
+            }
+        case .ended, .cancelled, .failed:
+            let mode = self.panMode
+            self.panMode = .none
+            switch mode {
+            case .track:
+                let goNext = translation.x < -50.0 || velocity.x < -500.0
+                let goPrevious = translation.x > 50.0 || velocity.x > 500.0
+                let cancelled = recognizer.state != .ended
+                if !cancelled && goNext && (self.state?.hasNext ?? false) {
+                    self.finishTrackSwipe(direction: -1.0, action: self.onNext)
+                } else if !cancelled && goPrevious && (self.state?.hasPrevious ?? false) {
+                    self.finishTrackSwipe(direction: 1.0, action: self.onPrevious)
+                } else {
+                    UIView.animate(withDuration: 0.35, delay: 0.0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+                        self.titleContainer.transform = .identity
+                        self.titleContainer.alpha = 1.0
+                    }, completion: nil)
+                }
+            case .scrub:
+                let target = self.scrubbingTime
+                self.scrubbingTime = nil
+                self.restoreSubtitle()
+                if recognizer.state == .ended, let target {
+                    self.onSeek?(target)
+                }
+                self.hapticGenerator = nil
+                self.updateDisplayLink()
+            case .collapse:
+                if recognizer.state == .ended && (translation.y < -24.0 || velocity.y < -400.0) {
+                    self.onRequestCollapse?()
+                }
+            case .none:
+                break
             }
         default:
             break
         }
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        let point = touch.location(in: self)
-        if gestureRecognizer.view === self {
-            return !self.cardContainer.frame.contains(point)
+    private func finishTrackSwipe(direction: CGFloat, action: (() -> Void)?) {
+        let width = max(1.0, self.titleContainer.bounds.width)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        UIView.animate(withDuration: 0.16, delay: 0.0, options: [.curveEaseIn, .allowUserInteraction, .beginFromCurrentState], animations: {
+            self.titleContainer.transform = CGAffineTransform(translationX: direction * width * 0.6, y: 0.0)
+            self.titleContainer.alpha = 0.0
+        }, completion: { _ in
+            action?()
+            self.titleContainer.transform = CGAffineTransform(translationX: -direction * width * 0.4, y: 0.0)
+            UIView.animate(withDuration: 0.3, delay: 0.05, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+                self.titleContainer.transform = .identity
+                self.titleContainer.alpha = 1.0
+            }, completion: nil)
+        })
+    }
+
+    private func scrubTime(at x: CGFloat) -> Double {
+        guard let state = self.state, state.duration > 0.0, self.bounds.width > 0.0 else {
+            return 0.0
         }
-        if let touchedView = touch.view {
-            if touchedView.isDescendant(of: self.scrubberView) || touchedView.isDescendant(of: self.controlsRow) || touchedView.isDescendant(of: self.closeButton) {
-                return false
-            }
+        let fraction = max(0.0, min(1.0, x / self.bounds.width))
+        return Double(fraction) * state.duration
+    }
+
+    private func showScrubbingLabel() {
+        guard let state = self.state, let time = self.scrubbingTime else {
+            return
         }
-        return true
+        self.subtitleLabel.text = "\(ayuInlineFormatTime(time)) / \(ayuInlineFormatTime(state.duration))"
+    }
+
+    private func restoreSubtitle() {
+        self.subtitleLabel.text = self.state?.subtitle
+    }
+}
+
+private final class AyuMusicIslandWeakTarget: NSObject {
+    private weak var target: AyuMusicIslandView?
+
+    init(_ target: AyuMusicIslandView) {
+        self.target = target
+    }
+
+    @objc func tick(_ link: CADisplayLink) {
+        if let target = self.target {
+            target.tick()
+        } else {
+            link.invalidate()
+        }
     }
 }

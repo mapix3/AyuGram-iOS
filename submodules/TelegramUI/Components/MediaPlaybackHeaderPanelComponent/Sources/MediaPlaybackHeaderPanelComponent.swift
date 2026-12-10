@@ -15,6 +15,7 @@ import TelegramUIPreferences
 import PresentationDataUtils
 import TelegramStringFormatting
 import SGSimpleSettings
+import SGStrings
 
 public final class MediaPlaybackHeaderPanelComponent: Component {
     public let context: AccountContext
@@ -23,6 +24,7 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
     public let data: GlobalControlPanelsContext.MediaPlayback
     public let controller: () -> ViewController?
     public let shouldPerformAction: ((@escaping () -> Void) -> Void)?
+    let islandVersion: Int
     
     public init(
         context: AccountContext,
@@ -38,9 +40,13 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         self.data = data
         self.controller = controller
         self.shouldPerformAction = shouldPerformAction
+        self.islandVersion = AyuMusicIslandStore.version
     }
     
     public static func ==(lhs: MediaPlaybackHeaderPanelComponent, rhs: MediaPlaybackHeaderPanelComponent) -> Bool {
+        if lhs.islandVersion != rhs.islandVersion {
+            return false
+        }
         if lhs.context !== rhs.context {
             return false
         }
@@ -64,15 +70,20 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
         
         private var playlistPreloadDisposable: Disposable?
         private var isExpanded = false
-        private var inlineExpandedView: AyuInlineMusicExpandedView?
+        private var island: AyuMusicIslandView?
         private var latestPlaybackStatus: MediaPlayerStatus?
+        private var islandStatusDisposable: Disposable?
         private var loadedArtworkTrackId: String?
         private var cachedArtworkImage: UIImage?
         private var artworkDataDisposable: Disposable?
         private var artworkFetchDisposable: Disposable?
+        private var keyboardObserver: NSObjectProtocol?
         
         public override init(frame: CGRect) {
             super.init(frame: frame)
+            self.keyboardObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main, using: { [weak self] _ in
+                self?.setExpanded(false, animated: true)
+            })
         }
         
         required public init?(coder: NSCoder) {
@@ -83,118 +94,143 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
             self.playlistPreloadDisposable?.dispose()
             self.artworkDataDisposable?.dispose()
             self.artworkFetchDisposable?.dispose()
-            self.inlineExpandedView?.removeFromSuperview()
-            self.inlineExpandedView = nil
+            self.islandStatusDisposable?.dispose()
+            if let keyboardObserver = self.keyboardObserver {
+                NotificationCenter.default.removeObserver(keyboardObserver)
+            }
         }
 
         public override func didMoveToWindow() {
             super.didMoveToWindow()
             if self.window == nil && self.isExpanded {
-                self.collapseInlineExpanded(animated: false, completion: nil)
+                self.setExpanded(false, animated: false)
             }
         }
 
-        public override func layoutSubviews() {
-            super.layoutSubviews()
-            if self.isExpanded, let window = self.window, let expandedView = self.inlineExpandedView {
-                expandedView.frame = window.bounds
-                expandedView.updateAnchorFrame(self.convert(self.bounds, to: window))
+        private func setExpanded(_ expanded: Bool, animated: Bool) {
+            guard self.isExpanded != expanded else {
+                return
+            }
+            if expanded {
+                guard AyuGramSettings.shared.extra.musicIsland, let component = self.component, case .music = component.data.kind, self.island != nil else {
+                    return
+                }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+            self.isExpanded = expanded
+            self.island?.setExpanded(expanded)
+            AyuMusicIslandStore.bump()
+            guard let component = self.component else {
+                return
+            }
+            if let controller = component.controller(), self.window != nil {
+                controller.requestLayout(transition: animated ? .animated(duration: 0.45, curve: .spring) : .immediate)
             }
         }
 
-        private func handlePlaybackStatusUpdate(_ status: MediaPlayerStatus) {
+        private func handleIslandStatus(_ status: MediaPlayerStatus) {
             self.latestPlaybackStatus = status
-            if self.isExpanded {
-                self.syncInlineExpandedView(animated: true)
-            }
+            self.syncIsland()
         }
 
-        private func toggleInlineExpanded() {
-            guard AyuGramSettings.shared.extra.musicIsland else {
+        private func syncIsland() {
+            guard let island = self.island, let component = self.component else {
                 return
             }
-            if self.isExpanded {
-                self.collapseInlineExpanded(animated: true, completion: nil)
+            let strings = component.strings
+            island.apply(state: self.makeInlineState(component: component), strings: (
+                hide: i18n("Ayu.MusicIsland.Hide", strings.baseLanguageCode),
+                stop: strings.VoiceOver_Media_PlaybackStop,
+                play: strings.VoiceOver_Media_PlaybackPlay,
+                pause: strings.VoiceOver_Media_PlaybackPause,
+                previous: i18n("Ayu.MusicIsland.Previous", strings.baseLanguageCode),
+                next: i18n("Ayu.MusicIsland.Next", strings.baseLanguageCode)
+            ))
+            self.syncIslandArtwork(component: component)
+        }
+
+        private func syncIslandArtwork(component: MediaPlaybackHeaderPanelComponent) {
+            guard let island = self.island else {
                 return
             }
-            guard let window = self.window, let component = self.component else {
+            let trackId = String(describing: component.data.item.stableId)
+            if self.loadedArtworkTrackId == trackId {
+                if let cached = self.cachedArtworkImage {
+                    island.applyArtwork(cached, key: trackId, animated: false)
+                }
                 return
             }
-            self.isExpanded = true
-            let anchorFrame = self.convert(self.bounds, to: window)
-            let expandedView = AyuInlineMusicExpandedView(frame: window.bounds)
-            expandedView.onTogglePlayPause = { [weak self] in
+            self.loadedArtworkTrackId = trackId
+            self.cachedArtworkImage = nil
+            self.artworkDataDisposable?.dispose()
+            self.artworkFetchDisposable?.dispose()
+            let fallback = ayuInlineMakeFallbackArtwork(title: "", isVoiceOrVideo: false, isDark: component.theme.overallDarkAppearance)
+            island.applyArtwork(fallback, key: trackId, animated: true)
+            let (dataDisposable, fetchDisposable) = ayuInlineLoadTelegramArtwork(account: component.data.account, item: component.data.item, completion: { [weak self] image in
+                guard let self, self.loadedArtworkTrackId == trackId, let image else {
+                    return
+                }
+                self.cachedArtworkImage = image
+                self.island?.applyArtwork(image, key: trackId, animated: true)
+            })
+            self.artworkDataDisposable = dataDisposable
+            self.artworkFetchDisposable = fetchDisposable
+        }
+
+        private func makeIsland(component: MediaPlaybackHeaderPanelComponent) -> AyuMusicIslandView {
+            let island = AyuMusicIslandView(frame: CGRect())
+            island.onTap = { [weak self] in
+                self?.panel?.tapAction?()
+            }
+            island.onLongPress = { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.setExpanded(!self.isExpanded, animated: true)
+            }
+            island.onRequestCollapse = { [weak self] in
+                self?.setExpanded(false, animated: true)
+            }
+            island.onTogglePlayPause = { [weak self] in
                 self?.panel?.togglePlayPause?()
             }
-            expandedView.onPrevious = { [weak self] in
+            island.onPrevious = { [weak self] in
                 self?.panel?.playPrevious?()
             }
-            expandedView.onNext = { [weak self] in
+            island.onNext = { [weak self] in
                 self?.panel?.playNext?()
             }
-            expandedView.onSeek = { [weak self] seconds in
+            island.onSeek = { [weak self] seconds in
                 guard let self, let component = self.component else {
                     return
                 }
                 component.context.sharedContext.mediaManager.playlistControl(.seek(seconds), type: component.data.kind)
             }
-            expandedView.onClosePlayer = { [weak self] in
-                self?.collapseInlineExpanded(animated: true, completion: { [weak self] in
-                    self?.panel?.close?()
-                })
+            island.onHide = { [weak self] in
+                guard let self, let component = self.component else {
+                    return
+                }
+                self.setExpanded(false, animated: false)
+                GlobalControlPanelsContext.ayuDismissMediaPanel(key: String(describing: component.data.item.stableId))
             }
-            expandedView.onOpenPlayer = { [weak self] in
-                self?.collapseInlineExpanded(animated: true, completion: { [weak self] in
-                    self?.panel?.tapAction?()
-                })
+            island.onStop = { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.setExpanded(false, animated: false)
+                self.panel?.close?()
             }
-            expandedView.onRequestCollapse = { [weak self] in
-                self?.collapseInlineExpanded(animated: true, completion: nil)
-            }
-
-            let state = self.makeInlineState(component: component)
-            expandedView.applyState(state, animated: false)
-            self.inlineExpandedView = expandedView
-            self.syncInlineArtwork(component: component, animated: false)
-
-            window.addSubview(expandedView)
-            if UIAccessibility.isReduceMotionEnabled {
-                self.panel?.view.alpha = 0.0
-            } else {
-                UIView.animate(withDuration: 0.12, animations: {
-                    self.panel?.view.alpha = 0.0
-                })
-            }
-            expandedView.animateExpand(from: anchorFrame)
-        }
-
-        private func collapseInlineExpanded(animated: Bool, completion: (() -> Void)?) {
-            guard self.isExpanded || self.inlineExpandedView != nil else {
-                completion?()
-                return
-            }
-            self.isExpanded = false
-            guard let expandedView = self.inlineExpandedView else {
-                self.panel?.view.alpha = 1.0
-                completion?()
-                return
-            }
-            self.inlineExpandedView = nil
-            if !animated {
-                expandedView.removeFromSuperview()
-                self.panel?.view.alpha = 1.0
-                completion?()
-                return
-            }
-            let anchorFrame = self.window.map { self.convert(self.bounds, to: $0) } ?? CGRect(x: 0.0, y: 0.0, width: self.bounds.width, height: self.bounds.height)
-            UIView.animate(withDuration: 0.16, delay: 0.18, options: [.curveEaseOut], animations: {
-                self.panel?.view.alpha = 1.0
-            }, completion: nil)
-            expandedView.animateCollapse(to: anchorFrame, completion: { [weak self, weak expandedView] in
-                expandedView?.removeFromSuperview()
-                self?.panel?.view.alpha = 1.0
-                completion?()
+            self.islandStatusDisposable?.dispose()
+            self.islandStatusDisposable = (component.context.sharedContext.mediaManager.globalMediaPlayerState
+            |> deliverOnMainQueue).start(next: { [weak self] value in
+                guard let self else {
+                    return
+                }
+                if let value, case let .state(state) = value.1 {
+                    self.handleIslandStatus(state.status)
+                }
             })
+            return island
         }
 
         private func makeInlineState(component: MediaPlaybackHeaderPanelComponent) -> AyuInlineMusicState {
@@ -288,53 +324,6 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
             )
         }
 
-        private func syncInlineExpandedView(animated: Bool) {
-            guard self.isExpanded, let expandedView = self.inlineExpandedView, let component = self.component else {
-                return
-            }
-            expandedView.applyState(self.makeInlineState(component: component), animated: animated)
-            self.syncInlineArtwork(component: component, animated: animated)
-        }
-
-        private func syncInlineArtwork(component: MediaPlaybackHeaderPanelComponent, animated: Bool) {
-            guard let expandedView = self.inlineExpandedView else {
-                return
-            }
-            let trackId = String(describing: component.data.item.stableId)
-            if self.loadedArtworkTrackId == trackId, let cached = self.cachedArtworkImage {
-                expandedView.applyArtwork(cached, animated: false)
-                return
-            }
-            let isVoiceOrVideo: Bool
-            switch component.data.kind {
-            case .music:
-                isVoiceOrVideo = false
-            default:
-                isVoiceOrVideo = true
-            }
-            let state = self.makeInlineState(component: component)
-            let fallback = ayuInlineMakeFallbackArtwork(title: state.title, isVoiceOrVideo: isVoiceOrVideo, isDark: component.theme.overallDarkAppearance)
-            expandedView.applyArtwork(fallback, animated: animated)
-
-            if self.loadedArtworkTrackId == trackId {
-                return
-            }
-            self.loadedArtworkTrackId = trackId
-            self.cachedArtworkImage = nil
-            self.artworkDataDisposable?.dispose()
-            self.artworkFetchDisposable?.dispose()
-
-            let (dataDisp, fetchDisp) = ayuInlineLoadTelegramArtwork(account: component.data.account, item: component.data.item, completion: { [weak self] image in
-                guard let self, self.loadedArtworkTrackId == trackId, let image else {
-                    return
-                }
-                self.cachedArtworkImage = image
-                self.inlineExpandedView?.applyArtwork(image, animated: true)
-            })
-            self.artworkDataDisposable = dataDisp
-            self.artworkFetchDisposable = fetchDisp
-        }
-
         private func performAction(_ action: @escaping () -> Void) {
             guard let component = self.component else {
                 return
@@ -388,14 +377,13 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 
                 panel.containerNode.headerNode.playbackStatus = delayedStatus
                 |> deliverOnMainQueue
-                |> map { [weak self] state -> MediaPlayerStatus in
+                |> map { state -> MediaPlayerStatus in
                     let status: MediaPlayerStatus
                     if let stateOrLoading = state?.1, case let .state(state) = stateOrLoading {
                         status = state.status
                     } else {
                         status = MediaPlayerStatus(generationTimestamp: 0.0, duration: 0.0, dimensions: CGSize(), timestamp: 0.0, baseRate: 1.0, seekId: 0, status: .paused, soundEnabled: true)
                     }
-                    self?.handlePlaybackStatusUpdate(status)
                     return status
                 }
                 
@@ -521,11 +509,6 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                         component.context.sharedContext.mediaManager.playlistControl(.previous, type: component.data.kind)
                     })
                 }
-                panel.longPressAction = { [weak self] in
-                    self?.performAction({ [weak self] in
-                        self?.toggleInlineExpanded()
-                    })
-                }
                 panel.tapAction = { [weak self] in
                     self?.performAction({ [weak self] in
                         guard let self, let component = self.component, let controller = component.controller(), let navigationController = controller.navigationController as? NavigationController else {
@@ -647,8 +630,19 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 }
             }
             
-            let size = CGSize(width: availableSize.width, height: 40.0)
-            let panelFrame = CGRect(origin: CGPoint(), size: size)
+            let useIsland: Bool
+            if AyuGramSettings.shared.extra.musicIsland, case .music = component.data.kind {
+                useIsland = true
+            } else {
+                useIsland = false
+            }
+            if !useIsland && self.isExpanded {
+                self.isExpanded = false
+                self.island?.setExpanded(false)
+            }
+
+            let size = CGSize(width: availableSize.width, height: useIsland && self.isExpanded ? AyuMusicIslandView.expandedHeight : AyuMusicIslandView.collapsedHeight)
+            let panelFrame = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: 40.0))
             transition.setFrame(view: panel.view, frame: panelFrame)
             panel.updateLayout(size: panelFrame.size, leftInset: 0.0, rightInset: 0.0, transition: transition.containedViewLayoutTransition)
             
@@ -677,12 +671,39 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                     largeEmoji: false
                 ))
             }
-            
-            if self.isExpanded {
-                self.syncInlineExpandedView(animated: true)
-                if let window = self.window, let expandedView = self.inlineExpandedView {
-                    expandedView.frame = window.bounds
-                    expandedView.updateAnchorFrame(self.convert(panelFrame, to: window))
+
+            if useIsland {
+                let island: AyuMusicIslandView
+                var islandIsNew = false
+                if let current = self.island {
+                    island = current
+                } else {
+                    island = self.makeIsland(component: component)
+                    self.island = island
+                    self.addSubview(island)
+                    islandIsNew = true
+                }
+                panel.view.isHidden = true
+                island.isHidden = false
+                island.setExpanded(self.isExpanded)
+                let islandFrame = CGRect(origin: CGPoint(), size: size)
+                let animated = !islandIsNew && island.frame.size.height != islandFrame.size.height
+                if animated {
+                    UIView.animate(withDuration: 0.45, delay: 0.0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+                        island.frame = islandFrame
+                    }, completion: nil)
+                } else {
+                    island.frame = islandFrame
+                }
+                island.layout(size: size, animated: animated)
+                self.syncIsland()
+            } else {
+                panel.view.isHidden = false
+                if let island = self.island {
+                    self.island = nil
+                    island.removeFromSuperview()
+                    self.islandStatusDisposable?.dispose()
+                    self.islandStatusDisposable = nil
                 }
             }
 

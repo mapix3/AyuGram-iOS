@@ -436,6 +436,7 @@ private func selectStoryMedia(item: Stories.Item, preferredHighQuality: Bool) ->
 public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTransitionNode {
     private let pinchContainerNode: PinchSourceContainerNode
     private let imageNode: TransformImageNode
+    private var ayuNSFWGuard: AyuNSFWGuard?
     private var currentImageArguments: TransformImageArguments?
     /// Over a forwarded story's media area while the story is being fetched (the area already has its final size).
     private var storySkeletonNode: ShimmerEffectNode?
@@ -568,6 +569,10 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         
         self.imageNode.displaysAsynchronously = false
         self.pinchContainerNode.contentNode.addSubnode(self.imageNode)
+        self.ayuNSFWGuard = AyuNSFWGuard(target: self.imageNode, host: self)
+        self.imageNode.imageUpdated = { [weak self] image in
+            self?.ayuNSFWGuard?.consider(image: image)
+        }
         
         self.pinchContainerNode.activate = { [weak self] sourceNode in
             guard let strongSelf = self else {
@@ -1923,6 +1928,12 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             strongSelf.attributes = attributes
                             strongSelf.media = engineMedia
                             strongSelf.mediaIndex = mediaIndex
+                            if let mediaId = engineMedia._asMedia().id {
+                                strongSelf.ayuNSFWGuard?.setKey("m\(mediaId.namespace)_\(mediaId.id)")
+                                strongSelf.ayuNSFWGuard?.consider(image: strongSelf.imageNode.image)
+                            } else {
+                                strongSelf.ayuNSFWGuard?.setKey(nil)
+                            }
                             strongSelf.wideLayout = wideLayout
                             strongSelf.themeAndStrings = (presentationData.theme.theme, presentationData.strings, dateTimeFormat.decimalSeparator, presentationData.isPreview)
                             strongSelf.isBubblelessGlassPlates = !presentationData.chatBubbleCorners.bubbleMode

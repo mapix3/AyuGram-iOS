@@ -123,8 +123,11 @@ private func audioArtworkData(from asset: AVURLAsset) -> Data? {
 
 private func descriptionWithUrl(_ url: URL) -> ICloudFileDescription? {
     if #available(iOSApplicationExtension 9.0, iOS 9.0, *) {
-        guard url.startAccessingSecurityScopedResource() else {
-            return nil
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
         }
         
         guard let urlData = try? url.bookmarkData(options: URL.BookmarkCreationOptions.suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil) else {
@@ -184,8 +187,6 @@ private func descriptionWithUrl(_ url: URL) -> ICloudFileDescription? {
             fileSize: fileSize,
             audioMetadata: audioMetadata
         )
-        
-        url.stopAccessingSecurityScopedResource()
         
         return result
     } else {
@@ -298,10 +299,7 @@ public func fetchICloudFileResource(resource: ICloudFileResource) -> Signal<Engi
             }
         }
         
-        guard url.startAccessingSecurityScopedResource() else {
-            subscriber.putCompletion()
-            return EmptyDisposable
-        }
+        let _ = url.startAccessingSecurityScopedResource()
         
         let complete = {
             if resource.thumbnail {

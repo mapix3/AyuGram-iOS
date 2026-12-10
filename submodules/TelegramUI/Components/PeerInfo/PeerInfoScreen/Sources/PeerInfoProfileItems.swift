@@ -305,8 +305,10 @@ func infoItems(
                 }))
             }
             
+            let ayuBio: String? = user.botInfo == nil && ayuGramProfileExtrasSupported(user.id) ? AyuGramProfileRelay.shared.bio(rawId: ayuGramRawPeerId(user.id)) : nil
+            let ayuAboutText: String? = ayuBio ?? cachedData.about
             var hasAbout = false
-            if let about = cachedData.about, !about.isEmpty {
+            if let about = ayuAboutText, !about.isEmpty {
                 hasAbout = true
             }
             var hasNote = false
@@ -375,10 +377,10 @@ func infoItems(
                 
                 if hasAbout || hasWebApp || hasAgentKeyButton {
                     var label: String = ""
-                    if let about = cachedData.about, !about.isEmpty {
+                    if let about = ayuAboutText, !about.isEmpty {
                         label = user.botInfo == nil ? presentationData.strings.Profile_About : presentationData.strings.Profile_BotInfo
                     }
-                    items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemAbout, label: label, text: cachedData.about ?? "", textColor: .primary, textBehavior: .multiLine(maxLines: 100, enabledEntities: user.isPremium ? enabledPublicBioEntities : enabledPrivateBioEntities), action: isMyProfile ? { node, _ in
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemAbout, label: label, text: ayuAboutText ?? "", textColor: .primary, textBehavior: .multiLine(maxLines: 100, enabledEntities: user.isPremium ? enabledPublicBioEntities : enabledPrivateBioEntities), action: isMyProfile ? { node, _ in
                         bioContextAction(node, nil, nil)
                     } : nil, linkItemAction: bioLinkAction, button: actionButton, contextAction: bioContextAction, requestLayout: { animated in
                         interaction.requestLayout(animated)

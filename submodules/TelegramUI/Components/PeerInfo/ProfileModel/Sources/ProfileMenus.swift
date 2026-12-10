@@ -94,6 +94,7 @@ public enum ProfileMenuItemKind: Equatable {
     case translateBio
     case copyNote
     case ayuCopy
+    case ayuItem(AyuProfileMenuCommand)
     /// A group's or channel's link (`Conversation_ContextMenuCopy`), its description (`ChannelProfile_AboutActionCopy`).
     case copyGroupLink
     case copyDescription

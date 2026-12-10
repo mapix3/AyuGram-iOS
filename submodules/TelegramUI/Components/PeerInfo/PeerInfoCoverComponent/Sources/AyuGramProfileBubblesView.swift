@@ -658,7 +658,7 @@ public final class AyuGramProfileBubblesView: UIView {
     }
 
     private var shouldRun: Bool {
-        guard self.isActive, self.window != nil, !self.isHidden, self.alpha > 0.01, AyuGramThermalBudget.tier != .critical, AyuGramProfileBubblesView.motionAllowed, UIApplication.shared.applicationState != .background else {
+        guard self.isActive, self.window != nil, !self.isHidden, self.alpha > 0.01, AyuGramThermalBudget.allowsOrbits, AyuGramProfileBubblesView.motionAllowed, UIApplication.shared.applicationState != .background else {
             return false
         }
         guard let layout = self.currentLayout, layout.collapseFraction < 0.62 || self.draggedBubble != nil else {
@@ -671,7 +671,7 @@ public final class AyuGramProfileBubblesView: UIView {
     }
 
     private static var heatStopsMotion: Bool {
-        return AyuGramThermalBudget.tier == .critical
+        return !AyuGramThermalBudget.allowsOrbits
     }
 
     private var isSettled: Bool {
@@ -706,7 +706,7 @@ public final class AyuGramProfileBubblesView: UIView {
     }
 
     private func updateRunning() {
-        let framesPerSecond = AyuGramThermalBudget.tier == .nominal ? 60 : 30
+        let framesPerSecond = min(60, max(30, AyuGramThermalBudget.maxFramesPerSecond))
         if self.shouldRun {
             if let link = self.link, self.linkFramesPerSecond == framesPerSecond {
                 if link.isPaused {
@@ -958,7 +958,7 @@ public final class AyuGramProfileBubblesView: UIView {
         }
 
         let t = CGFloat(self.time)
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let lowPower = !AyuGramThermalBudget.allowsBlurAndLens
         let collapse = ayuBubbleClamp(layout.collapseFraction, 0.0, 1.0)
         let avatarRadius = max(24.0, layout.avatarDiameter / 2.0)
         let orbitX = min(layout.size.width * 0.43, avatarRadius * 3.4)

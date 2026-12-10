@@ -14,6 +14,18 @@ public struct AyuGramProfileLayoutPreset: Equatable {
     }
 }
 
+public struct AyuGramProfileStickerPreview: Equatable {
+    public let url: URL
+    public let isVideo: Bool
+    public let aspect: Double
+
+    public init(url: URL, isVideo: Bool, aspect: Double) {
+        self.url = url
+        self.isVideo = isVideo
+        self.aspect = aspect
+    }
+}
+
 public final class AyuGramProfileDesigner {
     public static let shared = AyuGramProfileDesigner()
     public static let didChange = Notification.Name("AyuGram.ProfileDesigner.didChange")
@@ -81,6 +93,10 @@ public final class AyuGramProfileDesigner {
     public private(set) var activePeerId: Int64?
     public private(set) var draft: [String: AyuGramProfileLayoutItem] = [:]
     public private(set) var original: [String: AyuGramProfileLayoutItem] = [:]
+    public private(set) var stickerPreviews: [String: AyuGramProfileStickerPreview] = [:]
+    public private(set) var removedStickers: Set<String> = []
+    public private(set) var uploadedStickers: Set<String> = []
+    public private(set) var uploadingStickers: Set<String> = []
     public var selected: String? {
         didSet {
             if oldValue != self.selected {
@@ -105,6 +121,10 @@ public final class AyuGramProfileDesigner {
         self.draft = layout
         self.original = layout
         self.selected = nil
+        self.stickerPreviews = [:]
+        self.removedStickers = []
+        self.uploadedStickers = []
+        self.uploadingStickers = []
         self.notify()
     }
 
@@ -113,11 +133,63 @@ public final class AyuGramProfileDesigner {
         self.draft = [:]
         self.original = [:]
         self.selected = nil
+        self.stickerPreviews = [:]
+        self.removedStickers = []
+        self.uploadedStickers = []
+        self.uploadingStickers = []
         self.notify()
     }
 
     public var hasChanges: Bool {
-        return self.draft != self.original
+        return self.draft != self.original || !self.removedStickers.isEmpty || !self.uploadedStickers.isEmpty || !self.uploadingStickers.isEmpty
+    }
+
+    public var isUploading: Bool {
+        return !self.uploadingStickers.isEmpty
+    }
+
+    public static func isSticker(_ element: String) -> Bool {
+        return AyuGramProfileLayoutItem.stickerSlots.contains(element)
+    }
+
+    public func freeStickerSlot(occupied: Set<String>) -> String? {
+        let taken = occupied.subtracting(self.removedStickers).union(self.stickerPreviews.keys).union(self.uploadingStickers)
+        return AyuGramProfileLayoutItem.stickerSlots.first(where: { !taken.contains($0) })
+    }
+
+    public func beginStickerUpload(slot: String, preview: AyuGramProfileStickerPreview) {
+        self.uploadingStickers.insert(slot)
+        self.removedStickers.remove(slot)
+        self.stickerPreviews[slot] = preview
+        let index = Double(AyuGramProfileLayoutItem.stickerSlots.firstIndex(of: slot) ?? 0)
+        self.draft[slot] = AyuGramProfileLayoutItem(x: -0.2 + 0.08 * index, y: 0.55 + 0.06 * index, scale: 1.0, alpha: 1.0, hidden: false)
+        self.selected = slot
+        self.notify()
+    }
+
+    public func finishStickerUpload(slot: String, success: Bool) {
+        self.uploadingStickers.remove(slot)
+        if success {
+            self.uploadedStickers.insert(slot)
+            self.stickerPreviews.removeValue(forKey: slot)
+        } else {
+            self.stickerPreviews.removeValue(forKey: slot)
+            self.draft.removeValue(forKey: slot)
+            if self.selected == slot {
+                self.selected = nil
+            }
+        }
+        self.notify()
+    }
+
+    public func removeSticker(_ slot: String) {
+        self.stickerPreviews.removeValue(forKey: slot)
+        self.removedStickers.insert(slot)
+        self.draft.removeValue(forKey: slot)
+        if self.selected == slot {
+            self.selected = nil
+        }
+        self.notify()
     }
 
     public func item(_ element: String) -> AyuGramProfileLayoutItem {
@@ -151,12 +223,15 @@ public final class AyuGramProfileDesigner {
 
     public func markSaved() {
         self.original = self.draft
+        self.removedStickers = []
+        self.uploadedStickers = []
         self.notify()
     }
 
     public func revert() {
         self.draft = self.original
         self.selected = nil
+        self.removedStickers = []
         self.notify()
     }
 
@@ -166,7 +241,7 @@ public final class AyuGramProfileDesigner {
     }
 
     public func resetAll() {
-        self.draft = [:]
+        self.draft = self.draft.filter { AyuGramProfileDesigner.isSticker($0.key) }
         self.notify()
     }
 }

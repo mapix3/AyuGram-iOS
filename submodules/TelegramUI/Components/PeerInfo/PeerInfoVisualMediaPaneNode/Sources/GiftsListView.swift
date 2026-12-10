@@ -52,6 +52,9 @@ final class GiftsListView: UIView {
     private var ayuHidesReal = false
     private var ayuHiddenKeys = Set<String>()
     private var ayuLastState: ProfileGiftsContext.State?
+    private var ayuReorderFakeKeys: [String]?
+    private var ayuReorderFakeInitialKeys: [String] = []
+    private var ayuFakeIdsMap: [AnyHashable: String] = [:]
         
     weak var parentController: ViewController?
         
@@ -202,7 +205,7 @@ final class GiftsListView: UIView {
                     }
                     stateItems = fixedStateItems
                 }
-                self.starsProducts = stateItems
+                self.starsProducts = self.ayuReorderFakes() + stateItems
                 self.pinnedReferences = Array(stateItems.filter { $0.pinnedToTop }.compactMap { $0.reference })
             } else {
                 self.starsProducts = self.ayuMerged(state.filteredGifts, state: state)
@@ -247,6 +250,9 @@ final class GiftsListView: UIView {
                     let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
                     self.statusPromise.set(.single(PeerInfoStatusData(text: presentationData.strings.SharedMedia_GiftCount(self.ayuHidesReal ? Int32(self.ayuFakeGifts.count) : max(0, (state.count ?? 0) - Int32(self.ayuHiddenCount(state)))), isActivity: true, key: .gifts)))
                 }
+                if self.isReordering, self.ayuCanReorderFakes, let current = self.starsProducts {
+                    self.starsProducts = self.ayuReorderFakes() + current.filter { !self.ayuIsFake($0) && $0.reference != nil }
+                }
                 if !self.isReordering, let state = self.ayuLastState {
                     self.starsProducts = self.ayuMerged(state.filteredGifts, state: state)
                     self.resultsAreEmpty = self.ayuResultsAreEmpty(state)
@@ -256,6 +262,7 @@ final class GiftsListView: UIView {
                         self.onContentUpdated()
                     }
                 }
+                self.ayuCheckPendingReorder()
             })
         }
         
@@ -395,10 +402,125 @@ final class GiftsListView: UIView {
     private func ayuIsFake(_ product: ProfileGiftsContext.State.StarGift) -> Bool {
         return product.reference == nil && self.ayuFakeGifts.contains(product)
     }
+
+    private var ayuCanReorderFakes: Bool {
+        return !self.isCollection && !self.canSelect && self.peerId == self.context.account.peerId && !self.ayuFakeGifts.isEmpty
+    }
+
+    private func ayuFakeSlug(_ product: ProfileGiftsContext.State.StarGift) -> String? {
+        if case let .unique(gift) = product.gift {
+            return gift.slug.lowercased()
+        }
+        return nil
+    }
+
+    private func ayuDefaultFakeOrder() -> [ProfileGiftsContext.State.StarGift] {
+        return self.ayuFakeGifts.filter { $0.pinnedToTop } + self.ayuFakeGifts.filter { !$0.pinnedToTop }
+    }
+
+    private func ayuReorderFakes() -> [ProfileGiftsContext.State.StarGift] {
+        guard self.isReordering, self.ayuCanReorderFakes else {
+            return []
+        }
+        let base = self.ayuDefaultFakeOrder()
+        guard let keys = self.ayuReorderFakeKeys else {
+            return base
+        }
+        var result: [ProfileGiftsContext.State.StarGift] = []
+        var used = Set<String>()
+        for key in keys {
+            if let gift = base.first(where: { self.ayuFakeSlug($0) == key }), !used.contains(key) {
+                result.append(gift)
+                used.insert(key)
+            }
+        }
+        for gift in base {
+            if let slug = self.ayuFakeSlug(gift), !used.contains(slug) {
+                result.append(gift)
+                used.insert(slug)
+            }
+        }
+        return result
+    }
+
+    private func ayuMoveFake(slug: String, toSlug: String) {
+        let current = self.ayuReorderFakes()
+        var keys = current.compactMap { self.ayuFakeSlug($0) }
+        guard let fromIndex = keys.firstIndex(of: slug), let toIndex = keys.firstIndex(of: toSlug), fromIndex != toIndex else {
+            return
+        }
+        guard current[fromIndex].pinnedToTop == current[toIndex].pinnedToTop else {
+            return
+        }
+        keys.remove(at: fromIndex)
+        keys.insert(slug, at: toIndex)
+        if self.ayuReorderFakeKeys != keys {
+            self.ayuReorderFakeKeys = keys
+            if let products = self.starsProducts {
+                self.starsProducts = self.ayuReorderFakes() + products.filter { !self.ayuIsFake($0) }
+            }
+            HapticFeedback().tap()
+            self.updateScrolling(transition: .spring(duration: 0.3))
+        }
+    }
+
+    private func ayuCommitFakeOrder() {
+        guard let keys = self.ayuReorderFakeKeys else {
+            return
+        }
+        self.ayuReorderFakeKeys = nil
+        guard keys != self.ayuReorderFakeInitialKeys else {
+            return
+        }
+        var reordered: [ProfileGiftsContext.State.StarGift] = []
+        for key in keys {
+            if let gift = self.ayuFakeGifts.first(where: { self.ayuFakeSlug($0) == key }) {
+                reordered.append(gift)
+            }
+        }
+        for gift in self.ayuFakeGifts where !reordered.contains(gift) {
+            reordered.append(gift)
+        }
+        self.ayuFakeGifts = reordered
+        ayuGramApplyOwnNftAction(accountPeerId: self.context.account.peerId, action: .reorder(keys: keys), completion: { [weak self] error in
+            guard let error else {
+                return
+            }
+            Queue.mainQueue().async {
+                guard let self, let presentationData = self.currentParams?.presentationData else {
+                    return
+                }
+                if case .notFound = error {
+                    return
+                }
+                self.parentController?.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: error.text(locale: presentationData.strings.baseLanguageCode), timeout: nil, customUndoText: nil), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            }
+        })
+    }
+
+    private func ayuCheckPendingReorder() {
+        guard self.ayuCanReorderFakes, !self.isReordering, AyuGramPendingGiftReorder.shared.hasPending else {
+            return
+        }
+        Queue.mainQueue().after(0.45) { [weak self] in
+            guard let self, !self.isReordering, AyuGramPendingGiftReorder.shared.hasPending else {
+                return
+            }
+            guard let slug = AyuGramPendingGiftReorder.shared.consume() else {
+                return
+            }
+            if self.ayuFakeGifts.contains(where: { self.ayuFakeSlug($0) == slug }) {
+                self.beginReordering()
+            }
+        }
+    }
         
     func item(at point: CGPoint) -> (AnyHashable, ComponentView<Empty>)? {
         for (id, visibleItem) in self.starsItems {
             if let view = visibleItem.1.view, view.frame.contains(point), let reference = visibleItem.0, self.isCollection || self.pinnedReferences.contains(reference) {
+                return (id, visibleItem.1)
+            }
+            if let view = visibleItem.1.view, view.frame.contains(point), visibleItem.0 == nil, self.ayuFakeIdsMap[id] != nil, self.ayuCanReorderFakes {
                 return (id, visibleItem.1)
             }
         }
@@ -430,10 +552,20 @@ final class GiftsListView: UIView {
             
             self.reorderRecognizer?.isEnabled = isReordering
             if isReordering && !self.ayuFakeGifts.isEmpty {
-                self.starsProducts = self.starsProducts?.filter { !self.ayuIsFake($0) }
+                let realProducts = self.starsProducts?.filter { !self.ayuIsFake($0) }
+                if self.ayuCanReorderFakes {
+                    self.ayuReorderFakeInitialKeys = self.ayuDefaultFakeOrder().compactMap { self.ayuFakeSlug($0) }
+                    self.ayuReorderFakeKeys = self.ayuReorderFakeInitialKeys
+                    self.starsProducts = self.ayuReorderFakes() + (realProducts ?? [])
+                } else {
+                    self.starsProducts = realProducts
+                }
+            }
+            if !isReordering {
+                self.ayuCommitFakeOrder()
             }
             
-            if !isReordering, let _ = self.reorderedReferences, let starsProducts = self.starsProducts {
+            if !isReordering, let _ = self.reorderedReferences, let starsProducts = self.starsProducts?.filter({ !self.ayuIsFake($0) && ($0.reference != nil || self.isCollection) }) {
                 if let collectionId = self.profileGifts.collectionId {
                     var orderedReferences: [StarGiftReference] = []
                     for gift in starsProducts {
@@ -490,12 +622,26 @@ final class GiftsListView: UIView {
             self.reorderingItem = (id, initialPosition, targetPosition)
             self.updateScrolling(transition: .immediate)
             
-            if let starsProducts = self.starsProducts, let visibleReorderingItem = self.starsItems[id] {
+            if let fakeSlug = self.ayuFakeIdsMap[id], self.starsItems[id]?.0 == nil, let visibleReorderingItem = self.starsItems[id] {
+                for (otherId, visibleItem) in self.starsItems {
+                    if visibleItem.1 === visibleReorderingItem.1 {
+                        continue
+                    }
+                    if let view = visibleItem.1.view, view.frame.contains(targetPosition) {
+                        if visibleItem.0 == nil, let targetSlug = self.ayuFakeIdsMap[otherId] {
+                            self.ayuMoveFake(slug: fakeSlug, toSlug: targetSlug)
+                        }
+                        break
+                    }
+                }
+                return
+            }
+            if let starsProducts = self.starsProducts?.filter({ !self.ayuIsFake($0) }), let visibleReorderingItem = self.starsItems[id] {
                 for (_, visibleItem) in self.starsItems {
                     if visibleItem.1 === visibleReorderingItem.1 {
                         continue
                     }
-                    if let view = visibleItem.1.view, view.frame.contains(targetPosition), let reorderItemReference = self.starsItems[id]?.0 {
+                    if let view = visibleItem.1.view, view.frame.contains(targetPosition), visibleItem.0 != nil, let reorderItemReference = self.starsItems[id]?.0 {
                         if let targetIndex = starsProducts.firstIndex(where: { $0.reference == visibleItem.0 }) {
                             self.reorderIfPossible(reference: reorderItemReference, toIndex: targetIndex)
                         }
@@ -511,7 +657,7 @@ final class GiftsListView: UIView {
     }
     
     private func reorderIfPossible(reference: StarGiftReference, toIndex: Int) {
-        if let items = self.starsProducts {
+        if let items = self.starsProducts?.filter({ !self.ayuIsFake($0) }) {
             var toIndex = toIndex
             
             let maxPinnedIndex: Int?
@@ -639,6 +785,9 @@ final class GiftsListView: UIView {
                 let id = "\(stableId)_\(info)"
                 let itemId = AnyHashable(id)
                 validIds.append(itemId)
+                if ayuIsFakeProduct, let fakeSlug = self.ayuFakeSlug(product) {
+                    self.ayuFakeIdsMap[itemId] = fakeSlug
+                }
                 
                 var itemTransition = transition
                 let visibleItem: ComponentView<Empty>
@@ -745,7 +894,7 @@ final class GiftsListView: UIView {
                                     self.selectionUpdated()
                                     self.updateScrolling(transition: .easeInOut(duration: 0.25))
                                 } else if self.isReordering {
-                                    if case .unique = product.gift, !product.pinnedToTop, let reference = product.reference, let items = self.starsProducts {
+                                    if case .unique = product.gift, !product.pinnedToTop, let reference = product.reference, let items = self.starsProducts?.filter({ !self.ayuIsFake($0) }) {
                                         if self.pinnedReferences.count >= self.maxPinnedCount {
                                             self.parentController?.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.PeerInfo_Gifts_ToastPinLimit_Text(Int32(self.maxPinnedCount)), timeout: nil, customUndoText: nil), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                                             return
@@ -774,7 +923,7 @@ final class GiftsListView: UIView {
                                         }
                                     }
                                 } else if ayuIsFakeProduct, case let .unique(uniqueGift) = product.gift {
-                                    self.parentController?.push(ayuGramFakeNftViewScreen(context: self.context, gift: uniqueGift))
+                                    self.parentController?.push(ayuGramFakeNftViewScreen(context: self.context, gift: uniqueGift, ownerPeerId: self.peerId))
                                 } else {
                                     let realProducts = (self.starsProducts ?? []).filter { !self.ayuIsFake($0) }
                                     let allSubjects: [GiftViewScreen.Subject] = realProducts.map { .profileGift(self.peerId, $0) }
@@ -928,7 +1077,7 @@ final class GiftsListView: UIView {
                         itemView.layer.allowsGroupOpacity = true
                     }
                     
-                    if self.isReordering && (product.pinnedToTop || self.isCollection) {
+                    if self.isReordering && (product.pinnedToTop || self.isCollection || (ayuIsFakeProduct && self.ayuCanReorderFakes)) {
                         if itemView.layer.animation(forKey: "shaking_position") == nil {
                             itemView.layer.addReorderingShaking()
                         }

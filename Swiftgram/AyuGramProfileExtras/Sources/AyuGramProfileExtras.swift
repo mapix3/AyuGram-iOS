@@ -377,12 +377,73 @@ public enum AyuGramOwnNftAction: Equatable {
     case toggleStatus(slug: String)
     case delete(key: String)
     case toggleHiddenGift(key: String)
+    case add(slug: String)
+    case reorder(keys: [String])
+}
+
+public final class AyuGramPendingGiftReorder {
+    public static let shared = AyuGramPendingGiftReorder()
+
+    private var pendingSlug: String?
+    private var pendingDate: Double = 0.0
+
+    private init() {
+    }
+
+    public func request(slug: String) {
+        self.pendingSlug = slug.lowercased()
+        self.pendingDate = Date().timeIntervalSince1970
+    }
+
+    public func consume() -> String? {
+        guard let slug = self.pendingSlug else {
+            return nil
+        }
+        self.pendingSlug = nil
+        if Date().timeIntervalSince1970 - self.pendingDate > 60.0 {
+            return nil
+        }
+        return slug
+    }
+
+    public var hasPending: Bool {
+        return self.pendingSlug != nil && Date().timeIntervalSince1970 - self.pendingDate <= 60.0
+    }
+}
+
+public func ayuGramNftSlug(fromUrl url: String) -> String? {
+    var value = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    for prefix in ["https://", "http://", "tg://"] {
+        if value.lowercased().hasPrefix(prefix) {
+            value = String(value.dropFirst(prefix.count))
+        }
+    }
+    let lower = value.lowercased()
+    var rest: Substring?
+    for host in ["t.me/nft/", "telegram.me/nft/", "www.t.me/nft/", "nft?slug="] {
+        if lower.hasPrefix(host) {
+            rest = value.dropFirst(host.count)
+            break
+        }
+    }
+    guard var slug = rest.map(String.init) else {
+        return nil
+    }
+    if let end = slug.firstIndex(where: { $0 == "?" || $0 == "#" || $0 == "/" || $0 == "&" }) {
+        slug = String(slug[..<end])
+    }
+    guard AyuGramProfileNft.isValidSlug(slug) else {
+        return nil
+    }
+    return slug
 }
 
 public enum AyuGramOwnEditError: Error, Equatable {
     case profile(AyuGramProfileError)
     case pinLimit
     case notFound
+    case exists
+    case nftLimit(Int)
 
     public func text(locale: String) -> String {
         switch self {
@@ -392,6 +453,10 @@ public enum AyuGramOwnEditError: Error, Equatable {
             return i18n("Ayu.ProfileExtras.Error.PinLimit", locale)
         case .notFound:
             return i18n("Ayu.ProfileExtras.Error.Invalid", locale)
+        case .exists:
+            return i18n("Ayu.ProfileExtras.Error.NftExists", locale)
+        case let .nftLimit(limit):
+            return i18n("Ayu.ProfileExtras.Error.NftLimit", locale, "\(limit)")
         }
     }
 }
@@ -437,6 +502,35 @@ public func ayuGramOwnNftPatch(entry: AyuGramProfileEntry, limits: AyuGramProfil
             hidden.append(key)
         }
         return .success(AyuGramProfilePatch(hiddenGifts: hidden))
+    case let .add(slug):
+        guard AyuGramProfileNft.isValidSlug(slug) else {
+            return .failure(.notFound)
+        }
+        if nfts.contains(where: { $0.slug?.lowercased() == slug.lowercased() }) {
+            return .failure(.exists)
+        }
+        if nfts.count >= limits.nfts {
+            return .failure(.nftLimit(limits.nfts))
+        }
+        let pinned = nfts.filter { $0.pinned }.count < limits.pinned
+        nfts.append(AyuGramProfileNft(slug: slug, pinned: pinned))
+        return .success(AyuGramProfilePatch(nfts: nfts))
+    case let .reorder(keys):
+        var ordered: [AyuGramProfileNft] = []
+        var used = Set<String>()
+        for key in keys {
+            if let nft = nfts.first(where: { $0.key == key }), !used.contains(key) {
+                ordered.append(nft)
+                used.insert(key)
+            }
+        }
+        for nft in nfts where !used.contains(nft.key) {
+            ordered.append(nft)
+        }
+        if ordered == nfts {
+            return .failure(.notFound)
+        }
+        return .success(AyuGramProfilePatch(nfts: ordered))
     }
 }
 
@@ -513,4 +607,43 @@ public func ayuGramFakeNumberHolderText(peer: EnginePeer, query: String?, locale
         return nil
     }
     return "⚠️ " + i18n("Ayu.FakeNumber.Plaque", locale) + " · " + AyuGramProfileEntry.formatNumber(number)
+}
+
+public final class AyuGramFakeStatusSync {
+    public static let shared = AyuGramFakeStatusSync()
+
+    private var disposables: [Int64: Disposable] = [:]
+
+    private init() {
+    }
+
+    public func attach(engine: TelegramEngine, accountPeerId: EnginePeer.Id) {
+        let key = accountPeerId.toInt64()
+        if self.disposables[key] != nil {
+            return
+        }
+        guard ayuGramProfileExtrasSupported(accountPeerId) else {
+            return
+        }
+        let signal = ayuGramProfileEntrySignal(peerId: accountPeerId)
+        |> map { entry -> String? in
+            return entry?.statusSlug?.lowercased()
+        }
+        |> distinctUntilChanged
+        |> mapToSignal { slug -> Signal<StarGift.UniqueGift?, NoError> in
+            guard let slug else {
+                return .single(nil)
+            }
+            return AyuGramFakeNftResolver.shared.resolve(engine: engine, slug: slug)
+        }
+        self.disposables[key] = (signal |> deliverOnMainQueue).start(next: { gift in
+            guard let gift, case let .starGift(id, fileId, title, slug, patternFileId, innerColor, outerColor, patternColor, textColor)? = ayuGramFakeEmojiStatus(gift: ayuGramFakeDisplayGift(gift))?.content else {
+                AyuGramSettings.shared.setFakeStatus(peerId: key, status: nil)
+                let _ = engine.accountData.ayuRefreshAccountPeer().start()
+                return
+            }
+            AyuGramSettings.shared.setFakeStatus(peerId: key, status: AyuGramLocalStatus(giftId: id, fileId: fileId, title: title, slug: slug, patternFileId: patternFileId, innerColor: innerColor, outerColor: outerColor, patternColor: patternColor, textColor: textColor, expirationDate: nil))
+            let _ = engine.accountData.ayuRefreshAccountPeer().start()
+        })
+    }
 }

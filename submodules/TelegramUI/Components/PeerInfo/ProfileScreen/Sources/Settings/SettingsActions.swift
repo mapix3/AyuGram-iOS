@@ -20,6 +20,7 @@ import WalletContext
 import UndoUI
 import PeerNameColorScreen
 import SettingsModel
+import SGSettingsUI
 
 /// Where a Settings row (or one of its actions) goes: today's `PeerInfoSettingsSection` (`PeerInfoScreen.swift`), for
 /// the Settings tab.
@@ -61,6 +62,9 @@ enum SettingsDestination {
     case stars
     case ton
     case wallet
+    case swiftgramPro
+    case swiftgram
+    case ayuGram
 }
 
 /// Today's Settings destinations (`PeerInfoScreenSettingsActions.swift`'s `openSettings(section:)`, ported to the Settings
@@ -162,6 +166,18 @@ extension SettingsScreen {
                     self.trimPush(recentSessionsController(context: context, activeSessionsContext: activeSessionsContext, webSessionsContext: webSessionsContext, websitesOnly: false))
                 }
             })
+        case .ayuGram:
+            self.trimPush(ayuGramSettingsScreen(context: context))
+        case .swiftgram:
+            self.trimPush(sgSettingsController(context: context))
+        case .swiftgramPro:
+            if context.sharedContext.immediateSGStatus.status > 1 {
+                self.push(context.sharedContext.makeSGProController(context: context))
+            } else if let payWallController = context.sharedContext.makeSGPayWallController(context: context) {
+                self.present(payWallController, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+            } else {
+                self.present(context.sharedContext.makeSGUpdateIOSController(), animated: true)
+            }
         case .chatFolders:
             self.trimPush(context.sharedContext.makeFilterSettingsController(context: context, modal: false, scrollToTags: false, dismissed: nil))
         case .notificationsAndSounds:

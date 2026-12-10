@@ -1,5 +1,26 @@
 import Foundation
 
+public struct AyuGramFontTweak: Codable, Equatable {
+    public var weightShift: Int = 0
+    public var italic: Bool = false
+    public var sizeScale: Double = 1.0
+    public var width: Int = 0
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.weightShift = max(-4, min(4, try container.decodeIfPresent(Int.self, forKey: .weightShift) ?? 0))
+        self.italic = try container.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+        self.sizeScale = max(0.8, min(1.3, try container.decodeIfPresent(Double.self, forKey: .sizeScale) ?? 1.0))
+        self.width = max(-1, min(1, try container.decodeIfPresent(Int.self, forKey: .width) ?? 0))
+    }
+
+    public var isDefault: Bool {
+        return self.weightShift == 0 && !self.italic && abs(self.sizeScale - 1.0) < 0.001 && self.width == 0
+    }
+}
+
 public struct AyuGramPersonalizationSettings: Codable, Equatable {
     public var fontFamily: String = ""
     public var customFontFile: String = ""
@@ -11,6 +32,8 @@ public struct AyuGramPersonalizationSettings: Codable, Equatable {
     public var appBadgeTop: String = "30264A"
     public var appBadgeBottom: String = "30264A"
     public var appBadgeDarkText: Bool = false
+    public var appBadgeStudio: String = ""
+    public var fontTweaks: [String: AyuGramFontTweak] = [:]
 
     public init() {}
 
@@ -27,6 +50,12 @@ public struct AyuGramPersonalizationSettings: Codable, Equatable {
         self.appBadgeTop = try container.decodeIfPresent(String.self, forKey: .appBadgeTop) ?? defaults.appBadgeTop
         self.appBadgeBottom = try container.decodeIfPresent(String.self, forKey: .appBadgeBottom) ?? defaults.appBadgeBottom
         self.appBadgeDarkText = try container.decodeIfPresent(Bool.self, forKey: .appBadgeDarkText) ?? defaults.appBadgeDarkText
+        self.appBadgeStudio = try container.decodeIfPresent(String.self, forKey: .appBadgeStudio) ?? defaults.appBadgeStudio
+        self.fontTweaks = try container.decodeIfPresent([String: AyuGramFontTweak].self, forKey: .fontTweaks) ?? defaults.fontTweaks
+    }
+
+    public func tweak(for family: String) -> AyuGramFontTweak {
+        return self.fontTweaks[family] ?? AyuGramFontTweak()
     }
 }
 

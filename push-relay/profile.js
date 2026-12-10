@@ -2,7 +2,7 @@ import { sharedCache } from './memcache.js';
 import { accountId, lockOf } from './badges.js';
 import { ipTag, sameToken, statsStub } from './stats.js';
 
-export const PROFILE_LIMITS = { nfts: 30, pinned: 6, usernames: 10, numbers: 1, holders: 100, body: 16384, photo: 1572864, video: 20971520, ids: 50 };
+export const PROFILE_LIMITS = { nfts: 30, pinned: 6, usernames: 10, numbers: 1, holders: 100, body: 16384, photo: 1572864, video: 20971520, ids: 50, stickers: 6, sticker: 8388608, bio: 600 };
 
 const CHUNK = 1048576;
 const MAX_SIDE = 16384;
@@ -10,6 +10,10 @@ const READ_TTL = 60;
 const MEDIA_EDGE_TTL = 3600;
 const WRITES_PER_ID = 40;
 const WRITES_PER_IP = 80;
+const NOW_PLAYING_PER_ID = 1500;
+const NOW_PLAYING_PER_IP = 3000;
+const NOW_PLAYING_TTL = 20 * 60 * 1000;
+const NOW_PLAYING_SOURCES = new Set(['telegram', 'spotify', 'applemusic']);
 const UPLOADS_PER_ID = 8;
 const UPLOADS_PER_IP = 12;
 const UPLOADS_TOTAL = 3000;
@@ -180,9 +184,63 @@ export function cleanBrightness(value) {
   return Math.round(value * 100) / 100 || 0;
 }
 
-const STYLE_LIST = new Set(['none', 'extend', 'media']);
+const STYLE_LIST = new Set(['none', 'extend', 'media', 'ambient']);
 const STYLE_DEFAULT = { accent: null, plate: null, opacity: 0.55, list: 'none', avatar: 1, title: 1, blur: 0, layout: null };
-const LAYOUT_ELEMENTS = new Set(['avatar', 'title', 'status', 'server', 'balance', 'music', 'bubbles', 'buttons']);
+const STICKER_SLOTS = ['s0', 's1', 's2', 's3', 's4', 's5'];
+const STICKER_SLOT = /^s[0-5]$/;
+const LAYOUT_ELEMENTS = new Set(['avatar', 'title', 'status', 'server', 'balance', 'music', 'bubbles', 'buttons', 'channel', 'info', 'sections', 'nowplaying', ...STICKER_SLOTS]);
+
+export function cleanBio(value) {
+  if (value === null) {
+    return { value: null };
+  }
+  if (typeof value !== 'string') {
+    return { error: 'bad_bio' };
+  }
+  const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  if ([...text].length > PROFILE_LIMITS.bio) {
+    return { error: 'bio_too_long', extra: { max: PROFILE_LIMITS.bio } };
+  }
+  return { value: text || null };
+}
+
+function stickersOf(source) {
+  const result = {};
+  if (source && typeof source === 'object' && !Array.isArray(source)) {
+    for (const slot of STICKER_SLOTS) {
+      const item = source[slot];
+      if (item && typeof item === 'object' && typeof item.version === 'string') {
+        result[slot] = item;
+      }
+    }
+  }
+  return result;
+}
+
+function mediaItems(record) {
+  return record ? [record.background, record.listBackground, ...Object.values(stickersOf(record.stickers))].filter(Boolean) : [];
+}
+
+function slotMedia(record, slot) {
+  if (STICKER_SLOT.test(slot)) {
+    return stickersOf(record && record.stickers)[slot] || null;
+  }
+  return (record && record[slot === 'list' ? 'listBackground' : 'background']) || null;
+}
+
+function setSlotMedia(record, slot, media) {
+  if (STICKER_SLOT.test(slot)) {
+    const stickers = stickersOf(record.stickers);
+    if (media) {
+      stickers[slot] = media;
+    } else {
+      delete stickers[slot];
+    }
+    record.stickers = Object.keys(stickers).length ? stickers : null;
+  } else {
+    record[slot === 'list' ? 'listBackground' : 'background'] = media;
+  }
+}
 
 function layoutOf(source) {
   if (!source || typeof source !== 'object' || Array.isArray(source)) {
@@ -195,7 +253,7 @@ function layoutOf(source) {
     }
     const item = {
       x: styleNumber(raw.x, -0.6, 0.6, 0),
-      y: styleNumber(raw.y, -1.2, 1.2, 0),
+      y: styleNumber(raw.y, -1.5, 2.5, 0),
       s: styleNumber(raw.s, 0.3, 2.5, 1),
       a: styleNumber(raw.a, 0, 1, 1),
       h: raw.h === true,
@@ -269,6 +327,45 @@ function numberKey(number) {
   return 'an:' + number.slice(1);
 }
 
+export function cleanNowPlaying(input) {
+  if (input === null) {
+    return { value: null };
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { error: 'bad_now_playing' };
+  }
+  const text = (value, max) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
+  const title = text(input.title, 120);
+  const artist = text(input.artist, 120);
+  const source = typeof input.source === 'string' && NOW_PLAYING_SOURCES.has(input.source) ? input.source : '';
+  if (!title || !source) {
+    return { error: 'bad_now_playing' };
+  }
+  let cover = null;
+  if (typeof input.cover === 'string' && input.cover.length <= 500) {
+    try {
+      const parsed = new URL(input.cover);
+      if (parsed.protocol === 'https:') {
+        cover = parsed.href;
+      }
+    } catch (error) {
+      cover = null;
+    }
+  }
+  const duration = Number.isInteger(input.duration) && input.duration > 0 && input.duration < 86400 ? input.duration : 0;
+  return { value: { title, artist, cover, source, duration } };
+}
+
+function freshNowPlaying(value, now) {
+  if (!value || typeof value !== 'object' || typeof value.title !== 'string' || typeof value.at !== 'number') {
+    return null;
+  }
+  if (now - value.at > NOW_PLAYING_TTL) {
+    return null;
+  }
+  return { title: value.title, artist: value.artist || '', cover: value.cover || null, source: value.source, duration: value.duration || 0, at: value.at };
+}
+
 export function cleanPatch(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { error: 'bad_request' };
@@ -334,6 +431,20 @@ export function cleanPatch(input) {
       return style;
     }
     patch.style = style.value;
+  }
+  if (Object.hasOwn(input, 'bio')) {
+    const bio = cleanBio(input.bio);
+    if (bio.error) {
+      return bio;
+    }
+    patch.bio = bio.value;
+  }
+  if (Object.hasOwn(input, 'stickers')) {
+    const stickers = input.stickers;
+    if (!stickers || typeof stickers !== 'object' || Array.isArray(stickers) || !Object.keys(stickers).length || Object.entries(stickers).some(([slot, value]) => !STICKER_SLOT.test(slot) || value !== null)) {
+      return { error: 'bad_stickers' };
+    }
+    patch.stickers = Object.keys(stickers);
   }
   if (Object.hasOwn(input, 'listBackground')) {
     if (input.listBackground !== null) {
@@ -568,7 +679,7 @@ function unverified() {
 }
 
 function emptyRecord(lock, now) {
-  return { lock, nfts: [], usernames: [], bubbles: false, background: null, hideReal: false, hiddenGifts: [], status: null, number: null, brightness: 0, style: null, listBackground: null, updatedAt: now, claimedAt: now };
+  return { lock, nfts: [], usernames: [], bubbles: false, background: null, hideReal: false, hiddenGifts: [], status: null, number: null, brightness: 0, style: null, listBackground: null, bio: null, stickers: null, updatedAt: now, claimedAt: now };
 }
 
 function dataOf(record) {
@@ -585,6 +696,9 @@ function dataOf(record) {
     brightness: cleanBrightness(source.brightness) || 0,
     style: styleOf(source.style),
     listBackground: source.listBackground || null,
+    nowPlaying: freshNowPlaying(source.nowPlaying, Date.now()),
+    bio: typeof source.bio === 'string' && source.bio ? source.bio.slice(0, PROFILE_LIMITS.bio * 2) : null,
+    stickers: stickersOf(source.stickers),
     updatedAt: source.updatedAt || 0,
   };
 }
@@ -594,7 +708,7 @@ function publicData(record) {
     return null;
   }
   const data = dataOf(record);
-  return data.nfts.length || data.usernames.length || data.bubbles || data.background || data.hideReal || data.hiddenGifts.length || data.number || data.style || data.listBackground ? data : null;
+  return data.nfts.length || data.usernames.length || data.bubbles || data.background || data.hideReal || data.hiddenGifts.length || data.number || data.style || data.listBackground || data.nowPlaying || data.bio || Object.keys(data.stickers).length ? data : null;
 }
 
 function slugPins(record) {
@@ -642,6 +756,9 @@ function presentEntry(id, data, origin) {
     number: data.number || null,
     style: data.style || null,
     listBackground: presentBackground(id, data.listBackground, origin, 0),
+    nowPlaying: data.nowPlaying || null,
+    bio: data.bio || null,
+    stickers: Object.fromEntries(Object.entries(data.stickers || {}).map(([slot, item]) => [slot, presentBackground(id, item, origin, 0)])),
     updatedAt: data.updatedAt,
   };
 }
@@ -870,7 +987,7 @@ export class Profiles {
   }
 
   async evict(key, stored) {
-    const media = [stored && stored.background, stored && stored.listBackground].filter(Boolean);
+    const media = mediaItems(stored);
     await this.state.storage.delete(key);
     await this.reindex(key.slice(2), stored, null);
     await this.addBytes(-media.reduce((sum, item) => sum + (item.size || 0), 0));
@@ -878,13 +995,13 @@ export class Profiles {
   }
 
   async dropBackground(key, record, now, field) {
-    const fields = field ? [field] : ['background', 'listBackground'];
-    const dropped = fields.map((name) => record[name]).filter(Boolean);
+    const slots = field === 'background' ? ['main'] : field === 'listBackground' ? ['list'] : Array.isArray(field) ? field.filter((slot) => STICKER_SLOT.test(slot)) : ['main', 'list', ...STICKER_SLOTS];
+    const dropped = slots.map((slot) => slotMedia(record, slot)).filter(Boolean);
     if (!dropped.length) {
       return '';
     }
-    for (const name of fields) {
-      record[name] = null;
+    for (const slot of slots) {
+      setSlotMedia(record, slot, null);
     }
     record.updatedAt = now;
     await this.state.storage.put(key, record);
@@ -1051,11 +1168,31 @@ export class Profiles {
       await storage.put('n:' + nonce, { id: input.id, lock: input.lock, code, expires, time: now });
       return Response.json({ nonce, code, expiresAt: expires });
     }
+    if (url.pathname === '/nowplaying') {
+      const value = input.nowPlaying || null;
+      const auth = await this.authorize(input, now, value !== null);
+      if (auth.error) {
+        return auth.error;
+      }
+      if (!auth.record) {
+        return Response.json({ ok: true });
+      }
+      if (!(await this.allow([['np', input.id, NOW_PLAYING_PER_ID], ['npi', input.ip, NOW_PLAYING_PER_IP]], now))) {
+        return fail('rate_limited', 429);
+      }
+      const evicted = auth.taken ? await this.evict(key, auth.taken) : '';
+      const record = { ...auth.record, nowPlaying: value ? { ...value, at: now } : null, updatedAt: now };
+      await storage.put(key, record);
+      if (auth.created) {
+        await this.reindex(input.id, null, record);
+      }
+      return Response.json({ ok: true, previous: evicted });
+    }
     if (url.pathname === '/write' || url.pathname === '/clear') {
       const clearing = url.pathname === '/clear';
-      const patch = clearing ? { nfts: [], usernames: [], bubbles: false, background: null, hideReal: false, hiddenGifts: [], status: null, number: null, brightness: 0, style: null, listBackground: null } : input.patch && typeof input.patch === 'object' ? input.patch : {};
+      const patch = clearing ? { nfts: [], usernames: [], bubbles: false, background: null, hideReal: false, hiddenGifts: [], status: null, number: null, brightness: 0, style: null, listBackground: null, nowPlaying: null, bio: null, stickers: STICKER_SLOTS } : input.patch && typeof input.patch === 'object' ? input.patch : {};
       const keys = Object.keys(patch);
-      const removing = keys.length === 1 && (keys[0] === 'background' || keys[0] === 'listBackground');
+      const removing = keys.length === 1 && (keys[0] === 'background' || keys[0] === 'listBackground' || keys[0] === 'stickers');
       const auth = await this.authorize(input, now, !clearing && !removing);
       if (auth.error) {
         return auth.error;
@@ -1069,7 +1206,7 @@ export class Profiles {
       }
       const before = auth.created ? null : auth.record;
       const record = { ...auth.record };
-      for (const field of ['nfts', 'usernames', 'bubbles', 'hideReal', 'hiddenGifts', 'brightness', 'style']) {
+      for (const field of ['nfts', 'usernames', 'bubbles', 'hideReal', 'hiddenGifts', 'brightness', 'style', 'nowPlaying', 'bio']) {
         if (field in patch) {
           record[field] = patch[field];
         }
@@ -1111,6 +1248,9 @@ export class Profiles {
       if ('listBackground' in patch) {
         drops.push(await this.dropBackground(key, record, now, 'listBackground'));
       }
+      if (Array.isArray(patch.stickers)) {
+        drops.push(await this.dropBackground(key, record, now, patch.stickers));
+      }
       record.updatedAt = now;
       await storage.put(key, record);
       await this.reindex(input.id, before, record);
@@ -1129,9 +1269,10 @@ export class Profiles {
       if (auth.error) {
         return auth.error;
       }
-      const slotField = input.slot === 'list' ? 'listBackground' : 'background';
-      const current = auth.record[slotField] ? auth.record[slotField].size || 0 : 0;
-      const squatted = auth.taken ? [auth.taken.background, auth.taken.listBackground].filter(Boolean).reduce((sum, item) => sum + (item.size || 0), 0) : 0;
+      const slot = typeof input.slot === 'string' ? input.slot : 'main';
+      const currentMedia = slotMedia(auth.record, slot);
+      const current = currentMedia ? currentMedia.size || 0 : 0;
+      const squatted = auth.taken ? mediaItems(auth.taken).reduce((sum, item) => sum + (item.size || 0), 0) : 0;
       if (((await storage.get('bytes')) || 0) - current - squatted + size > MEDIA_BUDGET) {
         return fail('storage_full', 507);
       }
@@ -1157,9 +1298,9 @@ export class Profiles {
       if (!auth.record) {
         return this.refuse('conflict', 409);
       }
-      const slotField = input.slot === 'list' ? 'listBackground' : 'background';
-      const old = auth.record[slotField];
-      auth.record[slotField] = background;
+      const slot = typeof input.slot === 'string' ? input.slot : 'main';
+      const old = slotMedia(auth.record, slot);
+      setSlotMedia(auth.record, slot, background);
       auth.record.updatedAt = now;
       await storage.put(key, auth.record);
       await this.addBytes(background.size - (old ? old.size || 0 : 0));
@@ -1442,8 +1583,8 @@ async function notifyBackground(env, id, bytes, media, slot) {
   if (!env || !env.REPORT_BOT_TOKEN || !env.REPORT_CHAT_ID) {
     return false;
   }
-  const caption = (media.type === 'video' ? '🎬 Новое видео' : '🖼 Новое фото') + (slot === 'list' ? ' под плашками профиля' : ' на фоне профиля') + '\nID ' + id + ' · ' + Math.round(bytes.length / 1024) + ' КБ' + (media.duration ? ' · ' + media.duration + ' с' : '');
-  const markup = JSON.stringify({ inline_keyboard: [[{ text: '🗑 Удалить фон', callback_data: 'P:' + id }], [{ text: '⛔ Стереть всё и запретить', callback_data: 'J:' + id }]] });
+  const caption = (media.type === 'video' ? '🎬 Новое видео' : '🖼 Новое фото') + (slot === 'list' ? ' под плашками профиля' : STICKER_SLOT.test(slot) ? ' на профиле (свободное медиа)' : ' на фоне профиля') + '\nID ' + id + ' · ' + Math.round(bytes.length / 1024) + ' КБ' + (media.duration ? ' · ' + media.duration + ' с' : '');
+  const markup = JSON.stringify({ inline_keyboard: [[{ text: '🗑 Удалить медиа', callback_data: 'P:' + id }], [{ text: '⛔ Стереть всё и запретить', callback_data: 'J:' + id }]] });
   const send = async (method, field) => {
     const form = new FormData();
     form.append('chat_id', String(env.REPORT_CHAT_ID));
@@ -1693,7 +1834,7 @@ async function upload(request, env, url, ctx, stub, who, slot) {
   if (!kind) {
     return fail('unsupported_type', 415);
   }
-  const limit = kind === 'video' ? PROFILE_LIMITS.video : PROFILE_LIMITS.photo;
+  const limit = kind === 'video' ? (STICKER_SLOT.test(slot) ? PROFILE_LIMITS.sticker : PROFILE_LIMITS.video) : PROFILE_LIMITS.photo;
   if (Number(request.headers.get('content-length') || 0) > limit) {
     return fail('too_large', 413, { max: limit });
   }
@@ -1777,7 +1918,7 @@ export async function handleProfile(request, env, url, ctx) {
     }
     return path === '/profile/holders' ? holdersRead(request, url, ctx, stub) : numberRead(request, url, ctx, stub);
   }
-  const routes = { '/profile': ['PUT', 'POST', 'DELETE'], '/profile/me': ['GET'], '/profile/background': ['PUT', 'POST', 'DELETE'], '/profile/verify/start': ['POST'], '/profile/verify/status': ['GET'] };
+  const routes = { '/profile/nowplaying': ['PUT', 'DELETE'], '/profile': ['PUT', 'POST', 'DELETE'], '/profile/me': ['GET'], '/profile/background': ['PUT', 'POST', 'DELETE'], '/profile/verify/start': ['POST'], '/profile/verify/status': ['GET'] };
   if (!routes[path]) {
     return fail('not_found', 404);
   }
@@ -1815,7 +1956,33 @@ export async function handleProfile(request, env, url, ctx) {
     const started = await response.json();
     return ok({ nonce: started.nonce, code: started.code, url: 'https://t.me/' + name + '?start=pv_' + started.nonce, expiresAt: started.expiresAt, expiresIn: Math.round(VERIFY_TTL / 1000) });
   }
-  const slot = url.searchParams.get('slot') === 'list' ? 'list' : 'main';
+  if (path === '/profile/nowplaying') {
+    let value = null;
+    if (method === 'PUT') {
+      const input = await readJson(request, 4096);
+      if (input.error) {
+        return input.error;
+      }
+      const cleaned = cleanNowPlaying(input.value);
+      if (cleaned.error) {
+        return fail(cleaned.error, 400);
+      }
+      value = cleaned.value;
+    }
+    const response = await invoke(stub, '/nowplaying', { ...who.base, nowPlaying: value });
+    if (!response.ok) {
+      return passError(response);
+    }
+    const result = await response.json();
+    if (result.previous) {
+      await dropMedia(env, who.id, result.previous);
+      await purgeMedia(who.id, result.previous);
+    }
+    await purge(who.id);
+    return ok({ ok: true });
+  }
+  const rawSlot = url.searchParams.get('slot') || '';
+  const slot = rawSlot === 'list' ? 'list' : STICKER_SLOT.test(rawSlot) ? rawSlot : 'main';
   if (path === '/profile/background' && method !== 'DELETE') {
     return upload(request, env, url, ctx, stub, who, slot);
   }
@@ -1823,7 +1990,7 @@ export async function handleProfile(request, env, url, ctx) {
   if (path === '/profile' && method === 'DELETE') {
     response = await invoke(stub, '/clear', who.base);
   } else if (path === '/profile/background') {
-    response = await invoke(stub, '/write', { ...who.base, patch: slot === 'list' ? { listBackground: null } : { background: null } });
+    response = await invoke(stub, '/write', { ...who.base, patch: slot === 'list' ? { listBackground: null } : STICKER_SLOT.test(slot) ? { stickers: [slot] } : { background: null } });
   } else {
     const input = await readJson(request, PROFILE_LIMITS.body);
     if (input.error) {

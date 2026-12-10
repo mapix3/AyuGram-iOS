@@ -129,6 +129,8 @@ extension ChatControllerImpl {
             break
         case .toggleSideList:
             self.toggleSideList()
+        case .ayuDeleteMine:
+            self.ayuDeleteAllMine()
         case .cancelMessageSelection:
             self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
         case .clearHistory:

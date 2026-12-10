@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import UIKit
 import ObjectiveC
 import SGSimpleSettings
 
@@ -76,55 +77,59 @@ public enum AyuGramThermalBudget {
         if !AyuGramPower.thermalAdaptive {
             return .nominal
         }
-        let info = ProcessInfo.processInfo
-        switch info.thermalState {
-        case .critical:
-            return .critical
-        case .serious:
-            return .serious
-        case .fair:
-            return .fair
-        default:
-            return info.isLowPowerModeEnabled ? .fair : .nominal
-        }
+        return AyuGramThermalTier(rawValue: AyuGramPower.heatLevel) ?? .nominal
+    }
+
+    public static func limits(_ rule: AyuGramPowerRule) -> Bool {
+        return AyuGramPower.limits(rule)
+    }
+
+    public static func limitSteps(_ rule: AyuGramPowerRule) -> Int? {
+        return AyuGramPower.limitLevel(rule)
     }
 
     public static var maxFramesPerSecond: Int {
-        switch AyuGramThermalBudget.tier {
-        case .nominal:
-            return 120
-        case .fair:
-            return 60
-        case .serious, .critical:
-            return 30
-        }
+        return AyuGramPower.maxFramesPerSecond
+    }
+
+    public static var limitsFrameRate: Bool {
+        return AyuGramPower.limits(.frameRate)
     }
 
     public static var allowsBlurAndLens: Bool {
-        return AyuGramThermalBudget.tier == .nominal
+        return !AyuGramPower.limits(.blur)
     }
 
     public static var allowsMetalEffects: Bool {
-        return AyuGramThermalBudget.tier < .serious
+        return !AyuGramPower.limits(.metal)
     }
 
     public static var allowsDecorativeMotion: Bool {
-        return AyuGramThermalBudget.tier < .serious
+        return !AyuGramPower.limits(.motion)
+    }
+
+    public static var allowsEffects: Bool {
+        return !AyuGramPower.limits(.effects)
+    }
+
+    public static var allowsOrbits: Bool {
+        return !AyuGramPower.limits(.orbits)
     }
 
     public static var allowsVideoPlayback: Bool {
-        return AyuGramThermalBudget.tier < .serious
+        return !AyuGramPower.limits(.profileVideo)
+    }
+
+    public static var allowsChatVideo: Bool {
+        return !AyuGramPower.limits(.chatVideo)
+    }
+
+    public static var allowsBadgeAnimation: Bool {
+        return !AyuGramPower.limits(.badge)
     }
 
     public static var metalScaleFactor: CGFloat {
-        switch AyuGramThermalBudget.tier {
-        case .nominal:
-            return 1.0
-        case .fair:
-            return 0.67
-        case .serious, .critical:
-            return 0.5
-        }
+        return CGFloat(AyuGramPower.effectScale)
     }
 
     public static func observe(_ handler: @escaping () -> Void) -> [NSObjectProtocol] {
@@ -137,6 +142,75 @@ public enum AyuGramThermalBudget {
             center.addObserver(forName: name, object: nil, queue: .main, using: { _ in
                 handler()
             })
+        }
+    }
+}
+
+private final class AyuGramHighRateToken {
+    private let link: CADisplayLink
+
+    init() {
+        self.link = CADisplayLink(target: AyuGramHighRateTarget(), selector: #selector(AyuGramHighRateTarget.tick(_:)))
+        self.link.preferredFrameRateRange = CAFrameRateRange(minimum: 80.0, maximum: 120.0, preferred: 120.0)
+        self.link.add(to: .main, forMode: .common)
+    }
+
+    deinit {
+        self.link.invalidate()
+    }
+}
+
+private final class AyuGramHighRateTarget: NSObject {
+    @objc func tick(_ link: CADisplayLink) {
+    }
+}
+
+public enum AyuGramDisplayHooks {
+    private static var isInstalled = false
+
+    public static func install() {
+        if AyuGramDisplayHooks.isInstalled {
+            return
+        }
+        AyuGramDisplayHooks.isInstalled = true
+        AyuGramSilentVideoGate.isBlocked = { rule in
+            switch rule {
+            case .profileVideo:
+                return AyuGramThermalBudget.limits(.profileVideo)
+            case .chatVideo:
+                return AyuGramThermalBudget.limits(.chatVideo)
+            }
+        }
+        AyuGramSilentVideoGate.frameBudget = {
+            return (Double(AyuGramThermalBudget.maxFramesPerSecond), AyuGramThermalBudget.limitsFrameRate)
+        }
+        AyuGramSilentVideoGate.screenFrameLimit = {
+            var limit = Double(max(30, UIScreen.main.maximumFramesPerSecond))
+            if AyuGramFrameRateCap.isActive {
+                limit = min(limit, 60.0)
+            }
+            return limit
+        }
+        AyuGramSilentVideoGate.makeHighRateToken = {
+            return AyuGramHighRateToken()
+        }
+        AyuGramBackdropGate.allowsBlur = {
+            return AyuGramThermalBudget.allowsBlurAndLens
+        }
+        AyuGramBackdropGate.allowsChatVideo = {
+            return AyuGramThermalBudget.allowsChatVideo
+        }
+        AyuGramBackdropGate.allowsDecorativeMotion = {
+            return AyuGramThermalBudget.allowsDecorativeMotion
+        }
+        AyuGramAppBadgeHooks.studioImage = { id in
+            guard let document = AyuBadgeStore.shared.document(id: id) else {
+                return nil
+            }
+            return AyuBadgeRenderer.windowImage(document)
+        }
+        AyuGramAppBadgeHooks.recolor = { image, key in
+            return AyuGramAdaptiveIcons.recolored(image, key: key)
         }
     }
 }
@@ -157,6 +231,7 @@ public enum AyuGramRenderGate {
             return
         }
         AyuGramRenderGate.isInstalled = true
+        AyuGramDisplayHooks.install()
         let pairs: [(Selector, Selector)] = [
             (#selector(setter: CADisplayLink.isPaused), #selector(CADisplayLink.ayuGram_setPaused(_:))),
             (#selector(CADisplayLink.add(to:forMode:)), #selector(CADisplayLink.ayuGram_add(to:forMode:)))

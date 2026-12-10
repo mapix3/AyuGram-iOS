@@ -1028,10 +1028,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         }
 
         var items: [ContextMenuItem] = []
-        items.append(.action(ContextMenuActionItem(text: i18n("Ayu.FakeNft.Badge", locale), textColor: .disabled, textFont: .small, icon: { _ in return nil }, action: { _, f in
-            f(.default)
-        })))
-        items.append(.separator)
         items.append(.action(ContextMenuActionItem(text: i18n(nft.pinned ? "Ayu.ProfileExtras.Unpin" : "Ayu.ProfileExtras.Pin", locale), icon: { theme in generateTintedImage(image: UIImage(bundleImageName: nft.pinned ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
             c?.dismiss(completion: {
                 apply(.togglePinned(key: nft.key))

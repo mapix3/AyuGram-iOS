@@ -24,6 +24,7 @@ final class ProfileLeadingCardView: UIView {
         /// Today's `PeerInfoScreenCommunityItem`: the community's 30 pt avatar, its title in the list font and its chat
         /// count, a disclosure arrow; 58 pt. A tap opens the community.
         case community(title: String, subtitle: String?, peer: EnginePeer, fontSize: CGFloat)
+        case nowPlaying(label: String, title: String, artist: String, via: String, cover: String?)
     }
 
     struct Colors: Equatable {
@@ -52,6 +53,7 @@ final class ProfileLeadingCardView: UIView {
     /// The community's shadow, white, to tint.
     private static let shadowImage: UIImage? = UIImage(bundleImageName: "Components/CommunityShadow").flatMap { generateTintedImage(image: $0, color: .white) }
     private let highlightView = UIView()
+    private var nowPlayingView: AyuProfileNowPlayingView?
     /// For the community's avatar.
     var context: AccountContext?
     var theme: PresentationTheme?
@@ -160,7 +162,31 @@ final class ProfileLeadingCardView: UIView {
         } else {
             self.resetCommunity()
         }
+        if case .nowPlaying = content {
+        } else {
+            self.nowPlayingView?.isHidden = true
+            self.textLabel.isHidden = false
+        }
         switch content {
+        case let .nowPlaying(label, title, artist, via, cover):
+            self.iconView.isHidden = true
+            self.textLabel.isHidden = true
+            for line in self.lineViews {
+                line.time.removeFromSuperview()
+                line.kind.removeFromSuperview()
+            }
+            self.lineViews = []
+            let view = self.nowPlayingView ?? {
+                let view = AyuProfileNowPlayingView()
+                self.addSubview(view)
+                self.nowPlayingView = view
+                return view
+            }()
+            view.isHidden = false
+            let height = view.update(label: label, title: title, artist: artist, via: via, cover: cover, width: width, textColor: colors.text, labelColor: colors.label)
+            view.frame = CGRect(x: 0.0, y: 0.0, width: width, height: height)
+            self.accessibilityLabel = label + ". " + title + (artist.isEmpty ? "" : ", " + artist)
+            return height
         case let .community(title, subtitle, peer, fontSize):
             return self.measureCommunity(title: title, subtitle: subtitle, peer: peer, fontSize: fontSize, width: width, colors: colors, transition: transition)
         case let .unofficialWarning(text):

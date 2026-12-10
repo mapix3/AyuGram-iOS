@@ -8,13 +8,25 @@ public struct AyuGramPrivacySettings: Codable, Equatable {
     public var antiRecording = false
     public var antiUploading = false
     public var storyPrivacy = false
-    /// Deleted, disappearing and one-time messages are always kept on this device.
-    public var messageHistory: Bool {
-        get { true }
-        set {}
-    }
+    public var messageHistory = true
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case ghostMode, antiRead, antiOnline, antiTyping, antiRecording, antiUploading, storyPrivacy, messageHistory
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.ghostMode = try container.decodeIfPresent(Bool.self, forKey: .ghostMode) ?? false
+        self.antiRead = try container.decodeIfPresent(Bool.self, forKey: .antiRead) ?? false
+        self.antiOnline = try container.decodeIfPresent(Bool.self, forKey: .antiOnline) ?? false
+        self.antiTyping = try container.decodeIfPresent(Bool.self, forKey: .antiTyping) ?? false
+        self.antiRecording = try container.decodeIfPresent(Bool.self, forKey: .antiRecording) ?? false
+        self.antiUploading = try container.decodeIfPresent(Bool.self, forKey: .antiUploading) ?? false
+        self.storyPrivacy = try container.decodeIfPresent(Bool.self, forKey: .storyPrivacy) ?? false
+        self.messageHistory = try container.decodeIfPresent(Bool.self, forKey: .messageHistory) ?? true
+    }
 
     public var suppressRead: Bool { ghostMode || antiRead }
     public var suppressOnline: Bool { ghostMode || antiOnline }
@@ -22,6 +34,50 @@ public struct AyuGramPrivacySettings: Codable, Equatable {
     public var suppressRecording: Bool { ghostMode || antiRecording }
     public var suppressUploading: Bool { ghostMode || antiUploading }
     public var suppressStoryViews: Bool { ghostMode || storyPrivacy }
+
+    public func applying(_ exception: AyuGramGhostException) -> AyuGramPrivacySettings {
+        var result = self
+        result.antiRead = self.suppressRead && exception.hideRead
+        result.antiOnline = self.suppressOnline && exception.hideOnline
+        result.antiTyping = self.suppressTyping && exception.hideTyping
+        result.antiRecording = self.suppressRecording && exception.hideRecording
+        result.antiUploading = self.suppressUploading && exception.hideUploading
+        result.storyPrivacy = self.suppressStoryViews && exception.hideStories
+        result.ghostMode = self.ghostMode && result.antiRead && result.antiOnline && result.antiTyping
+        result.messageHistory = exception.saveDeleted
+        return result
+    }
+}
+
+public struct AyuGramGhostException: Codable, Equatable {
+    public var hideRead = false
+    public var hideOnline = false
+    public var hideTyping = false
+    public var hideRecording = false
+    public var hideUploading = false
+    public var hideStories = false
+    public var saveDeleted = true
+    public var title = ""
+    public var isGroup = false
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case hideRead, hideOnline, hideTyping, hideRecording, hideUploading, hideStories, saveDeleted, title, isGroup
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.hideRead = try container.decodeIfPresent(Bool.self, forKey: .hideRead) ?? false
+        self.hideOnline = try container.decodeIfPresent(Bool.self, forKey: .hideOnline) ?? false
+        self.hideTyping = try container.decodeIfPresent(Bool.self, forKey: .hideTyping) ?? false
+        self.hideRecording = try container.decodeIfPresent(Bool.self, forKey: .hideRecording) ?? false
+        self.hideUploading = try container.decodeIfPresent(Bool.self, forKey: .hideUploading) ?? false
+        self.hideStories = try container.decodeIfPresent(Bool.self, forKey: .hideStories) ?? false
+        self.saveDeleted = try container.decodeIfPresent(Bool.self, forKey: .saveDeleted) ?? true
+        self.title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.isGroup = try container.decodeIfPresent(Bool.self, forKey: .isGroup) ?? false
+    }
 }
 
 /// Device-wide preferences, owned by Swiftgram's existing settings store.
@@ -42,6 +98,10 @@ public final class AyuGramSettings {
     private var privacyCache: AyuGramPrivacySettings?
     private var clientCache: AyuGramClientSettings?
     private var statusCache: [Int64: AyuGramLocalStatus?] = [:]
+    private var fakeStatusCache: [Int64: AyuGramLocalStatus?] = [:]
+    private let ghostExceptionsKey = "swiftgram.ayuGram.ghostExceptions.v1"
+    private var ghostExceptionsCache: [Int64: AyuGramGhostException]?
+    private var activeGhostPeers: [Int64] = []
 
     public init(defaults: UserDefaults = .standard, shared: UserDefaults? = nil) {
         self.defaults = defaults
@@ -51,7 +111,98 @@ public final class AyuGramSettings {
     public var snapshot: AyuGramPrivacySettings {
         lock.lock()
         defer { lock.unlock() }
+        let value = readSnapshot()
+        if let peerId = activeGhostPeers.last, let exception = readGhostExceptions()[peerId] {
+            return value.applying(exception)
+        }
+        return value
+    }
+
+    public var storedSnapshot: AyuGramPrivacySettings {
+        lock.lock()
+        defer { lock.unlock() }
         return readSnapshot()
+    }
+
+    private func readGhostExceptions() -> [Int64: AyuGramGhostException] {
+        if let cached = ghostExceptionsCache {
+            return cached
+        }
+        var result: [Int64: AyuGramGhostException] = [:]
+        if let data = defaults.data(forKey: ghostExceptionsKey), let decoded = try? JSONDecoder().decode([String: AyuGramGhostException].self, from: data) {
+            for (key, value) in decoded {
+                if let id = Int64(key) {
+                    result[id] = value
+                }
+            }
+        }
+        ghostExceptionsCache = result
+        return result
+    }
+
+    public var ghostExceptions: [Int64: AyuGramGhostException] {
+        lock.lock()
+        defer { lock.unlock() }
+        return readGhostExceptions()
+    }
+
+    public func ghostException(peerId: Int64) -> AyuGramGhostException? {
+        lock.lock()
+        defer { lock.unlock() }
+        return readGhostExceptions()[peerId]
+    }
+
+    public var activeGhostExceptionPeer: Int64? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let peerId = activeGhostPeers.last, readGhostExceptions()[peerId] != nil else {
+            return nil
+        }
+        return peerId
+    }
+
+    public func updateGhostExceptions(_ transform: (inout [Int64: AyuGramGhostException]) -> Void) {
+        lock.lock()
+        var value = readGhostExceptions()
+        transform(&value)
+        var encoded: [String: AyuGramGhostException] = [:]
+        for (key, item) in value {
+            encoded["\(key)"] = item
+        }
+        if let data = try? JSONEncoder().encode(encoded) {
+            defaults.set(data, forKey: ghostExceptionsKey)
+        }
+        ghostExceptionsCache = value
+        lock.unlock()
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    public func enterGhostChat(peerId: Int64) {
+        lock.lock()
+        let exceptions = readGhostExceptions()
+        let previous = activeGhostPeers.last
+        activeGhostPeers.removeAll(where: { $0 == peerId })
+        activeGhostPeers.append(peerId)
+        if activeGhostPeers.count > 16 {
+            activeGhostPeers.removeFirst(activeGhostPeers.count - 16)
+        }
+        let affected = previous != peerId && (exceptions[peerId] != nil || previous.flatMap { exceptions[$0] } != nil)
+        lock.unlock()
+        if affected {
+            NotificationCenter.default.post(name: Self.didChange, object: self)
+        }
+    }
+
+    public func leaveGhostChat(peerId: Int64) {
+        lock.lock()
+        let exceptions = readGhostExceptions()
+        let wasActive = activeGhostPeers.last == peerId
+        activeGhostPeers.removeAll(where: { $0 == peerId })
+        let affected = wasActive && (exceptions[peerId] != nil || activeGhostPeers.last.flatMap { exceptions[$0] } != nil)
+        lock.unlock()
+        if affected {
+            NotificationCenter.default.post(name: Self.didChange, object: self)
+        }
     }
 
     /// Caller holds the lock.
@@ -125,9 +276,29 @@ public extension AyuGramSettings {
 public struct AyuGramLocalStatus: Codable, Equatable {
     public var fileId: Int64?
     public var expirationDate: Int32?
+    public var giftId: Int64?
+    public var giftTitle: String?
+    public var giftSlug: String?
+    public var patternFileId: Int64?
+    public var innerColor: Int32?
+    public var outerColor: Int32?
+    public var patternColor: Int32?
+    public var textColor: Int32?
     public init(fileId: Int64?, expirationDate: Int32?) {
         self.fileId = fileId
         self.expirationDate = expirationDate
+    }
+    public init(giftId: Int64, fileId: Int64, title: String, slug: String, patternFileId: Int64, innerColor: Int32, outerColor: Int32, patternColor: Int32, textColor: Int32, expirationDate: Int32?) {
+        self.fileId = fileId
+        self.expirationDate = expirationDate
+        self.giftId = giftId
+        self.giftTitle = title
+        self.giftSlug = slug
+        self.patternFileId = patternFileId
+        self.innerColor = innerColor
+        self.outerColor = outerColor
+        self.patternColor = patternColor
+        self.textColor = textColor
     }
 }
 
@@ -147,6 +318,38 @@ public extension AyuGramSettings {
         if let expiry = status.expirationDate, Int64(expiry) <= Int64(Date().timeIntervalSince1970) { return nil }
         return status
     }
+    func fakeStatus(peerId: Int64) -> AyuGramLocalStatus? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = fakeStatusCache[peerId] {
+            return cached
+        }
+        let status = defaults.data(forKey: "swiftgram.ayuGram.fakeStatus.v1.\(peerId)").flatMap { try? JSONDecoder().decode(AyuGramLocalStatus.self, from: $0) }
+        fakeStatusCache[peerId] = .some(status)
+        return status
+    }
+
+    func setFakeStatus(peerId: Int64, status: AyuGramLocalStatus?) {
+        lock.lock()
+        let key = "swiftgram.ayuGram.fakeStatus.v1.\(peerId)"
+        let previous: AyuGramLocalStatus?
+        if let cached = fakeStatusCache[peerId] {
+            previous = cached
+        } else {
+            previous = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(AyuGramLocalStatus.self, from: $0) }
+        }
+        if previous == status {
+            fakeStatusCache[peerId] = .some(status)
+            lock.unlock()
+            return
+        }
+        if let status, let data = try? JSONEncoder().encode(status) { defaults.set(data, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+        fakeStatusCache[peerId] = .some(status)
+        lock.unlock()
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
     func setLocalStatus(peerId: Int64, status: AyuGramLocalStatus?) {
         lock.lock()
         let key = "swiftgram.ayuGram.status.v1.\(peerId)"
@@ -195,6 +398,9 @@ public struct AyuGramExtraSettings: Codable, Equatable {
     public var lyricsRomanization = true
     public var musicLinkCards = true
     public var musicIsland = true
+    public var profileNowPlaying = false
+    public var sensitiveContent = false
+    public var nsfwFilter = false
     /// Keeps the app running in the background with silent audio and posts local notifications: 0 off, -1 always, else minutes after leaving the app.
 
     public var sendsSilently: Bool {
@@ -234,6 +440,9 @@ public struct AyuGramExtraSettings: Codable, Equatable {
         self.lyricsRomanization = try container.decodeIfPresent(Bool.self, forKey: .lyricsRomanization) ?? defaults.lyricsRomanization
         self.musicLinkCards = try container.decodeIfPresent(Bool.self, forKey: .musicLinkCards) ?? defaults.musicLinkCards
         self.musicIsland = try container.decodeIfPresent(Bool.self, forKey: .musicIsland) ?? defaults.musicIsland
+        self.profileNowPlaying = try container.decodeIfPresent(Bool.self, forKey: .profileNowPlaying) ?? defaults.profileNowPlaying
+        self.sensitiveContent = try container.decodeIfPresent(Bool.self, forKey: .sensitiveContent) ?? defaults.sensitiveContent
+        self.nsfwFilter = try container.decodeIfPresent(Bool.self, forKey: .nsfwFilter) ?? defaults.nsfwFilter
     }
 }
 

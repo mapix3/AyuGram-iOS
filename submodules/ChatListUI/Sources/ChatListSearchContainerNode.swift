@@ -842,12 +842,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     /// any other safe inset; with equal side insets it is centred as before.
     private func filterContainerFrame(layout: ContainerViewLayout) -> CGRect {
         if AyuLegacyUI.isEnabled {
-            var legacyBottomInset: CGFloat = layout.insets(options: [.input]).bottom
-            if self.stateValue.selectedMessageIds != nil {
-                legacyBottomInset += 48.0
-            }
-            let legacyHeight: CGFloat = 44.0
-            return CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - legacyBottomInset - legacyHeight), size: CGSize(width: layout.size.width, height: legacyHeight))
+            let legacyTop = (self.validLayout?.1 ?? 0.0) + self.additionalTopInset
+            return CGRect(origin: CGPoint(x: 0.0, y: legacyTop), size: CGSize(width: layout.size.width, height: 44.0))
         }
         var filtersInsets = UIEdgeInsets(top: 0.0, left: 12.0, bottom: layout.insets(options: [.input]).bottom, right: 12.0)
         if filtersInsets.bottom == 84.0 {
@@ -890,7 +886,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             filters = defaultAvailableSearchPanes(isForum: isForum, hasDownloads: self.hasDownloads, hasPublicPosts: self.showPublicPostsTab).map(\.filter)
         }
         
-        self.filterContainerNode.update(size: self.filterContainerFrame(layout: layout).size, sideInset: AyuLegacyUI.isEnabled ? layout.safeInsets.left : 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: .animated(duration: 0.4, curve: .spring))
+        let filterFrame = self.filterContainerFrame(layout: layout)
+        self.filterContainerNode.update(size: filterFrame.size, sideInset: AyuLegacyUI.isEnabled ? layout.safeInsets.left : 0.0, filters: filters.map { .filter($0) }, displayGlobalPostsNewBadge: self.displayGlobalPostsNewBadge, selectedFilter: self.selectedFilter?.id, transitionFraction: self.transitionFraction, presentationData: self.presentationData, transition: .animated(duration: 0.4, curve: .spring))
     }
 
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -899,7 +896,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         let isFirstTime = self.validLayout == nil
         self.validLayout = (layout, navigationBarHeight)
         
-        let topInset = navigationBarHeight + self.additionalTopInset
+        var topInset = navigationBarHeight + self.additionalTopInset
+        if AyuLegacyUI.isEnabled && self.displaySearchFilters {
+            topInset += 44.0
+        }
         
         transition.updateFrame(node: self.filterContainerNode, frame: self.filterContainerFrame(layout: layout))
         self.updateFilterContainerNode(layout: layout, transition: transition)
@@ -1085,7 +1085,9 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             availablePanes = isForum ? [.topics] : [.chats]
         }
         
-        bottomInset += 44.0
+        if !AyuLegacyUI.isEnabled {
+            bottomInset += 44.0
+        }
         
         let edgeEffectHeight: CGFloat = bottomInset + 8.0
         let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - edgeEffectHeight), size: CGSize(width: layout.size.width, height: edgeEffectHeight))

@@ -18,7 +18,10 @@ struct AyuGramSettingsTests {
         let ghost = store.snapshot
         assert(ghost.suppressRead && ghost.suppressOnline && ghost.suppressTyping)
         assert(ghost.suppressRecording && ghost.suppressUploading && ghost.suppressStoryViews)
-        assert(ghost.messageHistory && AyuGramPrivacySettings().messageHistory, "Deleted, disappearing and one-time messages are always kept")
+        assert(ghost.messageHistory && AyuGramPrivacySettings().messageHistory, "Deleted, disappearing and one-time messages are kept by default")
+        store.update { $0.messageHistory = false }
+        assert(!AyuGramSettings(defaults: defaults).snapshot.messageHistory, "Message history stays off after it is turned off")
+        store.update { $0.messageHistory = true }
         store.update { $0.ghostMode = false }
         assert(store.snapshot.suppressTyping && !store.snapshot.suppressRead)
         assert(AyuGramSettings(defaults: defaults).snapshot == store.snapshot)
@@ -58,7 +61,7 @@ struct AyuGramSettingsTests {
         assert(extensionStore.snapshot.antiRecording, "The extension sees options turned on later")
         appStore.update { $0.antiRecording = false }
         assert(!extensionStore.snapshot.antiRecording)
-        assert(extensionStore.snapshot.messageHistory, "The extension always keeps deleted messages")
+        assert(extensionStore.snapshot.messageHistory, "The extension keeps deleted messages by default")
         #if AYUGRAM_CLIENT_EXTRAS
         let privacyBefore = store.snapshot
         assert(store.client == AyuGramClientSettings())
@@ -111,6 +114,25 @@ struct AyuGramSettingsTests {
         #endif
         print("AyuGram client preferences: persistence, bounds and privacy preservation passed")
         #endif
+        let ghostStore = AyuGramSettings(defaults: defaults)
+        ghostStore.update { $0.ghostMode = true }
+        ghostStore.updateGhostExceptions { $0[42] = AyuGramGhostException() }
+        assert(ghostStore.snapshot.suppressRead && ghostStore.snapshot.suppressTyping)
+        ghostStore.enterGhostChat(peerId: 42)
+        assert(!ghostStore.snapshot.suppressRead && !ghostStore.snapshot.suppressTyping && !ghostStore.snapshot.suppressOnline, "An excepted chat sees everything while open")
+        assert(ghostStore.storedSnapshot.ghostMode && ghostStore.storedSnapshot.suppressRead, "The stored settings stay as they were")
+        ghostStore.enterGhostChat(peerId: 7)
+        assert(ghostStore.snapshot.suppressRead, "Another chat keeps Ghost Mode")
+        ghostStore.leaveGhostChat(peerId: 7)
+        assert(!ghostStore.snapshot.suppressRead)
+        ghostStore.leaveGhostChat(peerId: 42)
+        assert(ghostStore.snapshot.suppressRead && ghostStore.snapshot.ghostMode, "Leaving the chat restores Ghost Mode")
+        ghostStore.updateGhostExceptions { $0[42]?.hideTyping = true }
+        ghostStore.enterGhostChat(peerId: 42)
+        assert(!ghostStore.snapshot.suppressRead && ghostStore.snapshot.suppressTyping, "Per chat switches are honoured")
+        ghostStore.leaveGhostChat(peerId: 42)
+        assert(AyuGramSettings(defaults: defaults).ghostExceptions[42]?.hideTyping == true, "Exceptions persist")
+        print("AyuGram ghost exceptions: per chat overrides apply only while the chat is open")
         print("AyuGram settings: persistence, Ghost Mode, concurrency and observer tests passed")
     }
 }

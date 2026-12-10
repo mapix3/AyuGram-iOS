@@ -5,6 +5,7 @@ import TelegramPresentationData
 import ContextUI
 import AppBundle
 import ProfileModel
+import SGStrings
 
 /// How a menu item looks: today's title, icon and text style for each kind (report I §2–§4).
 struct ProfileMenuItemAppearance {
@@ -242,6 +243,36 @@ func profileMenuItemAppearance(_ item: ProfileMenuItem, strings: PresentationStr
         return ProfileMenuItemAppearance(text: strings.Conversation_ContextMenuCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
     case .ayuCopy:
         return ProfileMenuItemAppearance(text: strings.Conversation_ContextMenuCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
+    case let .ayuItem(command):
+        let code = strings.baseLanguageCode
+        let title: String
+        let symbol: String
+        switch command {
+        case .history:
+            title = i18n("Ayu.History", code)
+            symbol = "clock.arrow.circlepath"
+        case .exportChat:
+            title = i18n("Ayu.ExportChat", code)
+            symbol = "square.and.arrow.up"
+        case .floatChat:
+            title = i18n("Ayu.FloatChat", code)
+            symbol = "rectangle.on.rectangle"
+        case .floatProfile:
+            title = i18n("Ayu.FloatProfile", code)
+            symbol = "person.crop.square.on.square.angled"
+        case .pipChat:
+            title = i18n("Ayu.PiP.Chat", code)
+            symbol = "pip.enter"
+        case .peekOnline:
+            title = i18n("Ayu.PeekOnline", code)
+            symbol = "eye"
+        case let .plugin(_, pluginTitle):
+            title = pluginTitle
+            symbol = "puzzlepiece.extension"
+        }
+        return ProfileMenuItemAppearance(text: title, icon: { theme in
+            return generateTintedImage(image: UIImage(systemName: symbol), color: theme.contextMenu.primaryColor)
+        }, actsAfterDismissal: true)
     case .copyNote:
         return ProfileMenuItemAppearance(text: strings.PeerInfo_NoteActionCopy, icon: contextIcon("Copy"), actsAfterDismissal: true)
     case .editNote:

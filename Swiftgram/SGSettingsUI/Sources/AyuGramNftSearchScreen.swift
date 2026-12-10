@@ -24,17 +24,18 @@ private enum AyuNftSearchEntry: ItemListNodeEntry {
     case status(id: Int, section: AyuNftSearchSection, text: String)
     case row(id: Int, section: AyuNftSearchSection, index: Int, title: String, label: String)
     case more(id: Int, section: AyuNftSearchSection, title: String)
+    case grid(id: Int, section: AyuNftSearchSection, cells: [AyuGramNftGridCell])
 
     var section: ItemListSectionId {
         switch self {
-        case let .input(_, section, _, _, _), let .action(_, section, _, _), let .header(_, section, _), let .footer(_, section, _), let .status(_, section, _), let .row(_, section, _, _, _), let .more(_, section, _):
+        case let .input(_, section, _, _, _), let .action(_, section, _, _), let .header(_, section, _), let .footer(_, section, _), let .status(_, section, _), let .row(_, section, _, _, _), let .more(_, section, _), let .grid(_, section, _):
             return section.rawValue
         }
     }
 
     var stableId: Int {
         switch self {
-        case let .input(id, _, _, _, _), let .action(id, _, _, _), let .header(id, _, _), let .footer(id, _, _), let .status(id, _, _), let .row(id, _, _, _, _), let .more(id, _, _):
+        case let .input(id, _, _, _, _), let .action(id, _, _, _), let .header(id, _, _), let .footer(id, _, _), let .status(id, _, _), let .row(id, _, _, _, _), let .more(id, _, _), let .grid(id, _, _):
             return id
         }
     }
@@ -70,18 +71,24 @@ private enum AyuNftSearchEntry: ItemListNodeEntry {
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.loadMore()
             })
+        case let .grid(_, _, cells):
+            return AyuGramNftGridItem(context: arguments.context, presentationData: presentationData, cells: cells, sectionId: self.section, action: { index in
+                arguments.openRow(index)
+            })
         }
     }
 }
 
 private final class AyuNftSearchArguments {
+    let context: AccountContext
     let updateQuery: (String) -> Void
     let submit: () -> Void
     let openPayload: (String) -> Void
     let openRow: (Int) -> Void
     let loadMore: () -> Void
 
-    init(updateQuery: @escaping (String) -> Void, submit: @escaping () -> Void, openPayload: @escaping (String) -> Void, openRow: @escaping (Int) -> Void, loadMore: @escaping () -> Void) {
+    init(context: AccountContext, updateQuery: @escaping (String) -> Void, submit: @escaping () -> Void, openPayload: @escaping (String) -> Void, openRow: @escaping (Int) -> Void, loadMore: @escaping () -> Void) {
+        self.context = context
         self.updateQuery = updateQuery
         self.submit = submit
         self.openPayload = openPayload
@@ -147,7 +154,7 @@ private final class AyuNftSearchHolder {
     }
 }
 
-func ayuGramNftSearchController(context: AccountContext, onPick: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
+func ayuGramNftSearchController(context: AccountContext, isAdded: @escaping (String) -> Bool, onPick: @escaping (StarGift.UniqueGift) -> Bool, onRemove: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
     let holder = AyuNftSearchHolder(resaleContext: nil)
     var query = ""
     var catalog: [StarGift.Gift]?
@@ -188,11 +195,14 @@ func ayuGramNftSearchController(context: AccountContext, onPick: @escaping (Star
         holder.disposables.add(ayuNftFetchSlug(context: context, slug: slug, present: { controller in
             presentImpl?(controller)
         }, completion: { gift in
-            onPick(gift)
+            if isAdded(gift.slug) || onPick(gift) {
+                let data = context.sharedContext.currentPresentationData.with { $0 }
+                presentImpl?(OverlayStatusController(theme: data.theme, type: .genericSuccess(i18n("Ayu.NftSearch.AddedToast", data.strings.baseLanguageCode, "\(gift.title) #\(gift.number)"), false)))
+            }
         }))
     }
 
-    let arguments = AyuNftSearchArguments(updateQuery: { value in
+    let arguments = AyuNftSearchArguments(context: context, updateQuery: { value in
         query = value
         changed()
     }, submit: {
@@ -205,7 +215,7 @@ func ayuGramNftSearchController(context: AccountContext, onPick: @escaping (Star
         guard index >= 0, index < shown.count else {
             return
         }
-        pushImpl?(ayuGramNftCollectionController(context: context, gift: shown[index], onPick: onPick))
+        pushImpl?(ayuGramNftCollectionController(context: context, gift: shown[index], isAdded: isAdded, onPick: onPick, onRemove: onRemove))
     }, loadMore: {
     })
 
@@ -227,9 +237,14 @@ func ayuGramNftSearchController(context: AccountContext, onPick: @escaping (Star
             if shown.isEmpty {
                 entries.append(.status(id: 11, section: .results, text: i18n("Ayu.NftSearch.Empty", locale)))
             }
-            for (index, gift) in shown.enumerated() {
-                let resale = gift.availability?.resale ?? 0
-                entries.append(.row(id: 100 + index, section: .results, index: index, title: gift.title ?? "", label: resale > 0 ? i18n("Ayu.NftSearch.OnSale", locale, "\(resale)") : ""))
+            if !shown.isEmpty {
+                let cells = shown.map { gift -> AyuGramNftGridCell in
+                    let total = Int64(gift.availability?.total ?? 0)
+                    let count = total > 0 ? total : (gift.availability?.resale ?? 0)
+                    let label = count > 0 ? i18n("Ayu.NftSearch.Found", locale, presentationStringsFormattedNumber(count, data.dateTimeFormat.groupingSeparator)) : (gift.title ?? "")
+                    return AyuGramNftGridCell(id: "c\(gift.id)", content: .collection(gift, count: label))
+                }
+                entries.append(.grid(id: 100, section: .results, cells: cells))
             }
         } else {
             shown = []
@@ -252,7 +267,7 @@ func ayuGramNftSearchController(context: AccountContext, onPick: @escaping (Star
     return controller
 }
 
-private func ayuGramNftCollectionController(context: AccountContext, gift: StarGift.Gift, onPick: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
+private func ayuGramNftCollectionController(context: AccountContext, gift: StarGift.Gift, isAdded: @escaping (String) -> Bool, onPick: @escaping (StarGift.UniqueGift) -> Bool, onRemove: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
     let resaleContext = ResaleGiftsContext(account: context.account, giftId: gift.id, forCrafting: false)
     resaleContext.updateSorting(.number)
     let holder = AyuNftSearchHolder(resaleContext: resaleContext)
@@ -314,11 +329,15 @@ private func ayuGramNftCollectionController(context: AccountContext, gift: StarG
         holder.disposables.add(ayuNftFetchSlug(context: context, slug: slug, present: { controller in
             presentImpl?(controller)
         }, completion: { gift in
-            onPick(gift)
+            if isAdded(gift.slug) || onPick(gift) {
+                let data = context.sharedContext.currentPresentationData.with { $0 }
+                presentImpl?(OverlayStatusController(theme: data.theme, type: .genericSuccess(i18n("Ayu.NftSearch.AddedToast", data.strings.baseLanguageCode, "\(gift.title) #\(gift.number)"), false)))
+                changed()
+            }
         }))
     }
 
-    let arguments = AyuNftSearchArguments(updateQuery: { value in
+    let arguments = AyuNftSearchArguments(context: context, updateQuery: { value in
         number = value
         changed()
     }, submit: {
@@ -329,7 +348,14 @@ private func ayuGramNftCollectionController(context: AccountContext, gift: StarG
         guard index >= 0, index < items.count else {
             return
         }
-        onPick(items[index])
+        let item = items[index]
+        if isAdded(item.slug) {
+            onRemove(item)
+            HapticFeedback().tap()
+        } else if onPick(item) {
+            HapticFeedback().success()
+        }
+        changed()
     }, loadMore: {
         resaleContext.loadMore()
     })
@@ -348,8 +374,13 @@ private func ayuGramNftCollectionController(context: AccountContext, gift: StarG
         if items.isEmpty {
             entries.append(.status(id: 11, section: .results, text: loading ? i18n("Ayu.ProfileExtras.Loading", locale) : i18n("Ayu.NftSearch.Empty", locale)))
         }
-        for (index, item) in items.prefix(300).enumerated() {
-            entries.append(.row(id: 100 + index, section: .results, index: index, title: "\(item.title) #\(item.number)", label: ayuNftModelName(item)))
+        if !items.isEmpty {
+            let cells = items.prefix(300).map { item -> AyuGramNftGridCell in
+                let added = isAdded(item.slug)
+                let model = ayuNftModelName(item)
+                return AyuGramNftGridCell(id: item.slug, content: .unique(item, button: added ? i18n("Ayu.NftSearch.Added", locale) : (model.isEmpty ? i18n("Ayu.NftSearch.Add", locale) : model)), isChecked: added)
+            }
+            entries.append(.grid(id: 100, section: .results, cells: Array(cells)))
         }
         if canLoadMore && !items.isEmpty && items.count < 300 {
             entries.append(.more(id: 1000, section: .results, title: i18n("Ayu.NftSearch.LoadMore", locale)))

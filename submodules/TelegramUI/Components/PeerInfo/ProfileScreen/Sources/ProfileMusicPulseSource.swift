@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Display
 import AVFoundation
 import SwiftSignalKit
 import TelegramCore
@@ -88,7 +89,7 @@ final class ProfileMusicPulseSource {
     }
 
     private func updateSubscription() {
-        let heatAllowed = ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let heatAllowed = AyuGramThermalBudget.allowsDecorativeMotion
         let wanted = self.isActive && self.isAppActive && heatAllowed ? self.item : nil
         if let wanted, let subscribed = self.subscribedItem, wanted.playlistId.isEqual(to: subscribed.playlistId), wanted.itemId.isEqual(to: subscribed.itemId) {
             return

@@ -7,8 +7,9 @@ import TelegramPresentationData
 import AccountContext
 import ChatPresentationInterfaceState
 import ChatNavigationButton
+import SGStrings
 
-func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: ChatPresentationInterfaceState, subject: ChatControllerSubject?, strings: PresentationStrings, currentButton: ChatNavigationButton?, target: Any?, selector: Selector?) -> ChatNavigationButton? {
+func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: ChatPresentationInterfaceState, subject: ChatControllerSubject?, strings: PresentationStrings, currentButton: ChatNavigationButton?, target: Any?, selector: Selector?, ayuOwnSelected: Bool = false) -> ChatNavigationButton? {
     if let _ = presentationInterfaceState.interfaceState.selectionState {
         if case .messageOptions = presentationInterfaceState.subject {
             return nil
@@ -18,6 +19,15 @@ func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: Cha
         }
         if case .replyThread = presentationInterfaceState.chatLocation {
             return nil
+        }
+        if ayuOwnSelected, case .none = presentationInterfaceState.subject, case .peer = presentationInterfaceState.chatLocation, let peer = presentationInterfaceState.renderedPeer?.peer, !(peer is TelegramSecretChat) {
+            if let currentButton = currentButton, currentButton.action == .ayuDeleteMine {
+                return currentButton
+            }
+            let title = i18n("Ayu.DeleteMine", strings.baseLanguageCode)
+            let buttonItem = UIBarButtonItem(title: title, style: .plain, target: target, action: selector)
+            buttonItem.accessibilityLabel = title
+            return ChatNavigationButton(action: .ayuDeleteMine, buttonItem: buttonItem)
         }
         if let currentButton = currentButton, currentButton.action == .clearHistory {
             return currentButton

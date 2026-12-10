@@ -40,9 +40,10 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let updated: (Bool) -> Void
     let activatedWhileDisabled: () -> Void
     let action: (() -> Void)?
+    let longTapAction: (() -> Void)?
     public let tag: ItemListItemTag?
     
-    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, tag: ItemListItemTag? = nil, switchTintColor: UIColor? = nil) {
+    public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, longTapAction: (() -> Void)? = nil, tag: ItemListItemTag? = nil, switchTintColor: UIColor? = nil) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle.resolved
         self.icon = icon
@@ -64,6 +65,7 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
         self.updated = updated
         self.activatedWhileDisabled = activatedWhileDisabled
         self.action = action
+        self.longTapAction = longTapAction
         self.tag = tag
     }
     
@@ -169,6 +171,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
     private let activateArea: AccessibilityAreaNode
     
     private var item: ItemListSwitchItem?
+    private var ayuLongPress: UILongPressGestureRecognizer?
     
     public var tag: ItemListItemTag? {
         return self.item?.tag
@@ -259,6 +262,20 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
         // would be a second, unlabelled element.
         self.switchNode.view.accessibilityElementsHidden = true
         self.switchGestureNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.ayuLongPressGesture(_:)))
+        longPress.minimumPressDuration = 0.45
+        longPress.cancelsTouchesInView = true
+        longPress.isEnabled = self.item?.longTapAction != nil
+        self.view.addGestureRecognizer(longPress)
+        self.ayuLongPress = longPress
+    }
+
+    @objc private func ayuLongPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, let item = self.item, let longTapAction = item.longTapAction else {
+            return
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        longTapAction()
     }
     
     public func displayHighlight() {
@@ -409,6 +426,7 @@ public class ItemListSwitchItemNode: ListViewItemNode, ItemListItemNode {
                     }
                     
                     strongSelf.item = item
+                    strongSelf.ayuLongPress?.isEnabled = item.longTapAction != nil
                     
                     strongSelf.activateArea.frame = CGRect(origin: CGPoint(x: params.leftInset, y: 0.0), size: CGSize(width: params.width - params.leftInset - params.rightInset, height: layout.contentSize.height))
                     

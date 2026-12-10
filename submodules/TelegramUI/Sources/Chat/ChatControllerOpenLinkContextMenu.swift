@@ -1,3 +1,6 @@
+import SGStrings
+import GiftViewScreen
+import AyuGramProfileExtras
 import Foundation
 import UIKit
 import SwiftSignalKit
@@ -313,6 +316,9 @@ extension ChatControllerImpl {
                             }
                         })))
                     }
+                    if let ayuItem = self.ayuNftLinkMenuItem(url: url) {
+                        items.append(ayuItem)
+                    }
                     self.chatDisplayNode.dismissInput()
                     let controller = makeContextController(presentationData: self.presentationData, source: anchorSource, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: nil, disableScreenshots: false)
                     self.window?.presentInGlobalOverlay(controller)
@@ -526,6 +532,9 @@ extension ChatControllerImpl {
                 )
             }
 
+            if let ayuItem = self.ayuNftLinkMenuItem(url: url) {
+                items.append(ayuItem)
+            }
             return ContextController.Items(content: .list(items))
         }
 
@@ -537,5 +546,20 @@ extension ChatControllerImpl {
         }
 
         self.window?.presentInGlobalOverlay(controller)
+    }
+}
+
+extension ChatControllerImpl {
+    func ayuNftLinkMenuItem(url: String) -> ContextMenuItem? {
+        guard let slug = ayuGramNftSlug(fromUrl: url), ayuGramCanAddNftToProfile(context: self.context) else {
+            return nil
+        }
+        return .action(ContextMenuActionItem(text: i18n("Ayu.Nft.AddToProfile", self.presentationData.strings.baseLanguageCode), icon: { theme in return generateTintedImage(image: UIImage(systemName: "plus.rectangle.on.rectangle"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
+            f(.default)
+            guard let self else {
+                return
+            }
+            ayuGramAddNftToProfile(context: self.context, slug: slug, navigationController: self.navigationController as? NavigationController, source: self)
+        }))
     }
 }

@@ -609,7 +609,17 @@ func updateChatPresentationInterfaceStateImpl(
         selfController.stateServiceTasks.removeValue(forKey: id)?.dispose()
     }
     
-    if let button = leftNavigationButtonForChatInterfaceState(updatedChatPresentationInterfaceState, subject: selfController.subject, strings: updatedChatPresentationInterfaceState.strings, currentButton: selfController.leftNavigationButton, target: selfController, selector: #selector(selfController.leftNavigationButtonAction)) {
+    var ayuOwnSelected = false
+    if let selectedIds = updatedChatPresentationInterfaceState.interfaceState.selectionState?.selectedIds, !selectedIds.isEmpty {
+        let accountPeerId = selfController.context.account.peerId
+        for id in selectedIds where id.namespace == Namespaces.Message.Cloud {
+            if let message = selfController.chatDisplayNode.historyNode.messageInCurrentHistoryView(id), message.author?.id == accountPeerId || !message.flags.contains(.Incoming) {
+                ayuOwnSelected = true
+                break
+            }
+        }
+    }
+    if let button = leftNavigationButtonForChatInterfaceState(updatedChatPresentationInterfaceState, subject: selfController.subject, strings: updatedChatPresentationInterfaceState.strings, currentButton: selfController.leftNavigationButton, target: selfController, selector: #selector(selfController.leftNavigationButtonAction), ayuOwnSelected: ayuOwnSelected) {
         if selfController.leftNavigationButton != button {
             var animated = transition.isAnimated
             if let currentButton = selfController.leftNavigationButton?.action, currentButton == button.action {

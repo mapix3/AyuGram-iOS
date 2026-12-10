@@ -4,6 +4,7 @@ import Display
 import TelegramCore
 import SGSimpleSettings
 import AyuGramProfileExtras
+import SGStrings
 
 let ayuProfileFakeGiftPrefix = "ayufake:"
 private let ayuProfileOrbitLimit = 8
@@ -97,6 +98,27 @@ func ayuProfileListMedia(peerId: EnginePeer.Id) -> AyuGramProfileLocalMedia? {
     return AyuGramProfileRelay.shared.localListMedia(rawId: ayuGramRawPeerId(peerId))
 }
 
+func ayuProfileStickerSources(peerId: EnginePeer.Id) -> [String: AyuProfileStickerSource] {
+    guard ayuGramProfileExtrasSupported(peerId) else {
+        return [:]
+    }
+    let rawId = ayuGramRawPeerId(peerId)
+    var result: [String: AyuProfileStickerSource] = [:]
+    for (slot, media) in AyuGramProfileRelay.shared.stickerMedia(rawId: rawId) {
+        let local = AyuGramProfileRelay.shared.localStickerMedia(rawId: rawId, slot: slot)
+        let aspect: CGFloat = media.width > 0 && media.height > 0 ? CGFloat(media.width) / CGFloat(media.height) : 1.0
+        result[slot] = AyuProfileStickerSource(url: local?.url, isVideo: media.isVideo, aspect: aspect)
+    }
+    return result
+}
+
+func ayuProfileBio(peerId: EnginePeer.Id) -> String? {
+    guard ayuGramProfileExtrasSupported(peerId) else {
+        return nil
+    }
+    return AyuGramProfileRelay.shared.bio(rawId: ayuGramRawPeerId(peerId))
+}
+
 func ayuProfileStyle(peerId: EnginePeer.Id) -> AyuGramProfileStyle? {
     return ayuGramProfileEntry(peerId: peerId, refresh: false)?.style
 }
@@ -113,4 +135,22 @@ func ayuProfileFakeStatusGift(user: TelegramUser, accountPeerId: EnginePeer.Id) 
 
 func ayuProfileCoverBrightness(peerId: EnginePeer.Id) -> CGFloat {
     return CGFloat(ayuGramProfileEntry(peerId: peerId, refresh: false)?.brightness ?? 0.0)
+}
+
+func ayuProfileNowPlayingCard(peerId: EnginePeer.Id?, languageCode: String) -> ProfileLeadingCardView.Content? {
+    guard let peerId, let entry = ayuGramProfileEntry(peerId: peerId), let nowPlaying = entry.nowPlaying, nowPlaying.isFresh else {
+        return nil
+    }
+    let source: String
+    switch nowPlaying.source {
+    case "spotify":
+        source = "Spotify"
+    case "applemusic":
+        source = "Apple Music"
+    default:
+        source = "AyuGram"
+    }
+    let label = i18n("Ayu.ProfileExtras.NowPlayingLabel", languageCode)
+    let via = i18n("Ayu.ProfileExtras.NowPlayingVia", languageCode, "%@").replacingOccurrences(of: "%@", with: source)
+    return .nowPlaying(label: label, title: nowPlaying.title, artist: nowPlaying.artist, via: via, cover: nowPlaying.cover)
 }

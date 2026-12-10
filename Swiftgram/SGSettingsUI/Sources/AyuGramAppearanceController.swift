@@ -10,10 +10,10 @@ import SGItemListUI
 import SGSimpleSettings
 import SGStrings
 
-private enum AyuAppearanceSection: Int32, SGItemListSection { case preview, media, visibility, dim, blur, rows, newYear, effects, amount, size, reset, personal, glass }
-private enum AyuAppearanceToggle: Hashable { case enabled, motion, newYear, newYearAuto, particles, particlesInChats, seasonal, drift, fireworks, parallax }
+private enum AyuAppearanceSection: Int32, SGItemListSection { case preview, media, visibility, dim, blur, rows, newYear, effects, amount, size, reset, personal, glass, icons, oled }
+private enum AyuAppearanceToggle: Hashable { case enabled, motion, newYear, newYearAuto, particles, particlesInChats, seasonal, drift, fireworks, parallax, adaptiveIcons, oled }
 private enum AyuAppearanceSlider: Hashable { case dim, blur, rows, amount, size, glass }
-private enum AyuAppearanceAction: Hashable { case photo, video, wallpaper, reset, particleKind, particleMix, selectKind(Int32), previewKind(Int32), font, badge, effects }
+private enum AyuAppearanceAction: Hashable { case photo, video, wallpaper, reset, particleKind, particleMix, selectKind(Int32), previewKind(Int32), font, badge, effects, iconColor }
 private enum AyuAppearanceUnused: Hashable { case unused }
 private typealias AyuAppearanceSettingEntry = SGItemListUIEntry<AyuAppearanceSection, AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction>
 private enum AyuAppearanceEntry: ItemListNodeEntry {
@@ -29,7 +29,11 @@ private enum AyuAppearanceEntry: ItemListNodeEntry {
     static func < (lhs: AyuAppearanceEntry, rhs: AyuAppearanceEntry) -> Bool { lhs.stableId < rhs.stableId }
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         switch self {
-        case let .preview(scope, settings): return AyuGramAppearancePreviewItem(data: presentationData, scope: scope, settings: settings, sectionId: section)
+        case let .preview(scope, settings):
+            if scope == .conversation, let args = arguments as? SGItemListArguments<AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction> {
+                return AyuGramConversationPreviewItem(context: args.context, data: presentationData, settings: settings, sectionId: section)
+            }
+            return AyuGramAppearancePreviewItem(data: presentationData, scope: scope, settings: settings, sectionId: section)
         case let .setting(value): return value.item(presentationData: presentationData, arguments: arguments)
         case let .kindOption(_, kind, title, selected):
             let args = arguments as! SGItemListArguments<AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction>
@@ -46,12 +50,15 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
     let mediaPicker = AyuGramAppearanceMediaPicker(context: context, scope: scope)
     var openWallpaper: (() -> Void)?
     var pushController: ((ViewController) -> Void)?
+    var presentController: ((ViewController) -> Void)?
     let changes = Signal<Int, NoError> { subscriber in
         subscriber.putNext(0)
         let observer = NotificationCenter.default.addObserver(forName: AyuGramAppearance.didChange, object: nil, queue: .main) { _ in subscriber.putNext(0) }
         let personal = NotificationCenter.default.addObserver(forName: AyuGramPersonalization.didChange, object: nil, queue: .main) { _ in subscriber.putNext(0) }
         let glass = NotificationCenter.default.addObserver(forName: AyuGramGlass.didChange, object: nil, queue: .main) { _ in subscriber.putNext(0) }
+        let icons = NotificationCenter.default.addObserver(forName: AyuGramAdaptiveIcons.didChange, object: nil, queue: .main) { _ in subscriber.putNext(0) }
         return ActionDisposable {
+            NotificationCenter.default.removeObserver(icons)
             NotificationCenter.default.removeObserver(observer)
             NotificationCenter.default.removeObserver(personal)
             NotificationCenter.default.removeObserver(glass)
@@ -97,6 +104,12 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
         case .parallax:
             AyuGramAppearance.shared.update { $0.parallax = value }
             return
+        case .adaptiveIcons:
+            AyuGramAdaptiveIcons.isEnabled = value
+            return
+        case .oled:
+            AyuGramOLEDMode.isEnabled = value
+            return
         case .enabled, .motion:
             break
         }
@@ -105,7 +118,7 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
             case .enabled:
                 if scope == .chatList { settings.chatList = value } else { settings.conversations = value }
             case .motion: settings.animateVideo = value
-            case .newYear, .newYearAuto, .particles, .particlesInChats, .seasonal, .drift, .fireworks, .parallax:
+            case .newYear, .newYearAuto, .particles, .particlesInChats, .seasonal, .drift, .fireworks, .parallax, .adaptiveIcons, .oled:
                 break
             }
         }
@@ -158,9 +171,13 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
         case .font:
             pushController?(ayuGramFontController(context: context))
         case .badge:
-            pushController?(ayuGramAppBadgeEditorController(context: context))
+            pushController?(ayuGramBadgeStudioController(context: context))
         case .effects:
             pushController?(ayuGramEffectsController(context: context))
+        case .iconColor:
+            ayuGramPresentAdaptiveIconColor(context: context, present: { controller in
+                presentController?(controller)
+            })
         }
     })
     let signal = combineLatest(context.sharedContext.presentationData, changes, kindsExpanded.get())
@@ -234,7 +251,7 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
             case "custom":
                 fontName = personal.customFontFamily
             default:
-                fontName = personal.fontFamily
+                fontName = AyuGramBundledFonts.font(id: personal.fontFamily)?.title ?? personal.fontFamily
             }
             settingsEntries += [
                 .header(id: 60, section: .personal, text: i18n("Ayu.Personalize", locale), badge: nil),
@@ -248,6 +265,16 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
                 .rangedPercentageSlider(id: 65, section: .glass, settingName: .glass, value: glassOpacity, minimum: AyuGramGlass.minimumOpacity, maximum: AyuGramGlass.maximumOpacity),
                 .notice(id: 66, section: .glass, text: i18n("Ayu.GlassOpacityInfo", locale))
             ]
+            let adaptive = AyuGramAdaptiveIcons.isEnabled
+            settingsEntries.append(.header(id: 70, section: .icons, text: i18n("Ayu.AdaptiveIcons.Header", locale), badge: nil))
+            settingsEntries.append(.toggle(id: 71, section: .icons, settingName: .adaptiveIcons, value: adaptive, text: i18n("Ayu.AdaptiveIcons", locale), enabled: true))
+            if adaptive {
+                settingsEntries.append(.action(id: 72, section: .icons, actionType: .iconColor, text: i18n("Ayu.AdaptiveIcons.Color", locale) + ": " + ayuGramAdaptiveIconColorTitle(locale: locale), kind: .generic))
+            }
+            settingsEntries.append(.notice(id: 73, section: .icons, text: i18n("Ayu.AdaptiveIcons.Info", locale)))
+            settingsEntries.append(.header(id: 74, section: .oled, text: i18n("Ayu.OLED.Header", locale), badge: nil))
+            settingsEntries.append(.toggle(id: 75, section: .oled, settingName: .oled, value: AyuGramOLEDMode.isEnabled, text: i18n("Ayu.OLED", locale), enabled: true))
+            settingsEntries.append(.notice(id: 76, section: .oled, text: i18n("Ayu.OLED.Info", locale)))
         }
         let entries: [AyuAppearanceEntry] = ([.preview(scope, settings)] + settingsEntries.map(AyuAppearanceEntry.setting) + kindOptions).sorted(by: { $0.stableId < $1.stableId })
         let state = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(scope == .chatList ? data.strings.Appearance_Title : data.strings.Wallpaper_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
@@ -308,6 +335,9 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
     }
     pushController = { [weak controller] next in
         (controller?.navigationController as? NavigationController)?.pushViewController(next)
+    }
+    presentController = { [weak controller] next in
+        controller?.present(next, in: .window(.root))
     }
     openWallpaper = { [weak controller] in
         (controller?.navigationController as? NavigationController)?.pushViewController(ayuGramAppearanceController(context: context, scope: .conversation))

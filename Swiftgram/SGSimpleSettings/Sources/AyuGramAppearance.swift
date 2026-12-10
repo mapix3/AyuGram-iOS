@@ -122,7 +122,7 @@ public final class AyuGramAppearance {
     }
     private static func resolve(_ settings: AyuGramAppearanceSettings, scope: AyuGramAppearanceScope) -> AyuGramAppearanceSettings {
         var result = settings
-        if scope == .conversation, let wallpaper = settings.wallpaper, wallpaper.fileName != nil || wallpaper.followsChatList == false {
+        if scope == .conversation, let wallpaper = settings.wallpaper {
             result.fileName = wallpaper.fileName
             result.isVideo = wallpaper.isVideo
             result.dim = wallpaper.dim
@@ -138,14 +138,14 @@ public final class AyuGramAppearance {
         update { settings in
             if scope == .chatList {
                 if settings.wallpaper == nil {
-                    settings.wallpaper = AyuGramWallpaperAppearanceSettings(fileName: settings.fileName, isVideo: settings.isVideo, dim: settings.dim, blur: settings.blur, animateVideo: settings.animateVideo)
+                    settings.wallpaper = AyuGramWallpaperAppearanceSettings(followsChatList: false, fileName: settings.fileName, isVideo: settings.isVideo, dim: settings.dim, blur: settings.blur, animateVideo: settings.animateVideo)
                 }
                 f(&settings)
             } else {
                 var value = Self.resolve(settings, scope: scope)
                 f(&value)
                 settings.conversations = value.conversations
-                settings.wallpaper = AyuGramWallpaperAppearanceSettings(fileName: value.fileName, isVideo: value.isVideo, dim: value.dim, blur: value.blur, animateVideo: value.animateVideo)
+                settings.wallpaper = AyuGramWallpaperAppearanceSettings(followsChatList: false, fileName: value.fileName, isVideo: value.isVideo, dim: value.dim, blur: value.blur, animateVideo: value.animateVideo)
             }
         }
     }
@@ -184,7 +184,7 @@ public final class AyuGramAppearance {
         let old = mediaURL(for: scope)
         update { settings in
             if scope == .chatList {
-                let wallpaper = settings.wallpaper ?? AyuGramWallpaperAppearanceSettings(fileName: settings.fileName, isVideo: settings.isVideo, dim: settings.dim, blur: settings.blur, animateVideo: settings.animateVideo)
+                let wallpaper = settings.wallpaper ?? AyuGramWallpaperAppearanceSettings(followsChatList: false, fileName: settings.fileName, isVideo: settings.isVideo, dim: settings.dim, blur: settings.blur, animateVideo: settings.animateVideo)
                 let conversations = settings.conversations
                 let previous = settings
                 settings = AyuGramAppearanceSettings()

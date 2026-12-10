@@ -1,3 +1,4 @@
+import SGSimpleSettings
 import Foundation
 import UIKit
 import SwiftSignalKit
@@ -369,7 +370,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
                 guard case let .user(user) = peer else {
                     return false
                 }
-                return user.isPremium
+                return user.isPremium || AyuGramSettings.shared.client.localPremium
             }
             |> distinctUntilChanged
         

@@ -281,6 +281,10 @@ public extension TelegramEngine {
             return _internal_applyMaxReadMessageIdInteractively(postbox: self.account.postbox, stateManager: self.account.stateManager, messageId: messageId)
         }
 
+        public func ayuSendGhostMirrorNow(messageId: MessageId) -> Signal<AyuGhostSendNowResult, NoError> {
+            return _internal_ayuSendGhostMirrorNow(postbox: self.account.postbox, messageId: messageId)
+        }
+
         public func sendScheduledMessageNowInteractively(messageId: MessageId) -> Signal<Never, NoError> {
             return _internal_sendScheduledMessageNowInteractively(postbox: self.account.postbox, messageId: messageId)
         }

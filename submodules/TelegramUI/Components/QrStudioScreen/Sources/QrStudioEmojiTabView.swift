@@ -1,4 +1,5 @@
 import Foundation
+import SGSimpleSettings
 import UIKit
 import Display
 import SwiftSignalKit
@@ -284,7 +285,7 @@ final class QrStudioEmojiTabView: UIView {
             }
 
             let isAnimatedUnicode = self.isAnimatedUnicode
-            let hasPremium = context.isPremium
+            let hasPremium = context.isPremium || AyuGramSettings.shared.client.localPremium
             let resultSignal = keywords
             |> mapToSignal { keywords -> Signal<(groups: [EmojiPagerContentComponent.ItemGroup], canLoadMore: Bool, isSearching: Bool, searchContext: EmojiSearchContext), NoError> in
                 var emoticons: [String] = []
@@ -375,7 +376,7 @@ final class QrStudioEmojiTabView: UIView {
             resolved = self.resolveUnicode?(emoji)
         } else if let itemFile = item.itemFile {
             let file = itemFile._parse()
-            if file.isPremiumEmoji && !self.context.isPremium {
+            if file.isPremiumEmoji && !(self.context.isPremium || AyuGramSettings.shared.client.localPremium) {
                 self.hapticFeedback.error()
                 self.premiumRequired?()
                 return

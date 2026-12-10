@@ -69,6 +69,26 @@ public final class SearchBarPlaceholderContentView: UIView {
     let plainLabelNode: TextNode
     
     private var close: (background: GlassBackgroundView, icon: UIImageView)?
+    private var legacyCancelButton: UIButton?
+    
+    public var cancelTitle: String?
+    public var cancelColor: UIColor?
+    
+    public static func ayuCloseReserve(cancelTitle: String?) -> CGFloat {
+        if AyuLegacyUI.isEnabled {
+            let title = cancelTitle ?? "Cancel"
+            let width = ceil((title as NSString).size(withAttributes: [.font: Font.regular(17.0)]).width)
+            return width + 10.0 + 12.0
+        }
+        return 44.0 + 8.0
+    }
+    
+    private func ayuFieldCornerRadius(height: CGFloat) -> CGFloat {
+        if AyuLegacyUI.isEnabled {
+            return min(height * 0.5, 12.0)
+        }
+        return height * 0.5
+    }
     
     private(set) var placeholderString: NSAttributedString?
     var maximumPlaceholderWidth: CGFloat?
@@ -141,6 +161,10 @@ public final class SearchBarPlaceholderContentView: UIView {
     
     required public init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+    
+    @objc private func onLegacyCancelPressed() {
+        self.onCancel?()
     }
     
     @objc private func onCloseTapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -327,7 +351,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         }
         
         let outerAlpha = min(0.3, params.expansionProgress) / 0.3
-        let cornerRadius = height * 0.5
+        let cornerRadius = self.ayuFieldCornerRadius(height: height)
         
         if self.plainBackgroundView.layer.cornerRadius != cornerRadius {
             if !transition.isAnimated {
@@ -349,7 +373,7 @@ public final class SearchBarPlaceholderContentView: UIView {
         
         var backgroundFrame = CGRect(origin: CGPoint(), size: CGSize(width: params.constrainedSize.width, height: height))
         if params.isActive {
-            backgroundFrame.size.width -= 44.0 + 8.0
+            backgroundFrame.size.width -= SearchBarPlaceholderContentView.ayuCloseReserve(cancelTitle: self.cancelTitle)
         }
         
         if self.plainBackgroundView.frame != backgroundFrame {
@@ -384,10 +408,37 @@ public final class SearchBarPlaceholderContentView: UIView {
             let isDark = params.backgroundColor.hsb.b < 0.5
             if params.isActive || params.displayGlassBackgroundWhenInactive {
                 self.glassBackgroundContainerView?.update(size: backgroundFrame.size, isDark: isDark, transition: ComponentTransition(transition))
-                glassBackgroundView.update(size: backgroundFrame.size, cornerRadius: backgroundFrame.height * 0.5, isDark: isDark, tintColor: .init(kind: params.preferClearGlass ? .clear : .panel), isInteractive: true, transition: ComponentTransition(transition))
+                glassBackgroundView.update(size: backgroundFrame.size, cornerRadius: self.ayuFieldCornerRadius(height: backgroundFrame.height), isDark: isDark, tintColor: .init(kind: params.preferClearGlass ? .clear : .panel), isInteractive: true, transition: ComponentTransition(transition))
             }
             
-            if params.isActive {
+            if params.isActive && AyuLegacyUI.isEnabled {
+                let transition = ComponentTransition(transition)
+                let button: UIButton
+                var isNew = false
+                if let current = self.legacyCancelButton {
+                    button = current
+                } else {
+                    isNew = true
+                    button = UIButton(type: .system)
+                    button.titleLabel?.font = Font.regular(17.0)
+                    button.contentHorizontalAlignment = .right
+                    button.addTarget(self, action: #selector(self.onLegacyCancelPressed), for: .touchUpInside)
+                    self.legacyCancelButton = button
+                    self.addSubview(button)
+                }
+                button.setTitle(self.cancelTitle ?? "Cancel", for: .normal)
+                button.tintColor = self.cancelColor ?? params.controlColor
+                button.setTitleColor(self.cancelColor ?? params.controlColor, for: .normal)
+                button.accessibilityLabel = self.cancelTitle ?? self.closeAccessibilityLabel
+                let reserve = SearchBarPlaceholderContentView.ayuCloseReserve(cancelTitle: self.cancelTitle)
+                let buttonFrame = CGRect(origin: CGPoint(x: params.constrainedSize.width - reserve + 10.0, y: 0.0), size: CGSize(width: reserve - 10.0, height: max(height, 44.0)))
+                if isNew {
+                    button.frame = buttonFrame.offsetBy(dx: reserve + 20.0, dy: 0.0)
+                    button.alpha = 0.0
+                }
+                transition.setFrame(view: button, frame: buttonFrame)
+                transition.setAlpha(view: button, alpha: 1.0)
+            } else if params.isActive {
                 let transition = ComponentTransition(transition)
                 
                 let closeFrame = CGRect(origin: CGPoint(x: params.constrainedSize.width - 44.0, y: 0.0), size: CGSize(width: 44.0, height: 44.0))
@@ -448,6 +499,15 @@ public final class SearchBarPlaceholderContentView: UIView {
                 close.background.update(size: closeFrame.size, cornerRadius: closeFrame.height * 0.5, isDark: isDark, tintColor: .init(kind: params.preferClearGlass ? .clear : .panel), isInteractive: true, transition: closeTransition)
             } else {
                 let transition = ComponentTransition(transition)
+                
+                if let button = self.legacyCancelButton {
+                    self.legacyCancelButton = nil
+                    let reserve = SearchBarPlaceholderContentView.ayuCloseReserve(cancelTitle: self.cancelTitle)
+                    transition.setFrame(view: button, frame: button.frame.offsetBy(dx: reserve + 20.0, dy: 0.0))
+                    transition.setAlpha(view: button, alpha: 0.0, completion: { [weak button] _ in
+                        button?.removeFromSuperview()
+                    })
+                }
                 
                 if let close = self.close {
                     self.close = nil

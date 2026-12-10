@@ -43,11 +43,11 @@ public final class ProfileMotionDriver {
     }
 
     private var framesPerSecond: SharedDisplayLinkDriver.FramesPerSecond {
-        let tier = AyuGramThermalBudget.tier
-        if tier >= .serious {
-            return .fps(30)
+        let budget = AyuGramThermalBudget.maxFramesPerSecond
+        if budget < 120 {
+            return .fps(self.limitsFrameRate ? min(60, budget) : budget)
         }
-        if self.limitsFrameRate || tier == .fair {
+        if self.limitsFrameRate {
             return .fps(60)
         }
         return .max

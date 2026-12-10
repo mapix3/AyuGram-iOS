@@ -10,6 +10,8 @@ import TranslateUI
 import WalletContext
 import ProfileModel
 import PeerInfoPaneNode
+import SGSimpleSettings
+import AyuGramProfileExtras
 
 extension ProfileRGB {
     /// Reads a `UIColor` through `getRed`, which works for any colour space UIKit can convert to sRGB.
@@ -180,7 +182,7 @@ extension ProfileSnapshot {
             phone: user.phone.flatMap { $0.isEmpty ? nil : formatPhoneNumber(context: context, number: $0) },
             usernames: usernames,
             birthday: birthday,
-            about: cachedUserData?.about,
+            about: (user.botInfo == nil ? ayuProfileBio(peerId: user.id) : nil) ?? cachedUserData?.about,
             note: cachedUserData?.note?.text,
             headerHasMore: peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: data.isContact),
             canReport: peerInfoCanReportUser(user, accountPeerId: context.account.peerId),
@@ -265,7 +267,11 @@ extension ProfileSnapshot {
             // nothing to report. Edit mode is Task 3's.
             self.isMyProfile = true
             self.statusText = strings.Presence_online
-            self.buttons = []
+            if AyuGramProfileDesigner.shared.isActive(peerId: ayuGramRawPeerId(user.id)) {
+                self.buttons = videoCallsEnabled ? [.call, .videoCall, .mute(isMuted: false), .search, .more] : [.call, .mute(isMuted: false), .search, .more]
+            } else {
+                self.buttons = []
+            }
             self.headerHasMore = false
             self.canReport = false
             self.isContact = false

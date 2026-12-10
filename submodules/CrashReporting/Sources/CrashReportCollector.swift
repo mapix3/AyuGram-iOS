@@ -43,9 +43,7 @@ public final class CrashReportCollector: NSObject, MXMetricManagerSubscriber {
     }
 
     public func didReceive(_ payloads: [MXMetricPayload]) {
-        for payload in payloads {
-            CrashReportCollector.storeDiagnostic(kind: "metrics", data: payload.jsonRepresentation(), date: payload.timeStampEnd)
-        }
+        let _ = payloads
     }
 
     public func start() {
@@ -54,6 +52,11 @@ public final class CrashReportCollector: NSObject, MXMetricManagerSubscriber {
             return
         }
         self.started = true
+        if let directory = CrashReportCollector.diagnosticsDirectory, let old = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for file in old where file.lastPathComponent.hasPrefix("metrics-") {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
         let manager = MXMetricManager.shared
         manager.add(self)
         let pastPayloads = manager.pastDiagnosticPayloads

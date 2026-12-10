@@ -7,11 +7,13 @@ import subprocess
 import struct
 import zipfile
 
+AYU_ICONS = ['AyuClassic', 'AyuPurple', 'AyuRed', 'AyuWhite', 'AyuMono', 'AyuSunset', 'AyuNeon', 'AyuGlass', 'AyuGold', 'AyuWinter', 'AyuOcean', 'AyuSakura', 'AyuTerminal', 'AyuFire', 'AyuHolo', 'AyuCarbon', 'AyuGhost', 'AyuBlueprint', 'AyuPixel', 'AyuArrowWhitePurple', 'AyuArrowWhiteRed', 'AyuArrowSunset', 'AyuArrowAurora', 'AyuArrowNeon', 'AyuArrowChrome', 'AyuArrowGlass', 'AyuArrowHolo', 'AyuArrowWinter', 'AyuArrowCarbon', 'AyuArrowTerminal', 'AyuArrowPixel', 'AyuArrowOrange', 'AyuArrowAmber', 'AyuArrowLime', 'AyuArrowEmerald', 'AyuArrowTeal', 'AyuArrowSky', 'AyuArrowBlue', 'AyuArrowIndigo', 'AyuArrowMagenta', 'AyuArrowPink', 'AyuArrowCrimson', 'AyuArrowGraphite', 'AyuArrowBlack']
+
 
 def prepare_branding(source: Path):
     source = source.resolve()
     data = json.loads((source / 'Swiftgram/AyuBranding/icons.json').read_text(encoding='utf-8'))
-    if set(data) != {'AyuClassic', 'AyuPurple', 'AyuRed'}:
+    if set(data) != set(AYU_ICONS):
         raise ValueError('Unexpected icon manifest')
     temporary = source / 'build-input/ayugram-icons'
     temporary.mkdir(parents=True, exist_ok=True)
@@ -65,13 +67,13 @@ def verify_branding_ipa(path):
         if info.get('CFBundleDisplayName') != 'AyuGram':
             raise ValueError('Unexpected app display name')
         alternates = info.get('CFBundleIcons', {}).get('CFBundleAlternateIcons', {})
-        if not {'AyuClassic', 'AyuPurple', 'AyuRed'}.issubset(alternates):
+        if not set(AYU_ICONS).issubset(alternates):
             raise ValueError('AyuGram alternate icons were not included')
         missing = [name for name in OFFICIAL_ICONS if name not in alternates]
         if missing:
             raise ValueError('Telegram alternate icons were not included: ' + ', '.join(missing))
         bundle = mains[0].removesuffix('Info.plist')
-        for name in ['AyuClassic', 'AyuPurple', 'AyuRed'] + OFFICIAL_ICONS:
+        for name in AYU_ICONS + OFFICIAL_ICONS:
             files = alternates[name].get('CFBundleIconFiles') or []
             expected = files == [name] if name.startswith('Ayu') else name in files
             if not expected:

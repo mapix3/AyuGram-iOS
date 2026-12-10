@@ -1537,6 +1537,11 @@ public final class Transaction {
         self.postbox?.scanMessageAttributes(peerId: peerId, namespace: namespace, limit: limit, f)
     }
     
+    public func ayuMessageIds(peerId: PeerId, namespace: MessageId.Namespace, withFlags flags: MessageFlags) -> [MessageId] {
+        assert(!self.disposed)
+        return self.postbox?.ayuMessageIds(peerId: peerId, namespace: namespace, withFlags: flags) ?? []
+    }
+    
     public func getMessagesHistoryViewState(input: MessageHistoryViewInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>?, ignoreMessageIds: Set<MessageId>, count: Int, clipHoles: Bool, anchor: HistoryViewInputAnchor, namespaces: MessageIdNamespaces) -> MessageHistoryView {
         precondition(!self.disposed)
         guard let postbox = self.postbox else {
@@ -5360,6 +5365,24 @@ final class PostboxImpl {
                 break
             }
         }
+    }
+    
+    fileprivate func ayuMessageIds(peerId: PeerId, namespace: MessageId.Namespace, withFlags flags: MessageFlags) -> [MessageId] {
+        var result: [MessageId] = []
+        let lowerBound = MessageIndex.lowerBound(peerId: peerId, namespace: namespace)
+        var index = MessageIndex.upperBound(peerId: peerId, namespace: namespace)
+        while true {
+            let messages = self.messageHistoryTable.fetch(peerId: peerId, namespace: namespace, tag: nil, customTag: nil, threadId: nil, from: index, includeFrom: false, to: lowerBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), limit: 512)
+            for message in messages where message.flags.contains(flags) {
+                result.append(message.id)
+            }
+            if let last = messages.last {
+                index = last.index
+            } else {
+                break
+            }
+        }
+        return result
     }
     
     fileprivate func scanMessageAttributes(peerId: PeerId, namespace: MessageId.Namespace, limit: Int, _ f: (MessageId, [MessageAttribute]) -> Bool) {

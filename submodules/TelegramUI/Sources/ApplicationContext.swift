@@ -158,6 +158,7 @@ final class AuthorizedApplicationContext {
     private var showCallsTabDisposable: Disposable?
     private var showNewsTab: Bool
     private var showNewsTabDisposable: Disposable?
+    private var ayuTabBarLayoutObserver: NSObjectProtocol?
     private var enablePostboxTransactionsDiposable: Disposable?
     
     init(sharedApplicationContext: SharedApplicationContext, mainWindow: Window1, context: AccountContextImpl, accountManager: AccountManager<TelegramAccountManagerTypes>, showContactsTab: Bool, showCallsTab: Bool, reinitializedNotificationSettings: @escaping () -> Void) {
@@ -863,6 +864,10 @@ final class AuthorizedApplicationContext {
             self.rootController.updateRootControllers(showContactsTab: self.showContactsTab, showCallsTab: self.showCallsTab, showNewsTab: value)
         })
         
+        self.ayuTabBarLayoutObserver = NotificationCenter.default.addObserver(forName: AyuGramTabBarLayout.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.rootController.ayuRefreshTabBar()
+        }
+        
         self.rootController.setForceInCallStatusBar((self.context.sharedContext as! SharedAccountContextImpl).currentCallStatusBarNode)
         if let groupCallController = self.context.sharedContext.currentGroupCallController as? VoiceChatController {
             if let overlayController = groupCallController.currentOverlayController {
@@ -875,6 +880,9 @@ final class AuthorizedApplicationContext {
     deinit {
         self.context.account.postbox.clearCaches()
         self.showNewsTabDisposable?.dispose()
+        if let ayuTabBarLayoutObserver = self.ayuTabBarLayoutObserver {
+            NotificationCenter.default.removeObserver(ayuTabBarLayoutObserver)
+        }
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
         self.context.account.shouldBeServiceTaskMaster.set(.single(.never))
         self.loggedOutDisposable.dispose()

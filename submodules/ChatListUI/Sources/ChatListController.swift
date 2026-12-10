@@ -6984,7 +6984,7 @@ public func presentChatListTabBarMenu(
         })
         
         var items: [ContextMenuItem] = []
-        if AyuGramSettings.shared.extra.ghostQuickToggle {
+        do {
             let ghostEnabled = AyuGramSettings.shared.snapshot.ghostMode
             let locale = presentationData.strings.baseLanguageCode
             items.append(.action(ContextMenuActionItem(text: i18n(ghostEnabled ? "Ayu.GhostDisable" : "Ayu.GhostEnable", locale), icon: { theme in

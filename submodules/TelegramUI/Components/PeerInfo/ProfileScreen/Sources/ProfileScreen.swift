@@ -730,6 +730,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private var ayuEntry: AyuGramProfileEntry?
     private var ayuCoverMedia: AyuGramProfileLocalMedia?
     private var ayuListMedia: AyuGramProfileLocalMedia?
+    private var ayuStickerSources: [String: AyuProfileStickerSource] = [:]
     private var ayuFakeItems: [AyuGramFakeNftItem] = []
     private var ayuFakeGifts: [String: StarGift.UniqueGift] = [:]
     private var ayuExtrasPeerId: EnginePeer.Id?
@@ -761,9 +762,11 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             }
             let coverMedia = ayuProfileCoverMedia(peerId: peer.id)
             let listMedia = ayuProfileListMedia(peerId: peer.id)
-            if self.ayuExtrasDelivered && self.ayuEntry == entry && self.ayuFakeItems == fakeItems && self.ayuCoverMedia == coverMedia && self.ayuListMedia == listMedia {
+            let stickerSources = ayuProfileStickerSources(peerId: peer.id)
+            if self.ayuExtrasDelivered && self.ayuEntry == entry && self.ayuFakeItems == fakeItems && self.ayuCoverMedia == coverMedia && self.ayuListMedia == listMedia && self.ayuStickerSources == stickerSources {
                 return
             }
+            self.ayuStickerSources = stickerSources
             self.ayuExtrasDelivered = true
             self.ayuEntry = entry
             self.ayuCoverMedia = coverMedia
@@ -822,10 +825,17 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         let avatarScale = CGFloat(style?.avatar ?? 1.0)
         let titleScale = CGFloat(style?.title ?? 1.0)
         let designer = AyuGramProfileDesigner.shared
+        var stickers = ayuProfileStickerSources(peerId: peerId)
         if peerId == self.context.account.peerId, designer.isActive(peerId: ayuGramRawPeerId(peerId)) {
-            return AyuProfileDesignInfo(layout: designer.draft, designing: true, avatarScale: avatarScale, titleScale: titleScale)
+            for (slot, preview) in designer.stickerPreviews {
+                stickers[slot] = AyuProfileStickerSource(url: preview.url, isVideo: preview.isVideo, aspect: CGFloat(preview.aspect))
+            }
+            for slot in designer.removedStickers {
+                stickers.removeValue(forKey: slot)
+            }
+            return AyuProfileDesignInfo(layout: designer.draft, designing: true, avatarScale: avatarScale, titleScale: titleScale, stickers: stickers)
         }
-        return AyuProfileDesignInfo(layout: style?.layout ?? [:], designing: false, avatarScale: avatarScale, titleScale: titleScale)
+        return AyuProfileDesignInfo(layout: style?.layout ?? [:], designing: false, avatarScale: avatarScale, titleScale: titleScale, stickers: stickers)
     }
 
     var ayuShowsServerPresence: Bool {
@@ -840,7 +850,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             return false
         }
         if let gift = self.ayuFakeGifts[id] {
-            self.push(ayuGramFakeNftViewScreen(context: self.context, gift: gift))
+            self.push(ayuGramFakeNftViewScreen(context: self.context, gift: gift, ownerPeerId: self.currentData?.peer?.id ?? self.peerId))
         }
         return true
     }

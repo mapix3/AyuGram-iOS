@@ -12,13 +12,11 @@ public enum AyuGramEffectsRuntime {
     }
 
     public static var continuousEffectsAllowed: Bool {
-        let info = ProcessInfo.processInfo
-        return motionAllowed && !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        return motionAllowed && !AyuGramPower.limits(.effects)
     }
 
     public static var overlayEffectsAllowed: Bool {
-        let info = ProcessInfo.processInfo
-        return !info.isLowPowerModeEnabled && info.thermalState == .nominal
+        return !AyuGramPower.limits(.blur)
     }
 
     public static func observe(_ handler: @escaping () -> Void) -> AyuGramEffectsObserver {

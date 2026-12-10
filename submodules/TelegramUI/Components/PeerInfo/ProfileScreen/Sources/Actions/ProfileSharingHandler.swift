@@ -82,6 +82,8 @@ final class ProfileSharingHandler: ProfileActionHandler {
             self.copyNote()
         case let .ayuCopyText(text):
             ayuProfileCopyText(environment: self.environment, text: text)
+        case let .ayuMenu(command):
+            ayuProfilePerformMenu(environment: self.environment, command: command)
         case let .ayuShowFakePhone(number):
             ayuProfileShowFakePhone(environment: self.environment, number: number)
         case let .shareLink(url):

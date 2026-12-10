@@ -9,15 +9,45 @@ import AccountContext
 import SGSimpleSettings
 import SGStrings
 
+struct AyuProfileStickerSource: Equatable {
+    let url: URL?
+    let isVideo: Bool
+    let aspect: CGFloat
+}
+
 struct AyuProfileDesignInfo: Equatable {
     let layout: [String: AyuGramProfileLayoutItem]
     let designing: Bool
     let avatarScale: CGFloat
     let titleScale: CGFloat
+    let stickers: [String: AyuProfileStickerSource]
 
     var isEmpty: Bool {
-        return !self.designing && self.layout.isEmpty && self.avatarScale == 1.0 && self.titleScale == 1.0
+        return !self.designing && self.layout.isEmpty && self.avatarScale == 1.0 && self.titleScale == 1.0 && self.stickers.isEmpty
     }
+}
+
+final class AyuProfileDesignerShieldView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if self.isHidden || !self.isUserInteractionEnabled {
+            return nil
+        }
+        return self.bounds.contains(point) ? self : nil
+    }
+}
+
+private final class AyuWeakView {
+    weak var view: UIView?
+
+    init(_ view: UIView) {
+        self.view = view
+    }
+}
+
+private enum AyuProfileDesignerPanMode {
+    case move
+    case resize
+    case scroll
 }
 
 final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
@@ -25,13 +55,16 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
     var info: AyuProfileDesignInfo?
     var frames: [String: CGRect] = [:]
     var recognizers: [UIGestureRecognizer] = []
-    weak var gestureView: UIView?
+    var shield: AyuProfileDesignerShieldView?
     var outline: CAShapeLayer?
+    var handle: CAShapeLayer?
     var savedScrollEnabled: Bool?
     var effectsPaused = false
     var fastPassScheduled = false
     var observer: NSObjectProtocol?
     var opacity: [ObjectIdentifier: (base: Float, applied: Float)] = [:]
+    var stickerViews: [String: AyuGramProfileMediaView] = [:]
+    fileprivate var transformedCards: [ObjectIdentifier: AyuWeakView] = [:]
     var serverText: String?
     var serverPresence: EnginePeer.Presence?
     var serverPresenceReceivedAt: Date?
@@ -39,13 +72,19 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
     var serverPresenceTimer: SwiftSignalKit.Timer?
     let serverPresenceDisposable = MetaDisposable()
     var lastLayoutWidth: CGFloat = 0.0
+    private var panMode: AyuProfileDesignerPanMode = .move
     private var panStartItem: AyuGramProfileLayoutItem?
     private var panStartKey: String?
     private var panStartWidth: CGFloat = 0.0
+    private var panStartPoint = CGPoint()
+    private var panStartCenter = CGPoint()
+    private var panStartOffset: CGFloat = 0.0
     private var pinchStartItem: AyuGramProfileLayoutItem?
     private var pinchStartKey: String?
 
-    static let hitOrder: [String] = ["server", "balance", "status", "title", "music", "buttons", "avatar", "bubbles"]
+    static let cardKeys: [String] = ["nowplaying", "channel", "info", "sections"]
+    static let hitOrder: [String] = AyuGramProfileLayoutItem.stickerSlots.reversed() + ["server", "balance", "status", "title", "music", "buttons", "avatar", "nowplaying", "channel", "info", "sections", "bubbles"]
+    static let handleRadius: CGFloat = 11.0
 
     deinit {
         if let observer = self.observer {
@@ -61,6 +100,14 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
         return ownsFirst && ownsSecond
     }
 
+    func handleCenter() -> CGPoint? {
+        guard let selected = AyuGramProfileDesigner.shared.selected, let frame = self.frames[selected] else {
+            return nil
+        }
+        let rect = frame.insetBy(dx: -6.0, dy: -6.0)
+        return CGPoint(x: rect.maxX, y: rect.maxY)
+    }
+
     @objc func tapped(_ recognizer: UITapGestureRecognizer) {
         guard let view = recognizer.view, self.info?.designing == true else {
             return
@@ -69,40 +116,76 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc func panned(_ recognizer: UIPanGestureRecognizer) {
-        guard let view = recognizer.view, self.info?.designing == true, let width = self.core?.pageScroller.bounds.width, width > 0.0 else {
+        guard let view = recognizer.view, self.info?.designing == true, let core = self.core else {
+            return
+        }
+        let width = core.pageScroller.bounds.width
+        guard width > 0.0 else {
             return
         }
         let designer = AyuGramProfileDesigner.shared
         switch recognizer.state {
         case .began:
             let point = recognizer.location(in: view)
-            let target: String?
-            if let selected = designer.selected, let frame = self.frames[selected], frame.insetBy(dx: -12.0, dy: -12.0).contains(point) {
+            self.panStartPoint = point
+            self.panStartWidth = width
+            var target: String?
+            if let center = self.handleCenter(), hypot(point.x - center.x, point.y - center.y) <= 30.0, let selected = designer.selected {
+                self.panMode = .resize
                 target = selected
+            } else if let selected = designer.selected, let frame = self.frames[selected], frame.insetBy(dx: -12.0, dy: -12.0).contains(point) {
+                self.panMode = .move
+                target = selected
+            } else if let hit = self.hit(point) {
+                self.panMode = .move
+                target = hit
+                designer.selected = hit
             } else {
-                target = self.hit(point)
-                if let target {
-                    designer.selected = target
-                }
+                self.panMode = .scroll
+                self.panStartOffset = core.pageScroller.offset
             }
             self.panStartKey = target
             self.panStartItem = target.map { designer.item($0) }
-            self.panStartWidth = width
-        case .changed:
-            guard let key = self.panStartKey ?? designer.selected, let start = self.panStartItem else {
-                return
+            if let target, let frame = self.frames[target] {
+                self.panStartCenter = CGPoint(x: frame.midX, y: frame.midY)
             }
-            let referenceWidth = self.panStartWidth > 0.0 ? self.panStartWidth : width
+        case .changed:
             let translation = recognizer.translation(in: view)
-            designer.update(key) { item in
-                item.x = start.x + Double(translation.x / referenceWidth)
-                item.y = start.y + Double(translation.y / referenceWidth)
+            switch self.panMode {
+            case .scroll:
+                let offset = max(0.0, min(core.pageScroller.maxOffset, self.panStartOffset - translation.y))
+                if abs(offset - core.pageScroller.offset) > 0.1 {
+                    core.pageScroller.setOffset(offset)
+                }
+            case .move:
+                guard let key = self.panStartKey, let start = self.panStartItem else {
+                    return
+                }
+                let referenceWidth = self.panStartWidth > 0.0 ? self.panStartWidth : width
+                designer.update(key) { item in
+                    item.x = start.x + Double(translation.x / referenceWidth)
+                    item.y = start.y + Double(translation.y / referenceWidth)
+                }
+            case .resize:
+                guard let key = self.panStartKey, let start = self.panStartItem else {
+                    return
+                }
+                let point = recognizer.location(in: view)
+                let initial = max(12.0, hypot(self.panStartPoint.x - self.panStartCenter.x, self.panStartPoint.y - self.panStartCenter.y))
+                let current = hypot(point.x - self.panStartCenter.x, point.y - self.panStartCenter.y)
+                designer.update(key) { item in
+                    item.scale = start.scale * Double(current / initial)
+                }
             }
         case .ended, .cancelled, .failed:
+            let mode = self.panMode
             self.panStartKey = nil
             self.panStartItem = nil
             self.panStartWidth = 0.0
-            self.core?.pageMotion.inputsChanged()
+            self.panMode = .move
+            if mode != .scroll {
+                core.pageMotion.inputsChanged()
+            }
         default:
             break
         }
@@ -141,7 +224,11 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
 
     func hit(_ point: CGPoint) -> String? {
         for key in AyuProfileDesignerContext.hitOrder {
-            if let frame = self.frames[key], frame.insetBy(dx: -12.0, dy: -12.0).contains(point) {
+            guard let frame = self.frames[key] else {
+                continue
+            }
+            let inset: CGFloat = AyuProfileDesignerContext.cardKeys.contains(key) ? 0.0 : -12.0
+            if frame.insetBy(dx: inset, dy: inset).contains(point) {
                 return key
             }
         }
@@ -180,7 +267,12 @@ extension ProfilePageCore {
         if self.isEditing {
             return 0.0
         }
-        let collapse: CGFloat = self.collapsedScroll > 1.0 ? max(0.0, min(1.0, scroll / self.collapsedScroll)) : 0.0
+        let collapse: CGFloat
+        if self.collapsedScroll > 1.0 {
+            collapse = max(0.0, min(1.0, scroll / self.collapsedScroll))
+        } else {
+            collapse = scroll > 0.5 ? 1.0 : 0.0
+        }
         return (1.0 - collapse) * (1.0 - max(0.0, min(1.0, expand)))
     }
 
@@ -344,9 +436,110 @@ extension ProfilePageCore {
         return CGRect(x: rect.midX + pose.offset.x - size.width / 2.0, y: rect.midY + pose.offset.y - size.height / 2.0, width: size.width, height: size.height)
     }
 
+    private func ayuCardAffine(_ pose: ProfileHeaderView.AyuDesignPose) -> CGAffineTransform? {
+        if pose.offset == CGPoint() && abs(pose.scale - 1.0) < 0.0001 {
+            return nil
+        }
+        return CGAffineTransform(translationX: pose.offset.x, y: pose.offset.y).scaledBy(x: pose.scale, y: pose.scale)
+    }
+
+    private func ayuApplyCards(factor: CGFloat) -> [String: CGRect] {
+        let designer = self.ayuDesigner
+        let cards = self.ayuDesigner.info == nil ? [:] : (self.host?.pageCoreAyuDesignCards ?? [:])
+        var active = Set<ObjectIdentifier>()
+        var rects: [String: CGRect] = [:]
+        for (key, view) in cards {
+            let pose = self.ayuDesignPose(key, factor: factor)
+            let id = ObjectIdentifier(view)
+            self.ayuDesignApply(view, pose: pose)
+            designer.transformedCards[id] = AyuWeakView(view)
+            active.insert(id)
+            if let affine = self.ayuCardAffine(pose) {
+                self.pageContentView.ayuHitTransforms[id] = affine
+            } else {
+                self.pageContentView.ayuHitTransforms.removeValue(forKey: id)
+            }
+            if view.bounds.width > 1.0 && view.bounds.height > 1.0 {
+                rects[key] = self.ayuDesignRect(view.bounds, pose: pose)
+            }
+        }
+        for (id, weak) in designer.transformedCards where !active.contains(id) {
+            designer.transformedCards.removeValue(forKey: id)
+            self.pageContentView.ayuHitTransforms.removeValue(forKey: id)
+            if let view = weak.view {
+                if !CATransform3DIsIdentity(view.layer.sublayerTransform) {
+                    view.layer.sublayerTransform = CATransform3DIdentity
+                }
+                self.ayuDesignSetAlpha(view.layer, 1.0)
+            }
+        }
+        return rects
+    }
+
+    private func ayuApplyStickers() {
+        let designer = self.ayuDesigner
+        let info = designer.info
+        let sources: [String: AyuProfileStickerSource] = (self.isEditing || self.isSearching) ? [:] : (info?.stickers ?? [:])
+        for (slot, view) in designer.stickerViews where sources[slot] == nil {
+            view.setMedia(url: nil, isVideo: false)
+            view.removeFromSuperview()
+            designer.stickerViews.removeValue(forKey: slot)
+        }
+        let width = self.pageScroller.bounds.width
+        guard !sources.isEmpty, width > 1.0 else {
+            return
+        }
+        let anchor = self.host?.pageCoreAyuStickerAnchorView
+        let designing = info?.designing == true
+        for slot in AyuGramProfileLayoutItem.stickerSlots {
+            guard let source = sources[slot] else {
+                continue
+            }
+            let view: AyuGramProfileMediaView
+            if let current = designer.stickerViews[slot] {
+                view = current
+            } else {
+                view = AyuGramProfileMediaView(frame: CGRect())
+                view.showsShade = false
+                view.layer.cornerRadius = 16.0
+                view.layer.cornerCurve = .continuous
+                if let anchor, anchor.superview === self.pageContentView {
+                    self.pageContentView.insertSubview(view, belowSubview: anchor)
+                } else {
+                    self.pageContentView.addSubview(view)
+                }
+                designer.stickerViews[slot] = view
+            }
+            view.setMedia(url: source.url, isVideo: source.isVideo)
+            view.backgroundColor = source.url == nil ? UIColor(white: 0.5, alpha: 0.25) : .clear
+            view.isActive = true
+            let item = info?.layout[slot] ?? .identity
+            let aspect = max(0.3, min(3.0, source.aspect.isFinite && source.aspect > 0.0 ? source.aspect : 1.0))
+            let sideWidth = width * 0.42 * CGFloat(item.scale)
+            let size = CGSize(width: floor(sideWidth), height: floor(sideWidth / aspect))
+            let center = CGPoint(x: width * 0.5 + CGFloat(item.x) * width, y: width * 0.5 + CGFloat(item.y) * width)
+            let bounds = CGRect(origin: CGPoint(), size: size)
+            if view.bounds != bounds {
+                view.bounds = bounds
+            }
+            if view.center != center {
+                view.center = center
+            }
+            var alpha: CGFloat = item.hidden ? 0.0 : CGFloat(item.alpha)
+            if designing && item.hidden {
+                alpha = 0.25
+            }
+            view.alpha = alpha
+            view.isHidden = alpha < 0.01
+        }
+    }
+
     func ayuApplyPageDesign(factor: CGFloat) {
         let hasInfo = self.ayuDesigner.info != nil
         let buttonsView = self.host?.pageCoreIslandAnchorView
+        self.ayuApplyStickers()
+        let cardFactor: CGFloat = self.isEditing ? 0.0 : 1.0
+        let cardRects = self.ayuApplyCards(factor: cardFactor)
         if !hasInfo && self.ayuDesigner.opacity.isEmpty && self.ayuDesigner.frames.isEmpty {
             for view in [self.balancePillView as UIView?, self.musicIslandView as UIView?, buttonsView].compactMap({ $0 }) {
                 if !CATransform3DIsIdentity(view.layer.sublayerTransform) {
@@ -380,14 +573,14 @@ extension ProfilePageCore {
             self.ayuDesignApplyView(buttonsView, pose: buttonsPose)
             buttonsView.isUserInteractionEnabled = self.ayuDesigner.info?.designing == true ? false : (buttonsPose.alpha > 0.01)
         }
-        var avatarPivot: CGPoint?
+        var orbitPivot: CGPoint?
         if let orbits = self.giftOrbits {
             let avatar = self.headerView.avatarContainer
             for container in [orbits.backContainer, orbits.frontContainer] {
                 let bounds = container.bounds
                 let pivotInContainer = avatar.superview?.convert(avatar.center, to: container) ?? CGPoint(x: bounds.midX, y: bounds.midY)
                 let pivot = CGPoint(x: pivotInContainer.x - bounds.midX, y: pivotInContainer.y - bounds.midY)
-                avatarPivot = pivotInContainer
+                orbitPivot = pivotInContainer
                 self.ayuDesignApply(container, pose: bubblesPose, pivot: pivot)
             }
         }
@@ -411,14 +604,23 @@ extension ProfilePageCore {
         if let buttonsView, buttonsView.superview != nil, !buttonsView.isHidden, buttonsView.bounds.width > 1.0, buttonsView.bounds.height > 1.0 {
             frames["buttons"] = buttonsView.convert(buttonsView.bounds, to: gestureView)
         }
-        if let orbits = self.giftOrbits, let pivot = avatarPivot, orbits.frontContainer.superview != nil {
+        if let orbits = self.giftOrbits, let pivot = orbitPivot, orbits.frontContainer.superview != nil {
             let center = orbits.frontContainer.convert(pivot, to: gestureView)
             let radius: CGFloat = 130.0
             frames["bubbles"] = self.ayuDesignRect(CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2.0, height: radius * 2.0), pose: bubblesPose)
         }
+        let cards = self.host?.pageCoreAyuDesignCards ?? [:]
+        for (key, rect) in cardRects {
+            if let view = cards[key] {
+                frames[key] = view.convert(rect, to: gestureView)
+            }
+        }
+        for (slot, view) in self.ayuDesigner.stickerViews where !view.isHidden || (self.ayuDesigner.info?.layout[slot]?.hidden ?? false) {
+            frames[slot] = view.convert(view.bounds, to: gestureView)
+        }
         self.ayuDesigner.frames = frames
         self.ayuInstallDesignerGestures(on: gestureView)
-        self.ayuUpdateDesignerOutline(in: gestureView)
+        self.ayuUpdateDesignerOutline()
     }
 
     private func ayuDesignerGestureView() -> UIView? {
@@ -427,21 +629,29 @@ extension ProfilePageCore {
 
     private func ayuInstallDesignerGestures(on view: UIView) {
         let designer = self.ayuDesigner
-        if !designer.recognizers.isEmpty, designer.gestureView === view {
+        if let shield = designer.shield, shield.superview === view {
+            if shield.frame != view.bounds {
+                shield.frame = view.bounds
+            }
+            if view.subviews.last !== shield {
+                view.bringSubviewToFront(shield)
+            }
             return
         }
         self.ayuRemoveDesignerGestures()
+        let shield = AyuProfileDesignerShieldView(frame: view.bounds)
+        shield.backgroundColor = .clear
+        view.addSubview(shield)
         let tap = UITapGestureRecognizer(target: designer, action: #selector(AyuProfileDesignerContext.tapped(_:)))
         let pan = UIPanGestureRecognizer(target: designer, action: #selector(AyuProfileDesignerContext.panned(_:)))
         pan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: designer, action: #selector(AyuProfileDesignerContext.pinched(_:)))
         for recognizer in [tap, pan, pinch] as [UIGestureRecognizer] {
-            recognizer.cancelsTouchesInView = true
             recognizer.delegate = designer
-            view.addGestureRecognizer(recognizer)
+            shield.addGestureRecognizer(recognizer)
         }
         designer.recognizers = [tap, pan, pinch]
-        designer.gestureView = view
+        designer.shield = shield
         if designer.savedScrollEnabled == nil {
             designer.savedScrollEnabled = self.pageScroller.isScrollEnabled
         }
@@ -454,29 +664,35 @@ extension ProfilePageCore {
 
     func ayuRemoveDesignerGestures() {
         let designer = self.ayuDesigner
-        if let view = designer.gestureView {
+        if let shield = designer.shield {
             for recognizer in designer.recognizers {
-                view.removeGestureRecognizer(recognizer)
+                shield.removeGestureRecognizer(recognizer)
             }
+            shield.removeFromSuperview()
         }
         designer.recognizers = []
-        designer.gestureView = nil
+        designer.shield = nil
         if let saved = designer.savedScrollEnabled {
             designer.savedScrollEnabled = nil
             self.pageScroller.isScrollEnabled = saved
         }
         designer.outline?.removeFromSuperlayer()
         designer.outline = nil
+        designer.handle?.removeFromSuperlayer()
+        designer.handle = nil
         designer.frames = [:]
     }
 
-    private func ayuUpdateDesignerOutline(in view: UIView) {
+    private func ayuUpdateDesignerOutline() {
         let designer = self.ayuDesigner
-        guard let selected = AyuGramProfileDesigner.shared.selected, let frame = designer.frames[selected] else {
+        guard let shield = designer.shield, let selected = AyuGramProfileDesigner.shared.selected, let frame = designer.frames[selected] else {
             designer.outline?.removeFromSuperlayer()
             designer.outline = nil
+            designer.handle?.removeFromSuperlayer()
+            designer.handle = nil
             return
         }
+        let accent = (self.presentationData?.theme.list.itemAccentColor ?? .white).cgColor
         let outline: CAShapeLayer
         if let current = designer.outline {
             outline = current
@@ -487,13 +703,35 @@ extension ProfilePageCore {
             outline.lineDashPattern = [6, 4]
             designer.outline = outline
         }
-        if outline.superlayer !== view.layer || view.layer.sublayers?.last !== outline {
-            outline.removeFromSuperlayer()
-            view.layer.addSublayer(outline)
+        let handle: CAShapeLayer
+        if let current = designer.handle {
+            handle = current
+        } else {
+            handle = CAShapeLayer()
+            handle.strokeColor = UIColor.white.cgColor
+            handle.lineWidth = 2.0
+            handle.shadowColor = UIColor.black.cgColor
+            handle.shadowOpacity = 0.35
+            handle.shadowRadius = 3.0
+            handle.shadowOffset = CGSize()
+            designer.handle = handle
         }
-        outline.strokeColor = (self.presentationData?.theme.list.itemAccentColor ?? .white).cgColor
-        outline.frame = view.bounds
-        outline.path = UIBezierPath(roundedRect: frame.insetBy(dx: -6.0, dy: -6.0), cornerRadius: 10.0).cgPath
+        if outline.superlayer !== shield.layer {
+            outline.removeFromSuperlayer()
+            shield.layer.addSublayer(outline)
+        }
+        if handle.superlayer !== shield.layer || shield.layer.sublayers?.last !== handle {
+            handle.removeFromSuperlayer()
+            shield.layer.addSublayer(handle)
+        }
+        outline.strokeColor = accent
+        handle.fillColor = accent
+        outline.frame = shield.bounds
+        handle.frame = shield.bounds
+        let rect = frame.insetBy(dx: -6.0, dy: -6.0)
+        outline.path = UIBezierPath(roundedRect: rect, cornerRadius: 10.0).cgPath
+        let radius = AyuProfileDesignerContext.handleRadius
+        handle.path = UIBezierPath(ovalIn: CGRect(x: rect.maxX - radius, y: rect.maxY - radius, width: radius * 2.0, height: radius * 2.0)).cgPath
     }
 
     func ayuUpdateServerPresence() {

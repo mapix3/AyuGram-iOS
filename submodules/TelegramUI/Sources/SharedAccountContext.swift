@@ -443,6 +443,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         
         self._currentPresentationData = Atomic(value: initialPresentationDataAndSettings.presentationData)
+        AyuGramAdaptiveIcons.updateAccent(initialPresentationDataAndSettings.presentationData.theme.list.itemAccentColor)
         self.currentAutomaticMediaDownloadSettings = initialPresentationDataAndSettings.automaticMediaDownloadSettings
         self.currentAutodownloadSettings = Atomic(value: initialPresentationDataAndSettings.autodownloadSettings)
         self.currentMediaInputSettings = Atomic(value: initialPresentationDataAndSettings.mediaInputSettings)
@@ -536,6 +537,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     }
                     return next
                 }
+                AyuGramAdaptiveIcons.updateAccent(next.theme.list.itemAccentColor)
                 ComponentAccessibilityStrings.on = next.strings.VoiceOver_Common_On
                 ComponentAccessibilityStrings.off = next.strings.VoiceOver_Common_Off
                 ComponentAccessibilityStrings.close = next.strings.Common_Close

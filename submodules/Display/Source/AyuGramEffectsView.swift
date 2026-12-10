@@ -44,6 +44,10 @@ private final class AyuGramChunk {
         case crumb
         case snowball
         case spark
+        case clump
+        case fragment
+        case powder
+        case leaf
     }
 
     let layer = CALayer()
@@ -54,6 +58,21 @@ private final class AyuGramChunk {
     let kind: Kind
     var gravity: CGFloat = 1800.0
     var drag: CGFloat = 0.0
+    var delay: CGFloat = 0.0
+    var rotation: CGFloat = 0.0
+    var spin: CGFloat = 0.0
+    var breakIn: CGFloat = -1.0
+    var radius: CGFloat = 0.0
+    var growth: CGFloat = 0.0
+    var scale: CGFloat = 1.0
+    var flutter: CGFloat = 0.0
+    var phase: CGFloat = 0.0
+    var fadeTime: CGFloat = 0.45
+    var shape: CAShapeLayer?
+
+    var visual: CALayer {
+        return self.shape ?? self.layer
+    }
 
     init(kind: Kind, position: CGPoint, velocity: CGPoint, life: CGFloat) {
         self.kind = kind
@@ -100,19 +119,25 @@ private struct AyuGramSurface {
     let key: Int
     let rect: CGRect
     let isTabBar: Bool
+    var isInput: Bool = false
+    var host: CALayer? = nil
+    var local: CGRect = .zero
 }
 
 private final class AyuGramWeakView {
     weak var view: UIView?
+    weak var host: CALayer?
     let key: Int
     let isTabBar: Bool
     let isChrome: Bool
+    let isInput: Bool
 
-    init(view: UIView, isTabBar: Bool, isChrome: Bool) {
+    init(view: UIView, isTabBar: Bool, isChrome: Bool, isInput: Bool = false) {
         self.view = view
         self.key = ObjectIdentifier(view).hashValue
         self.isTabBar = isTabBar
         self.isChrome = isChrome
+        self.isInput = isInput
     }
 }
 
@@ -148,13 +173,24 @@ private final class AyuGramSnowPile {
         self.litter = []
     }
     var stillTime: CGFloat = 0.0
+    var lastSurface: CGRect?
+    weak var host: CALayer?
+    var lastLocal: CGRect?
+    var isTabBar = false
+    var isInput = false
+    var missing: CGFloat = 0.0
+    var visibility: CGFloat = 0.0
     let container = CALayer()
     let gradient = CAGradientLayer()
     let mask = CAShapeLayer()
     let icicleLayer = CAShapeLayer()
 
     init() {
-        self.container.zPosition = 5.0
+        self.container.zPosition = 50.0
+        self.container.anchorPoint = CGPoint()
+        self.container.bounds = CGRect()
+        self.icicleLayer.anchorPoint = CGPoint()
+        self.icicleLayer.bounds = CGRect()
         self.container.shadowOpacity = 0.0
         self.gradient.colors = [
             UIColor(red: 0.975, green: 0.982, blue: 0.995, alpha: 1.0).cgColor,
@@ -214,6 +250,8 @@ public final class AyuGramEffectsView: UIView {
     private var flakeScale: CGFloat = 1.0
     private var piles: [Int: AyuGramSnowPile] = [:]
     private var tracked: [AyuGramWeakView] = []
+    private var trackMisses: [Int: Int] = [:]
+    private var snowmanCharge: CGFloat = 0.0
     private var scanTimer: CGFloat = 0.0
     private var settleCounter = 0
     private var frontTimer: CGFloat = 0.0
@@ -330,7 +368,7 @@ public final class AyuGramEffectsView: UIView {
     }
 
     private var isPaused: Bool {
-        return self.inBackground || self.alpha <= 0.01 || UIAccessibility.isReduceMotionEnabled || !AyuGramThermalBudget.allowsDecorativeMotion
+        return self.inBackground || self.alpha <= 0.01 || UIAccessibility.isReduceMotionEnabled || !AyuGramThermalBudget.allowsEffects
     }
 
     private var previewKind: Int32?
@@ -368,7 +406,7 @@ public final class AyuGramEffectsView: UIView {
 
         if self.showsParticles {
             let rawCount = AyuGramEffectsView.flakeCount(kind: state.kind, amount: state.amount)
-            let count = AyuGramThermalBudget.tier == .fair ? max(3, rawCount / 2) : rawCount
+            let count = AyuGramThermalBudget.limitsFrameRate ? max(3, rawCount / 2) : rawCount
             if state.kind != self.currentKind || second != self.currentSecond || count != self.currentCount || state.size != self.currentSize {
                 self.currentSize = state.size
                 self.rebuildFlakes(kind: state.kind, second: second, count: count, size: size)
@@ -395,7 +433,7 @@ public final class AyuGramEffectsView: UIView {
         let running = self.showsParticles || self.showsPiles || !self.chunks.isEmpty
         self.isHidden = !running
         if running && active {
-            let range = AyuGramThermalBudget.tier == .fair ? CAFrameRateRange(minimum: 20.0, maximum: 30.0, preferred: 30.0) : CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
+            let range = AyuGramThermalBudget.limitsFrameRate ? CAFrameRateRange(minimum: 20.0, maximum: 30.0, preferred: 30.0) : CAFrameRateRange(minimum: 30.0, maximum: 60.0, preferred: 60.0)
             if let link = self.displayLink {
                 if link.preferredFrameRateRange != range {
                     link.preferredFrameRateRange = range
@@ -540,7 +578,8 @@ public final class AyuGramEffectsView: UIView {
             layer.contentsScale = self.flakeScale
             layer.contentsGravity = .resizeAspect
             layer.zPosition = 6.0
-            layer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: flake.size, height: flakeKind == 5 ? 18.0 : flake.size))
+            let visualSide = flakeKind == 0 && variant == 0 ? flake.size * 2.0 : flake.size
+            layer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: visualSide, height: flakeKind == 5 ? 18.0 : visualSide))
             layer.opacity = flake.alpha
             layer.position = CGPoint(x: flake.x, y: flake.y)
             self.layer.addSublayer(layer)
@@ -572,7 +611,7 @@ public final class AyuGramEffectsView: UIView {
             }
             let depth = pow(CGFloat.random(in: 0.0 ... 1.0), 1.6)
             let size = 1.4 + depth * 4.4 + CGFloat.random(in: 0.0 ... 1.0)
-            return AyuGramFlake(x: x, y: -size, speed: 16.0 + depth * 50.0 + CGFloat.random(in: 0.0 ... 10.0), size: size, swayAmplitude: CGFloat.random(in: 4.0 ... 9.0) + depth * 10.0, swayFrequency: CGFloat.random(in: 0.5 ... 1.4), phase: CGFloat.random(in: 0.0 ... 62.8), rotation: depth, spin: 0.0, alpha: Float(0.4 + depth * 0.5), twinkle: 0.0, lastSway: 0.0)
+            return AyuGramFlake(x: x, y: -size, speed: 16.0 + depth * 50.0 + CGFloat.random(in: 0.0 ... 10.0), size: size, swayAmplitude: CGFloat.random(in: 4.0 ... 9.0) + depth * 10.0, swayFrequency: CGFloat.random(in: 0.5 ... 1.4), phase: CGFloat.random(in: 0.0 ... 62.8), rotation: depth, spin: 0.0, alpha: Float(0.55 + depth * 0.4), twinkle: 0.0, lastSway: 0.0)
         }
     }
 
@@ -606,10 +645,11 @@ public final class AyuGramEffectsView: UIView {
                 self.scanSurfaces()
             }
             surfaces = self.currentSurfaces(size: size)
-            self.syncPiles(surfaces: surfaces)
+            self.syncPiles(surfaces: surfaces, dt: dt)
             self.handleMotion(surfaces: surfaces, dt: dt)
         }
-        self.lastSurfaces = surfaces
+        let display = self.showsPiles ? self.displaySurfaces(surfaces) : []
+        self.lastSurfaces = display
         let wind = sin(self.time * 0.13) * 6.0 + sin(self.time * 0.41) * 2.5
         let breeze = 10.0 * sin(self.time * 0.07) + 6.0 * sin(self.time * 0.19 + 1.7) + 3.0 * sin(self.time * 0.43 + 4.1)
         for index in self.flakes.indices {
@@ -690,8 +730,9 @@ public final class AyuGramEffectsView: UIView {
             if self.settleCounter % 4 == 0 {
                 self.settlePiles(dt: dt * 4.0, snowing: self.showsParticles && self.snowSettles)
             }
-            self.renderPiles(surfaces: surfaces)
-            self.updateSnowman(surfaces: surfaces, dt: dt)
+            self.renderPiles(surfaces: display)
+            self.fadePiles(dt: dt)
+            self.updateSnowman(surfaces: display, dt: dt)
         }
         self.stepChunks(dt: dt, size: size)
 
@@ -700,6 +741,52 @@ public final class AyuGramEffectsView: UIView {
         if !self.showsParticles && !self.showsPiles && self.chunks.isEmpty {
             self.reload()
         }
+    }
+
+    private static func ledge(surface: CGRect) -> CGFloat {
+        let radius = min(surface.height, surface.width) / 2.0
+        return max(3.0, min(11.0, radius * 0.5))
+    }
+
+    private func hostLayer(for view: UIView) -> CALayer {
+        guard let window = self.window, let start = view.layer.superlayer else {
+            return self.layer
+        }
+        let windowLayer = window.layer
+        let viewLayer = view.layer
+        let bounds = viewLayer.bounds
+        let snowRect = CGRect(x: bounds.minX - 4.0, y: bounds.minY - 24.0, width: bounds.width + 8.0, height: bounds.height + 42.0)
+        var candidate: CALayer? = start
+        var current: CALayer? = start
+        var depth = 0
+        while let layer = current, layer !== windowLayer, depth < 80 {
+            depth += 1
+            if layer === self.layer {
+                return self.layer
+            }
+            var isEffect = false
+            if let delegate = layer.delegate {
+                if delegate is UIVisualEffectView {
+                    isEffect = true
+                } else {
+                    let name = String(describing: type(of: delegate))
+                    isEffect = name.hasPrefix("_UIVisualEffect") && !name.contains("ContentView")
+                }
+            }
+            if isEffect {
+                candidate = layer.superlayer
+            } else if (layer.masksToBounds || layer.mask != nil) && !(layer.delegate.map { $0 is UIScrollView } ?? false) {
+                let converted = viewLayer.convert(snowRect, to: layer)
+                if !layer.bounds.insetBy(dx: -1.0, dy: -1.0).contains(converted) {
+                    candidate = layer.superlayer
+                }
+            }
+            current = layer.superlayer
+        }
+        guard let host = candidate, host !== windowLayer else {
+            return self.layer
+        }
+        return host
     }
 
     private func capacity(for surface: CGRect) -> CGFloat {
@@ -737,7 +824,7 @@ public final class AyuGramEffectsView: UIView {
                 kind = 2
             }
             if name.hasSuffix("GlassBackgroundView") {
-                found.append(AyuGramWeakView(view: view, isTabBar: kind == 1, isChrome: kind != 0))
+                found.append(AyuGramWeakView(view: view, isTabBar: kind == 1, isChrome: kind != 0, isInput: kind == 2))
             }
             for subview in view.subviews {
                 visit(subview, depth: depth + 1, kind: kind)
@@ -758,6 +845,19 @@ public final class AyuGramEffectsView: UIView {
             }
             result.append(item)
         }
+        let keys = Set(result.map(\.key))
+        var misses: [Int: Int] = [:]
+        for item in self.tracked where !keys.contains(item.key) {
+            guard let view = item.view, view.window === window, !view.isHidden else {
+                continue
+            }
+            let count = (self.trackMisses[item.key] ?? 0) + 1
+            if count <= 2 {
+                misses[item.key] = count
+                result.append(item)
+            }
+        }
+        self.trackMisses = misses
         self.tracked = result
     }
 
@@ -782,7 +882,7 @@ public final class AyuGramEffectsView: UIView {
             var current: UIView? = view
             while let node = current, node !== self.window {
                 let nodeLayer = node.layer.presentation() ?? node.layer
-                if node.isHidden || nodeLayer.opacity < 0.9 {
+                if node.isHidden || nodeLayer.opacity < 0.6 {
                     visible = false
                     break
                 }
@@ -794,7 +894,7 @@ public final class AyuGramEffectsView: UIView {
                     }
                 }
                 let transform = nodeLayer.affineTransform()
-                if abs(transform.a - 1.0) > 0.02 || abs(transform.d - 1.0) > 0.02 || abs(transform.b) > 0.02 {
+                if abs(transform.a - 1.0) > 0.06 || abs(transform.d - 1.0) > 0.06 || abs(transform.b) > 0.03 {
                     visible = false
                     break
                 }
@@ -806,18 +906,67 @@ public final class AyuGramEffectsView: UIView {
             if result.contains(where: { $0.rect.intersects(rect.insetBy(dx: -2.0, dy: -12.0)) }) {
                 continue
             }
-            result.append(AyuGramSurface(key: item.key, rect: rect, isTabBar: item.isTabBar))
+            let host: CALayer
+            if let cached = item.host, cached.superlayer != nil || cached === self.layer {
+                host = cached
+            } else {
+                host = self.hostLayer(for: view)
+                item.host = host
+            }
+            var local = rect
+            if host !== self.layer {
+                let hostLayer = host.presentation() ?? host
+                local = layer.convert(layer.bounds, to: hostLayer)
+            }
+            result.append(AyuGramSurface(key: item.key, rect: rect, isTabBar: item.isTabBar, isInput: item.isInput, host: host, local: local))
         }
         return result
     }
 
-    private func syncPiles(surfaces: [AyuGramSurface]) {
+    private func displaySurfaces(_ surfaces: [AyuGramSurface]) -> [AyuGramSurface] {
+        var result = surfaces
+        let present = Set(surfaces.map(\.key))
+        for (key, pile) in self.piles where !present.contains(key) {
+            if let rect = pile.lastSurface, pile.missing > 0.0, let host = pile.host {
+                result.append(AyuGramSurface(key: key, rect: rect, isTabBar: pile.isTabBar, isInput: pile.isInput, host: host, local: pile.lastLocal ?? rect))
+            }
+        }
+        return result
+    }
+
+    private func fadePiles(dt: CGFloat) {
+        for pile in self.piles.values {
+            let target: CGFloat = pile.missing > 0.0 ? 0.0 : 1.0
+            if pile.visibility == target {
+                continue
+            }
+            if target > pile.visibility {
+                pile.visibility = min(target, pile.visibility + dt * 7.0)
+            } else {
+                pile.visibility = max(target, pile.visibility - dt * 3.2)
+            }
+            pile.container.opacity = Float(pile.visibility)
+        }
+    }
+
+    private func syncPiles(surfaces: [AyuGramSurface], dt: CGFloat) {
         var present = Set<Int>()
         for item in surfaces {
             present.insert(item.key)
             let surface = item.rect
             let columns = max(3, Int(surface.width / AyuGramEffectsView.columnWidth) + 1)
             if let pile = self.piles[item.key] {
+                pile.missing = 0.0
+                pile.lastSurface = surface
+                pile.lastLocal = item.local
+                if let host = item.host, pile.host !== host {
+                    pile.container.removeFromSuperlayer()
+                    host.addSublayer(pile.container)
+                    pile.host = host
+                    pile.renderedFrame = nil
+                }
+                pile.isTabBar = item.isTabBar
+                pile.isInput = item.isInput
                 if pile.heights.count != columns {
                     let previousWidth = pile.previousFrame?.width ?? surface.width
                     pile.heights = AyuGramEffectsView.resample(pile.heights, to: columns)
@@ -848,10 +997,22 @@ public final class AyuGramEffectsView: UIView {
             if !item.isTabBar && surface.width > 120.0 && surface.minY > self.bounds.height * 0.5 {
                 pile.icicles = self.makeIcicles(surface: surface)
             }
-            self.layer.addSublayer(pile.container)
+            pile.lastSurface = surface
+            pile.isTabBar = item.isTabBar
+            pile.isInput = item.isInput
+            pile.visibility = 0.0
+            pile.container.opacity = 0.0
+            let host = item.host ?? self.layer
+            host.addSublayer(pile.container)
+            pile.host = host
+            pile.lastLocal = item.local
             self.piles[item.key] = pile
         }
         for (key, pile) in self.piles where !present.contains(key) {
+            pile.missing += dt
+            if pile.missing < 0.7 && pile.lastSurface != nil && pile.host != nil && pile.container.superlayer != nil {
+                continue
+            }
             AyuGramEffectsView.keptPiles[key] = pile.heights
             pile.container.removeFromSuperlayer()
             self.piles[key] = nil
@@ -907,7 +1068,7 @@ public final class AyuGramEffectsView: UIView {
 
     private func limit(column: Int, columns: Int, surface: CGRect) -> CGFloat {
         let x = surface.minX + CGFloat(column) / CGFloat(max(1, columns - 1)) * surface.width
-        if AyuGramEffectsView.baseOffset(x: x, surface: surface) > 3.0 {
+        if AyuGramEffectsView.baseOffset(x: x, surface: surface) > AyuGramEffectsView.ledge(surface: surface) {
             return 0.0
         }
         let drift = 0.12 * sin(x * 0.0105 + surface.minY) + 0.07 * sin(x * 0.037 + surface.minY * 1.7)
@@ -971,39 +1132,230 @@ public final class AyuGramEffectsView: UIView {
         }
     }
 
-    private func shed(pile: AyuGramSnowPile, surface: CGRect, fraction: CGFloat, velocity: CGPoint, breakIcicles: Bool) {
-        pile.renderCountdown = 0
-        if fraction >= 0.99 {
-            pile.clearLitter()
-        }
-        let columns = pile.heights.count
-        let step = surface.width / CGFloat(max(1, columns - 1))
-        var column = 0
-        while column < columns {
-            let removed = pile.heights[column] * fraction
-            if removed > 0.6 {
-                let x = surface.minX + CGFloat(column) * step
-                let y = surface.minY + AyuGramEffectsView.baseOffset(x: x, surface: surface) - pile.heights[column] * 0.5
-                let crumbVelocity = CGPoint(x: velocity.x * 0.35 + CGFloat.random(in: -40.0 ... 40.0), y: min(0.0, velocity.y) * 0.2 - CGFloat.random(in: 20.0 ... 90.0))
-                self.addCrumb(at: CGPoint(x: x, y: y), velocity: crumbVelocity, size: min(7.0, 2.0 + removed * 0.8))
+    private static let clumpFill = UIColor(red: 0.965, green: 0.975, blue: 0.995, alpha: 1.0).cgColor
+    private static let clumpEdge = UIColor(red: 0.78, green: 0.84, blue: 0.93, alpha: 0.75).cgColor
+
+    private static let powderImage: UIImage = {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: 16.0, height: 16.0), format: format).image(actions: { rendererContext in
+            let context = rendererContext.cgContext
+            let colors = [UIColor(white: 1.0, alpha: 0.95).cgColor, UIColor(red: 0.95, green: 0.97, blue: 1.0, alpha: 0.45).cgColor, UIColor(red: 0.95, green: 0.97, blue: 1.0, alpha: 0.0).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.45, 1.0]) {
+                context.drawRadialGradient(gradient, startCenter: CGPoint(x: 8.0, y: 8.0), startRadius: 0.0, endCenter: CGPoint(x: 8.0, y: 8.0), endRadius: 8.0, options: [])
             }
-            column += 5
+        })
+    }()
+
+    private static func blobPath(radius: CGFloat, squash: CGFloat) -> CGPath {
+        let count = Int.random(in: 7 ... 10)
+        var points: [CGPoint] = []
+        let start = CGFloat.random(in: 0.0 ... 2.0 * .pi)
+        for index in 0 ..< count {
+            let angle = start + CGFloat(index) / CGFloat(count) * 2.0 * .pi + CGFloat.random(in: -0.18 ... 0.18)
+            let distance = radius * CGFloat.random(in: 0.68 ... 1.12)
+            points.append(CGPoint(x: cos(angle) * distance, y: sin(angle) * distance * squash))
+        }
+        let path = UIBezierPath()
+        let first = CGPoint(x: (points[count - 1].x + points[0].x) / 2.0, y: (points[count - 1].y + points[0].y) / 2.0)
+        path.move(to: first)
+        for index in 0 ..< count {
+            let current = points[index]
+            let next = points[(index + 1) % count]
+            path.addQuadCurve(to: CGPoint(x: (current.x + next.x) / 2.0, y: (current.y + next.y) / 2.0), controlPoint: current)
+        }
+        path.close()
+        return path.cgPath
+    }
+
+    private func addPowder(at position: CGPoint, velocity: CGPoint, count: Int) {
+        guard self.chunks.count < 260 else {
+            return
+        }
+        let image = AyuGramEffectsView.powderImage
+        for _ in 0 ..< count {
+            let life = CGFloat.random(in: 0.45 ... 0.95)
+            let chunk = AyuGramChunk(kind: .powder, position: CGPoint(x: position.x + CGFloat.random(in: -3.0 ... 3.0), y: position.y + CGFloat.random(in: -3.0 ... 3.0)), velocity: CGPoint(x: velocity.x * 0.35 + CGFloat.random(in: -55.0 ... 55.0), y: velocity.y * 0.25 + CGFloat.random(in: -50.0 ... 12.0)), life: life)
+            chunk.gravity = 140.0
+            chunk.drag = 3.2
+            chunk.growth = CGFloat.random(in: 0.8 ... 1.6)
+            chunk.fadeTime = life
+            let side = CGFloat.random(in: 5.0 ... 11.0)
+            chunk.layer.contents = image.cgImage
+            chunk.layer.contentsScale = image.scale
+            chunk.layer.bounds = CGRect(x: 0.0, y: 0.0, width: side, height: side)
+            chunk.layer.opacity = 0.6
+            self.addChunk(chunk)
+        }
+    }
+
+    private func addClump(points: [CGPoint], bottoms: [CGPoint], tapX: CGFloat) {
+        guard points.count >= 2 else {
+            return
+        }
+        var minX = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        for point in points + bottoms {
+            minX = min(minX, point.x)
+            maxX = max(maxX, point.x)
+            minY = min(minY, point.y)
+            maxY = max(maxY, point.y)
+        }
+        let center = CGPoint(x: (minX + maxX) / 2.0, y: (minY + maxY) / 2.0)
+        let width = maxX - minX
+        let height = maxY - minY
+        guard width > 1.0, height > 0.8 else {
+            return
+        }
+        let path = UIBezierPath()
+        let local = points.map { CGPoint(x: $0.x - center.x, y: $0.y - center.y) }
+        path.move(to: CGPoint(x: bottoms[0].x - center.x, y: bottoms[0].y - center.y))
+        path.addLine(to: local[0])
+        for index in 1 ..< local.count {
+            let previous = local[index - 1]
+            let current = local[index]
+            path.addQuadCurve(to: CGPoint(x: (previous.x + current.x) / 2.0, y: (previous.y + current.y) / 2.0), controlPoint: previous)
+        }
+        path.addLine(to: local[local.count - 1])
+        for point in bottoms.reversed() {
+            path.addLine(to: CGPoint(x: point.x - center.x, y: point.y - center.y))
+        }
+        path.close()
+        let shape = CAShapeLayer()
+        shape.path = path.cgPath
+        shape.fillColor = AyuGramEffectsView.clumpFill
+        shape.strokeColor = AyuGramEffectsView.clumpEdge
+        shape.lineWidth = 0.6
+        shape.lineJoin = .round
+        shape.bounds = CGRect(x: -width / 2.0, y: -height / 2.0, width: width, height: height)
+        let side: CGFloat = center.x >= tapX ? 1.0 : -1.0
+        let distance = abs(center.x - tapX)
+        let chunk = AyuGramChunk(kind: .clump, position: center, velocity: CGPoint(x: side * min(90.0, distance * 0.55) + CGFloat.random(in: -22.0 ... 22.0), y: -CGFloat.random(in: 25.0 ... 85.0) * (1.0 - min(0.7, distance / 400.0))), life: 2.4)
+        chunk.layer.removeFromSuperlayer()
+        chunk.gravity = 1450.0
+        chunk.drag = 0.25
+        chunk.delay = min(0.22, distance / 900.0) + CGFloat.random(in: 0.0 ... 0.03)
+        chunk.spin = side * CGFloat.random(in: 0.6 ... 3.0)
+        chunk.breakIn = CGFloat.random(in: 0.12 ... 0.3)
+        chunk.radius = sqrt(max(1.0, width * height * 0.6) / .pi)
+        chunk.fadeTime = 0.35
+        self.addShapeChunk(chunk, shape: shape)
+    }
+
+    private func addShapeChunk(_ chunk: AyuGramChunk, shape: CAShapeLayer) {
+        shape.zPosition = 7.0
+        shape.position = chunk.position
+        chunk.shape = shape
+        self.layer.addSublayer(shape)
+        self.chunks.append(chunk)
+        self.reload()
+    }
+
+    private func breakApart(_ chunk: AyuGramChunk) {
+        let radius = max(1.0, chunk.radius * chunk.scale)
+        if chunk.kind == .clump {
+            let area = .pi * radius * radius
+            let count = max(2, min(6, Int(area / 16.0)))
+            for _ in 0 ..< count {
+                let piece = max(1.1, sqrt(area / CGFloat(count) / .pi) * CGFloat.random(in: 0.7 ... 1.15))
+                let shape = CAShapeLayer()
+                shape.path = AyuGramEffectsView.blobPath(radius: piece, squash: CGFloat.random(in: 0.7 ... 1.0))
+                shape.fillColor = AyuGramEffectsView.clumpFill
+                shape.strokeColor = AyuGramEffectsView.clumpEdge
+                shape.lineWidth = 0.5
+                shape.bounds = CGRect(x: -piece, y: -piece, width: piece * 2.0, height: piece * 2.0)
+                let offset = CGPoint(x: CGFloat.random(in: -radius ... radius) * 0.8, y: CGFloat.random(in: -radius ... radius) * 0.5)
+                let life = CGFloat.random(in: 0.9 ... 1.5)
+                let fragment = AyuGramChunk(kind: .fragment, position: CGPoint(x: chunk.position.x + offset.x, y: chunk.position.y + offset.y), velocity: CGPoint(x: chunk.velocity.x + offset.x * 6.0 + CGFloat.random(in: -35.0 ... 35.0), y: chunk.velocity.y + CGFloat.random(in: -45.0 ... 15.0)), life: life)
+                fragment.layer.removeFromSuperlayer()
+                fragment.gravity = 1450.0
+                fragment.drag = 0.45
+                fragment.spin = CGFloat.random(in: -7.0 ... 7.0)
+                fragment.rotation = CGFloat.random(in: 0.0 ... 2.0 * .pi)
+                fragment.radius = piece
+                fragment.breakIn = piece > 2.6 ? CGFloat.random(in: 0.18 ... 0.5) : -1.0
+                fragment.fadeTime = 0.4
+                self.addShapeChunk(fragment, shape: shape)
+            }
+            self.addPowder(at: chunk.position, velocity: chunk.velocity, count: Int.random(in: 4 ... 7))
+        } else {
+            self.addPowder(at: chunk.position, velocity: chunk.velocity, count: Int.random(in: 2 ... 4))
+            for _ in 0 ..< Int.random(in: 1 ... 3) {
+                self.addCrumb(at: chunk.position, velocity: CGPoint(x: chunk.velocity.x + CGFloat.random(in: -40.0 ... 40.0), y: chunk.velocity.y + CGFloat.random(in: -30.0 ... 10.0)), size: CGFloat.random(in: 1.0 ... 2.2))
+            }
+        }
+    }
+
+    private func dropLitter(pile: AyuGramSnowPile, tapX: CGFloat) {
+        let origin = pile.detailLayer.position
+        for layer in pile.litter {
+            let position = CGPoint(x: origin.x + layer.position.x, y: origin.y + layer.position.y)
+            let transform = layer.affineTransform()
+            let side: CGFloat = position.x >= tapX ? 1.0 : -1.0
+            let chunk = AyuGramChunk(kind: .leaf, position: position, velocity: CGPoint(x: side * CGFloat.random(in: 10.0 ... 50.0), y: -CGFloat.random(in: 40.0 ... 120.0)), life: 2.6)
+            chunk.gravity = 360.0
+            chunk.drag = 1.3
+            chunk.rotation = atan2(transform.b, transform.a)
+            chunk.spin = side * CGFloat.random(in: 1.0 ... 4.0)
+            chunk.flutter = CGFloat.random(in: 2.5 ... 4.5)
+            chunk.phase = CGFloat.random(in: 0.0 ... 2.0 * .pi)
+            chunk.fadeTime = 0.6
+            chunk.layer.contents = layer.contents
+            chunk.layer.contentsScale = layer.contentsScale
+            chunk.layer.contentsGravity = .resizeAspect
+            chunk.layer.bounds = layer.bounds
+            self.addChunk(chunk)
+        }
+        pile.clearLitter()
+    }
+
+    private func shed(pile: AyuGramSnowPile, surface: CGRect, tapX: CGFloat) {
+        pile.renderCountdown = 0
+        self.dropLitter(pile: pile, tapX: tapX)
+        let columns = pile.heights.count
+        if columns > 2 {
+            var smoothed = pile.heights
+            for column in 1 ..< columns - 1 {
+                smoothed[column] = pile.heights[column - 1] * 0.25 + pile.heights[column] * 0.5 + pile.heights[column + 1] * 0.25
+            }
+            let step = surface.width / CGFloat(columns - 1)
+            var start = 0
+            while start < columns - 1 {
+                let end = min(columns - 1, start + Int.random(in: 5 ... 10))
+                var tops: [CGPoint] = []
+                var bottoms: [CGPoint] = []
+                var peak: CGFloat = 0.0
+                for column in start ... end {
+                    let x = surface.minX + CGFloat(column) * step
+                    let base = surface.minY + AyuGramEffectsView.baseOffset(x: x, surface: surface) + 1.0
+                    let height = smoothed[column] > 0.35 ? smoothed[column] + 1.0 : 0.0
+                    peak = max(peak, height)
+                    tops.append(CGPoint(x: x, y: base - height))
+                    bottoms.append(CGPoint(x: x, y: base + CGFloat.random(in: 0.0 ... 1.2)))
+                }
+                if peak > 1.2 {
+                    self.addClump(points: tops, bottoms: bottoms, tapX: tapX)
+                }
+                start = end
+            }
         }
         for column in 0 ..< columns {
-            pile.heights[column] *= (1.0 - fraction)
+            pile.heights[column] = 0.0
         }
-        if breakIcicles {
-            for icicle in pile.icicles.indices where pile.icicles[icicle].length > 1.5 {
-                let item = pile.icicles[icicle]
-                let chunk = AyuGramChunk(kind: .crumb, position: CGPoint(x: surface.minX + item.position, y: surface.maxY + item.length / 2.0), velocity: CGPoint(x: CGFloat.random(in: -15.0 ... 15.0), y: CGFloat.random(in: 0.0 ... 40.0)), life: 2.0)
-                chunk.layer.backgroundColor = UIColor(red: 0.9, green: 0.95, blue: 1.0, alpha: 0.85).cgColor
-                chunk.layer.bounds = CGRect(x: 0.0, y: 0.0, width: item.width * 0.7, height: item.length)
-                chunk.layer.cornerRadius = item.width * 0.35
-                self.addChunk(chunk)
-                pile.icicles[icicle].length = 0.0
-            }
-            pile.stillTime = 0.0
+        for icicle in pile.icicles.indices where pile.icicles[icicle].length > 1.5 {
+            let item = pile.icicles[icicle]
+            let chunk = AyuGramChunk(kind: .crumb, position: CGPoint(x: surface.minX + item.position, y: surface.maxY + item.length / 2.0), velocity: CGPoint(x: CGFloat.random(in: -15.0 ... 15.0), y: CGFloat.random(in: 0.0 ... 40.0)), life: 2.0)
+            chunk.spin = CGFloat.random(in: -4.0 ... 4.0)
+            chunk.delay = min(0.2, abs(surface.minX + item.position - tapX) / 900.0)
+            chunk.layer.backgroundColor = UIColor(red: 0.9, green: 0.95, blue: 1.0, alpha: 0.85).cgColor
+            chunk.layer.bounds = CGRect(x: 0.0, y: 0.0, width: item.width * 0.7, height: item.length)
+            chunk.layer.cornerRadius = item.width * 0.35
+            self.addChunk(chunk)
+            pile.icicles[icicle].length = 0.0
         }
+        pile.stillTime = 0.0
     }
 
     fileprivate func touched(at windowPoint: CGPoint) {
@@ -1012,14 +1364,14 @@ public final class AyuGramEffectsView: UIView {
         }
         let point = self.convert(windowPoint, from: window)
         for item in self.lastSurfaces {
-            guard let pile = self.piles[item.key] else {
+            guard let pile = self.piles[item.key], pile.missing <= 0.0 else {
                 continue
             }
             let area = item.rect.insetBy(dx: -10.0, dy: -10.0).union(CGRect(x: item.rect.minX, y: item.rect.minY - self.capacity(for: item.rect) - 6.0, width: item.rect.width, height: 1.0))
             guard area.contains(point) else {
                 continue
             }
-            self.shed(pile: pile, surface: item.rect, fraction: 1.0, velocity: CGPoint(x: 0.0, y: 0.0), breakIcicles: true)
+            self.shed(pile: pile, surface: item.rect, tapX: max(item.rect.minX, min(item.rect.maxX, point.x)))
         }
     }
 
@@ -1081,7 +1433,8 @@ public final class AyuGramEffectsView: UIView {
                     moved = true
                 }
             }
-            for column in 0 ..< count where bed[column] < -3.0 && h[column] > 0.0 {
+            let ledge = AyuGramEffectsView.ledge(surface: surface)
+            for column in 0 ..< count where bed[column] < -ledge && h[column] > 0.0 {
                 h[column] = 0.0
                 moved = true
             }
@@ -1102,7 +1455,8 @@ public final class AyuGramEffectsView: UIView {
             guard let pile = self.piles[item.key] else {
                 continue
             }
-            let surface = item.rect
+            let surface = item.host != nil ? item.local : item.rect
+            let screen = item.rect
             let columns = pile.heights.count
             guard columns > 2 else {
                 continue
@@ -1114,7 +1468,7 @@ public final class AyuGramEffectsView: UIView {
             pile.renderedFrame = surface
             pile.renderCountdown = 8
             for column in 0 ..< columns {
-                let limit = self.limit(column: column, columns: columns, surface: surface)
+                let limit = self.limit(column: column, columns: columns, surface: screen)
                 if pile.heights[column] > limit * 1.3 {
                     pile.heights[column] = limit * 1.3
                 }
@@ -1155,7 +1509,7 @@ public final class AyuGramEffectsView: UIView {
             path.close()
 
             let frame = CGRect(x: surface.minX - 2.0, y: minTop - 2.0, width: surface.width + 4.0, height: surface.minY - minTop + surface.height * 0.5 + 4.0)
-            pile.container.frame = self.bounds
+            pile.container.position = CGPoint()
             pile.container.shadowPath = path.cgPath
             pile.gradient.frame = frame
             let shifted = UIBezierPath(cgPath: path.cgPath)
@@ -1183,27 +1537,44 @@ public final class AyuGramEffectsView: UIView {
                     icicles.addQuadCurve(to: CGPoint(x: x + icicle.width / 2.0, y: bottom - 0.5), controlPoint: CGPoint(x: x + icicle.width * 0.25, y: bottom + icicle.length * 0.55))
                     icicles.close()
                 }
-                pile.icicleLayer.frame = self.bounds
+                pile.icicleLayer.position = CGPoint()
                 pile.icicleLayer.path = icicles.cgPath
             }
         }
     }
 
+    private func snowmanSurface(_ surfaces: [AyuGramSurface]) -> AyuGramSurface? {
+        if let tabBar = surfaces.filter({ $0.isTabBar && $0.rect.width > 120.0 }).max(by: { $0.rect.width < $1.rect.width }) {
+            return tabBar
+        }
+        let half = self.bounds.height * 0.5
+        let lower = surfaces.filter { !$0.isInput && $0.rect.width >= 150.0 && $0.rect.minY > half }
+        return lower.max(by: { $0.rect.width < $1.rect.width })
+    }
+
+    private func snowmanPosition(surface: CGRect, size: CGSize) -> CGPoint {
+        let cap = self.capacity(for: surface)
+        let x = surface.minX + max(size.width * 0.6 + 6.0, surface.width * 0.25)
+        return CGPoint(x: x, y: surface.minY + size.height * 0.03 - cap * 0.62 - size.height / 2.0)
+    }
+
     private func updateSnowman(surfaces: [AyuGramSurface], dt: CGFloat) {
-        guard let item = surfaces.first(where: { $0.isTabBar && $0.rect.width > 120.0 }), let pile = self.piles[item.key] else {
+        guard let item = self.snowmanSurface(surfaces), let pile = self.piles[item.key] else {
             self.snowman?.container.isHidden = true
             return
         }
         let surface = item.rect
-        let cap = self.capacity(for: surface)
         if let snowman = self.snowman {
-            snowman.container.isHidden = false
-            let size = snowman.size
-            snowman.container.position = CGPoint(x: surface.minX + surface.width * 0.25, y: surface.minY + size.height * 0.03 - cap * 0.62 - size.height / 2.0)
+            if snowman.hostKey != item.key {
+                snowman.container.isHidden = true
+                return
+            }
+            snowman.container.isHidden = pile.visibility < 0.5
+            snowman.container.position = self.snowmanPosition(surface: surface, size: snowman.size)
             return
         }
         self.snowmanCooldown -= dt
-        guard self.snowmanCooldown <= 0.0 else {
+        guard self.snowmanCooldown <= 0.0, self.snowSettles, pile.missing <= 0.0 else {
             return
         }
         let columns = pile.heights.count
@@ -1214,20 +1585,26 @@ public final class AyuGramEffectsView: UIView {
             filled += min(limit, pile.heights[column])
             total += limit
         }
-        guard total > 0.0, filled / total >= 0.85 else {
+        let fill = total > 0.0 ? filled / total : 0.0
+        if self.showsParticles {
+            self.snowmanCharge += dt * (0.4 + fill)
+        }
+        guard total > 0.0, (fill >= 0.6 && self.snowmanCharge >= 12.0) || self.snowmanCharge >= 40.0 else {
             return
         }
+        self.snowmanCharge = 0.0
         let width = min(64.0, max(44.0, surface.height * 1.05))
         let snowman = AyuGramSnowman(width: width)
+        snowman.hostKey = item.key
         snowman.container.zPosition = 4.0
-        let size = snowman.size
-        snowman.container.position = CGPoint(x: surface.minX + surface.width * 0.25, y: surface.minY + size.height * 0.03 - cap * 0.62 - size.height / 2.0)
+        snowman.container.position = self.snowmanPosition(surface: surface, size: snowman.size)
         snowman.onGone = { [weak self] melted in
             guard let self else {
                 return
             }
             self.snowman = nil
             self.snowmanCooldown = 45.0
+            self.snowmanCharge = 0.0
             if melted {
                 self.addMound()
             }
@@ -1241,12 +1618,12 @@ public final class AyuGramEffectsView: UIView {
     }
 
     private func addMound() {
-        guard let item = self.lastSurfaces.first(where: { $0.isTabBar && $0.rect.width > 120.0 }), let pile = self.piles[item.key] else {
+        guard let item = self.snowmanSurface(self.lastSurfaces), let pile = self.piles[item.key] else {
             return
         }
         let surface = item.rect
         let columns = pile.heights.count
-        let center = self.column(for: surface.minX + surface.width * 0.25, surface: surface, columns: columns)
+        let center = self.column(for: self.snowmanPosition(surface: surface, size: CGSize(width: 50.0, height: 50.0)).x, surface: surface, columns: columns)
         let cap = self.capacity(for: surface)
         for offset in -8 ... 8 {
             let column = center + offset
@@ -1376,7 +1753,14 @@ public final class AyuGramEffectsView: UIView {
         }
         var remaining: [AyuGramChunk] = []
         var splats: [CGPoint] = []
+        var broken: [AyuGramChunk] = []
         for chunk in self.chunks {
+            let visual = chunk.visual
+            if chunk.delay > 0.0 {
+                chunk.delay -= dt
+                remaining.append(chunk)
+                continue
+            }
             if chunk.drag > 0.0 {
                 let factor = max(0.0, 1.0 - chunk.drag * dt)
                 chunk.velocity.x *= factor
@@ -1385,28 +1769,57 @@ public final class AyuGramEffectsView: UIView {
             chunk.velocity.y += chunk.gravity * dt
             chunk.position.x += chunk.velocity.x * dt
             chunk.position.y += chunk.velocity.y * dt
+            if chunk.kind == .leaf {
+                chunk.phase += chunk.flutter * dt
+                chunk.position.x += sin(chunk.phase) * 38.0 * dt
+                chunk.velocity.y = min(chunk.velocity.y, 95.0 + 25.0 * cos(chunk.phase * 0.7))
+            }
             chunk.life -= dt
             if chunk.kind == .snowball && chunk.life <= 0.0 {
-                chunk.layer.removeFromSuperlayer()
+                visual.removeFromSuperlayer()
                 splats.append(chunk.position)
                 continue
             }
+            if chunk.breakIn >= 0.0 {
+                chunk.breakIn -= dt
+                if chunk.breakIn < 0.0 {
+                    visual.removeFromSuperlayer()
+                    broken.append(chunk)
+                    continue
+                }
+            }
             if chunk.life <= 0.0 || chunk.position.y > size.height + 20.0 {
-                chunk.layer.removeFromSuperlayer()
+                visual.removeFromSuperlayer()
                 continue
             }
-            chunk.layer.position = chunk.position
-            if chunk.kind == .crumb && chunk.life < 0.5 {
-                chunk.layer.opacity = Float(max(0.0, chunk.life / 0.5))
-            } else if chunk.kind == .spark {
+            visual.position = chunk.position
+            if chunk.spin != 0.0 {
+                chunk.rotation += chunk.spin * dt
+            }
+            if chunk.growth != 0.0 {
+                chunk.scale += chunk.growth * dt
+            }
+            if chunk.kind == .spark {
                 let progress = max(0.0, min(1.0, chunk.life / chunk.maxLife))
-                chunk.layer.opacity = Float(min(1.0, progress * 1.4))
+                visual.opacity = Float(min(1.0, progress * 1.4))
                 let scale = 0.35 + 0.65 * progress
-                chunk.layer.transform = CATransform3DMakeScale(scale, scale, 1.0)
+                visual.transform = CATransform3DMakeScale(scale, scale, 1.0)
+            } else {
+                if chunk.kind == .powder {
+                    visual.opacity = Float(0.6 * max(0.0, chunk.life / chunk.fadeTime))
+                } else if chunk.life < chunk.fadeTime {
+                    visual.opacity = Float(max(0.0, chunk.life / chunk.fadeTime))
+                }
+                if chunk.rotation != 0.0 || chunk.scale != 1.0 {
+                    visual.setAffineTransform(CGAffineTransform(rotationAngle: chunk.rotation).scaledBy(x: chunk.scale, y: chunk.scale))
+                }
             }
             remaining.append(chunk)
         }
         self.chunks = remaining
+        for chunk in broken {
+            self.breakApart(chunk)
+        }
         for point in splats {
             self.splat(at: point)
         }
@@ -1505,7 +1918,9 @@ public final class AyuGramEffectsView: UIView {
     private static func particleImage(kind: Int32) -> UIImage {
         let side: CGFloat
         switch kind {
-        case 0, 3:
+        case 0:
+            side = 32.0
+        case 3:
             side = 8.0
         case 5:
             side = 2.0
@@ -1572,6 +1987,11 @@ public final class AyuGramEffectsView: UIView {
                 let colors = [UIColor(red: 0.75, green: 0.85, blue: 1.0, alpha: 0.0).cgColor, UIColor(red: 0.75, green: 0.85, blue: 1.0, alpha: 0.9).cgColor] as CFArray
                 if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
                     context.drawLinearGradient(gradient, start: CGPoint(x: 1.0, y: 0.0), end: CGPoint(x: 1.0, y: canvas.height), options: [])
+                }
+            case 0:
+                let colors = [UIColor(white: 1.0, alpha: 0.95).cgColor, UIColor(red: 0.95, green: 0.97, blue: 1.0, alpha: 0.45).cgColor, UIColor(red: 0.95, green: 0.97, blue: 1.0, alpha: 0.0).cgColor] as CFArray
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.45, 1.0]) {
+                    context.drawRadialGradient(gradient, startCenter: center, startRadius: 0.0, endCenter: center, endRadius: side / 2.0, options: [])
                 }
             default:
                 let colors = [UIColor(red: 0.965, green: 0.975, blue: 0.995, alpha: 1.0).cgColor, UIColor(red: 0.85, green: 0.89, blue: 0.95, alpha: 0.85).cgColor, UIColor(red: 0.62, green: 0.67, blue: 0.77, alpha: 0.0).cgColor] as CFArray

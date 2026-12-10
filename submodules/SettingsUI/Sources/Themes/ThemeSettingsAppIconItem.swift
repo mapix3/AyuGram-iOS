@@ -8,6 +8,8 @@ import TelegramPresentationData
 import ItemListUI
 import PresentationDataUtils
 import AppBundle
+import SGSimpleSettings
+import SGStrings
 
 private func generateBorderImage(theme: PresentationTheme, bordered: Bool, selected: Bool) -> UIImage? {
     return generateImage(CGSize(width: 30.0, height: 30.0), rotatedContext: { size, context in
@@ -44,13 +46,15 @@ class ThemeSettingsAppIconItem: ListViewItem, ItemListItem {
     let isPremium: Bool
     let currentIconName: String?
     let updated: (PresentationAppIcon) -> Void
+    let arrowColorsRequested: (() -> Void)?
     let tag: ItemListItemTag?
     
-    init(theme: PresentationTheme, strings: PresentationStrings, systemStyle: ItemListSystemStyle, sectionId: ItemListSectionId, icons: [PresentationAppIcon], isPremium: Bool, currentIconName: String?, updated: @escaping (PresentationAppIcon) -> Void, tag: ItemListItemTag? = nil) {
+    init(theme: PresentationTheme, strings: PresentationStrings, systemStyle: ItemListSystemStyle, sectionId: ItemListSectionId, icons: [PresentationAppIcon], isPremium: Bool, currentIconName: String?, updated: @escaping (PresentationAppIcon) -> Void, arrowColorsRequested: (() -> Void)? = nil, tag: ItemListItemTag? = nil) {
         self.theme = theme
         self.strings = strings
         self.systemStyle = systemStyle.resolved
-        self.icons = icons
+        self.icons = icons.filter { !AyuGramIconSettings.arrowColors.contains($0.name) }
+        self.arrowColorsRequested = arrowColorsRequested
         self.isPremium = isPremium
         self.currentIconName = currentIconName
         self.updated = updated
@@ -101,6 +105,8 @@ private final class ThemeSettingsAppIconNode : ASDisplayNode {
     fileprivate let lockNode: ASImageNode
     private let textNode: ImmediateTextNode
     private var action: (() -> Void)?
+    private var longPressAction: (() -> Void)?
+    private weak var hintView: UIView?
     
     private let activateAreaNode: AccessibilityAreaNode
     
@@ -166,6 +172,82 @@ private final class ThemeSettingsAppIconNode : ASDisplayNode {
         super.didLoad()
         
         self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
+        longPress.minimumPressDuration = 0.4
+        self.view.addGestureRecognizer(longPress)
+    }
+    
+    func setLongPressAction(_ action: (() -> Void)?) {
+        self.longPressAction = action
+    }
+    
+    @objc func longPressGesture(_ recognizer: UILongPressGestureRecognizer) {
+        if case .began = recognizer.state, let longPressAction = self.longPressAction {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            self.hintView?.removeFromSuperview()
+            longPressAction()
+        }
+    }
+    
+    func showHint(_ text: String) {
+        guard let window = self.view.window else {
+            return
+        }
+        self.hintView?.removeFromSuperview()
+        let label = UILabel()
+        label.text = text
+        label.font = UIFont.systemFont(ofSize: 13.0, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        let textSize = label.sizeThatFits(CGSize(width: 260.0, height: 40.0))
+        let bubbleSize = CGSize(width: ceil(textSize.width) + 24.0, height: ceil(textSize.height) + 14.0)
+        let arrowHeight: CGFloat = 7.0
+        let anchor = self.view.convert(self.iconNode.frame, to: window)
+        var x = anchor.midX - bubbleSize.width / 2.0
+        x = max(8.0, min(window.bounds.width - bubbleSize.width - 8.0, x))
+        let y = anchor.minY - bubbleSize.height - arrowHeight - 4.0
+        let container = UIView(frame: CGRect(x: x, y: y, width: bubbleSize.width, height: bubbleSize.height + arrowHeight))
+        container.isUserInteractionEnabled = false
+        let fill = UIColor(white: 0.12, alpha: 0.94)
+        let bubble = UIView(frame: CGRect(origin: .zero, size: bubbleSize))
+        bubble.backgroundColor = fill
+        bubble.layer.cornerRadius = 10.0
+        bubble.layer.cornerCurve = .continuous
+        container.addSubview(bubble)
+        label.frame = bubble.bounds
+        bubble.addSubview(label)
+        let arrowX = anchor.midX - x
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: arrowX - 8.0, y: bubbleSize.height))
+        path.addLine(to: CGPoint(x: arrowX, y: bubbleSize.height + arrowHeight))
+        path.addLine(to: CGPoint(x: arrowX + 8.0, y: bubbleSize.height))
+        path.close()
+        let arrow = CAShapeLayer()
+        arrow.path = path.cgPath
+        arrow.fillColor = fill.cgColor
+        container.layer.addSublayer(arrow)
+        container.layer.shadowColor = UIColor.black.cgColor
+        container.layer.shadowOpacity = 0.18
+        container.layer.shadowRadius = 8.0
+        container.layer.shadowOffset = CGSize(width: 0.0, height: 3.0)
+        window.addSubview(container)
+        self.hintView = container
+        container.alpha = 0.0
+        container.transform = CGAffineTransform(translationX: 0.0, y: 6.0).scaledBy(x: 0.92, y: 0.92)
+        UIView.animate(withDuration: 0.22, delay: 0.0, options: [.curveEaseOut], animations: {
+            container.alpha = 1.0
+            container.transform = .identity
+        })
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak container] in
+            guard let container else {
+                return
+            }
+            UIView.animate(withDuration: 0.25, animations: {
+                container.alpha = 0.0
+            }, completion: { _ in
+                container.removeFromSuperview()
+            })
+        }
     }
     
     @objc func tapGesture(_ recognizer: UITapGestureRecognizer) {
@@ -381,8 +463,10 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
                         }
                         imageNode.lockNode.image = strongSelf.lockImage
                         
-                        if let image = UIImage(named: icon.imageName, in: getAppBundle(), compatibleWith: nil) {
-                            let selected = icon.name == item.currentIconName
+                        let isArrowBase = icon.name == AyuGramIconSettings.arrowColorBase && item.arrowColorsRequested != nil
+                        let arrowVariant: String? = isArrowBase && AyuGramIconSettings.isArrowColorFamily(item.currentIconName) ? item.currentIconName : nil
+                        if let image = UIImage(named: arrowVariant ?? icon.imageName, in: getAppBundle(), compatibleWith: nil) {
+                            let selected = icon.name == item.currentIconName || arrowVariant != nil
 
                             var name = "Icon"
                             var bordered = true
@@ -463,12 +547,20 @@ class ThemeSettingsAppIconItemNode: ListViewItemNode, ItemListItemNode {
                                 case "PremiumTurbo":
                                     name = item.strings.Appearance_AppIconTurbo
                                 default:
-                                    name = icon.name
+                                    name = AyuGramIconSettings.title(for: arrowVariant ?? icon.name) ?? icon.name
                             }
                         
-                            imageNode.setup(theme: item.theme, icon: image, title: NSAttributedString(string: name, font: selected ? selectedTextFont : textFont, textColor: selected  ? item.theme.list.itemAccentColor : item.theme.list.itemPrimaryTextColor, paragraphAlignment: .center), locked: !item.isPremium && icon.isSGPro, color: item.theme.list.itemPrimaryTextColor, bordered: bordered, selected: selected, action: {
-                                item.updated(icon)
+                            imageNode.setup(theme: item.theme, icon: image, title: NSAttributedString(string: name, font: selected ? selectedTextFont : textFont, textColor: selected  ? item.theme.list.itemAccentColor : item.theme.list.itemPrimaryTextColor, paragraphAlignment: .center), locked: !item.isPremium && icon.isSGPro, color: item.theme.list.itemPrimaryTextColor, bordered: bordered, selected: selected, action: { [weak imageNode] in
+                                if isArrowBase {
+                                    if arrowVariant == nil {
+                                        item.updated(icon)
+                                    }
+                                    imageNode?.showHint(i18n("Ayu.ArrowIcon.Hint", item.strings.baseLanguageCode))
+                                } else {
+                                    item.updated(icon)
+                                }
                             })
+                            imageNode.setLongPressAction(isArrowBase ? item.arrowColorsRequested : nil)
                         }
                         
                         imageNode.frame = nodeFrame

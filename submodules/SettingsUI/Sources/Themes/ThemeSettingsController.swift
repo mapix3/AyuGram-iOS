@@ -44,6 +44,8 @@ private final class ThemeSettingsControllerArguments {
     let openPowerSavingSettings: () -> Void
     let openStickersAndEmoji: () -> Void
     let openAyuEffects: () -> Void
+    let openAyuCustomIcon: () -> Void
+    let openAyuArrowColors: () -> Void
     let toggleSendWithCmdEnter: (Bool) -> Void
     let toggleShowNextMediaOnTap: (Bool) -> Void
     let selectAppIcon: (PresentationAppIcon) -> Void
@@ -67,6 +69,8 @@ private final class ThemeSettingsControllerArguments {
         openPowerSavingSettings: @escaping () -> Void,
         openStickersAndEmoji: @escaping () -> Void,
         openAyuEffects: @escaping () -> Void,
+        openAyuCustomIcon: @escaping () -> Void,
+        openAyuArrowColors: @escaping () -> Void,
         toggleSendWithCmdEnter: @escaping (Bool) -> Void,
         toggleShowNextMediaOnTap: @escaping (Bool) -> Void,
         selectAppIcon: @escaping (PresentationAppIcon) -> Void,
@@ -89,6 +93,8 @@ private final class ThemeSettingsControllerArguments {
         self.openPowerSavingSettings = openPowerSavingSettings
         self.openStickersAndEmoji = openStickersAndEmoji
         self.openAyuEffects = openAyuEffects
+        self.openAyuCustomIcon = openAyuCustomIcon
+        self.openAyuArrowColors = openAyuArrowColors
         self.toggleSendWithCmdEnter = toggleSendWithCmdEnter
         self.toggleShowNextMediaOnTap = toggleShowNextMediaOnTap
         self.selectAppIcon = selectAppIcon
@@ -145,6 +151,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
     case bubbleSettings(PresentationTheme, String, String)
     case iconHeader(PresentationTheme, String)
     case iconItem(PresentationTheme, PresentationStrings, [PresentationAppIcon], Bool, String?)
+    case ayuCustomIcon(PresentationTheme, String)
     case powerSaving
     case stickersAndEmoji
     case otherHeader(PresentationTheme, String)
@@ -160,7 +167,7 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 return ThemeSettingsControllerSection.nightMode.rawValue
             case .textSize, .bubbleSettings:
                 return ThemeSettingsControllerSection.message.rawValue
-            case .iconHeader, .iconItem:
+            case .iconHeader, .iconItem, .ayuCustomIcon:
                 return ThemeSettingsControllerSection.icon.rawValue
             case .powerSaving, .stickersAndEmoji:
                 return ThemeSettingsControllerSection.message.rawValue
@@ -203,14 +210,16 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
             return 14
         case .iconItem:
             return 15
-        case .otherHeader:
+        case .ayuCustomIcon:
             return 16
-        case .sendWithCmdEnter:
+        case .otherHeader:
             return 17
-        case .showNextMediaOnTap:
+        case .sendWithCmdEnter:
             return 18
-        case .showNextMediaOnTapInfo:
+        case .showNextMediaOnTap:
             return 19
+        case .showNextMediaOnTapInfo:
+            return 20
         }
     }
     
@@ -300,6 +309,12 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .ayuCustomIcon(lhsTheme, lhsText):
+                if case let .ayuCustomIcon(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
+                    return true
+                } else {
+                    return false
+                }
             case .powerSaving:
                 if case .powerSaving = rhs {
                     return true
@@ -382,6 +397,10 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openAyuEffects()
                 })
+            case let .ayuCustomIcon(_, text):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
+                    arguments.openAyuCustomIcon()
+                })
             case let .bubbleMode(_, title, value):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: self.section, style: .blocks, updated: { value in
                     arguments.toggleBubbleMode(value)
@@ -409,6 +428,8 @@ private enum ThemeSettingsControllerEntry: ItemListNodeEntry {
             case let .iconItem(theme, strings, icons, isPremium, value):
                 return ThemeSettingsAppIconItem(theme: theme, strings: strings, systemStyle: .glass, sectionId: self.section, icons: icons, isPremium: isPremium, currentIconName: value, updated: { icon in
                     arguments.selectAppIcon(icon)
+                }, arrowColorsRequested: {
+                    arguments.openAyuArrowColors()
                 }, tag: ThemeSettingsEntryTag.icon)
             case .powerSaving:
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: nil, title: presentationData.strings.AppearanceSettings_Animations, label: "", labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
@@ -530,6 +551,7 @@ private func themeSettingsControllerEntries(
     if !availableAppIcons.isEmpty {
         entries.append(.iconHeader(presentationData.theme, strings.Appearance_AppIcon.uppercased()))
         entries.append(.iconItem(presentationData.theme, presentationData.strings, availableAppIcons, isPremium, currentAppIconName))
+        entries.append(.ayuCustomIcon(presentationData.theme, i18n("Ayu.CustomIcon.Title", presentationData.strings.baseLanguageCode)))
     }
     
     entries.append(.otherHeader(presentationData.theme, strings.Appearance_Other.uppercased()))
@@ -567,6 +589,8 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
     #endif
 
     var pushControllerImpl: ((ViewController) -> Void)?
+    var presentUIKitControllerImpl: ((UIViewController) -> Void)?
+    var selectAppIconImpl: ((PresentationAppIcon) -> Void)?
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var updateControllersImpl: ((([UIViewController]) -> [UIViewController]) -> Void)?
     var presentInGlobalOverlayImpl: ((ViewController, Any?) -> Void)?
@@ -676,6 +700,17 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         })
     }, openAyuEffects: {
         pushControllerImpl?(ayuGramEffectsController(context: context))
+    }, openAyuCustomIcon: {
+        pushControllerImpl?(ayuGramCustomIconController(context: context))
+    }, openAyuArrowColors: {
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let icons = appIcons
+        let picker = ayuGramArrowColorPicker(presentationData: presentationData, current: context.sharedContext.applicationBindings.getAlternateIconName(), select: { name in
+            if let icon = icons.first(where: { $0.name == name }) {
+                selectAppIconImpl?(icon)
+            }
+        })
+        presentUIKitControllerImpl?(picker)
     }, toggleSendWithCmdEnter: { value in
         let _ = updateChatSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
             return current.withUpdatedSendWithCmdEnter(value)
@@ -1236,6 +1271,12 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
     }
     presentControllerImpl = { [weak controller] c, a in
         controller?.present(c, in: .window(.root), with: a, blockInteraction: true)
+    }
+    presentUIKitControllerImpl = { [weak controller] c in
+        controller?.present(c, animated: true, completion: nil)
+    }
+    selectAppIconImpl = { [weak arguments] icon in
+        arguments?.selectAppIcon(icon)
     }
     updateControllersImpl = { [weak controller] f in
         if let navigationController = controller?.navigationController as? NavigationController {

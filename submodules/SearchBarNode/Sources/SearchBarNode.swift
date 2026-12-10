@@ -1224,7 +1224,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         let padding = self.fieldStyle.padding
         var textBackgroundFrame = CGRect(origin: CGPoint(x: contentFrame.minX + padding, y: verticalOffset + textBackgroundHeight), size: CGSize(width: contentFrame.width - padding - (self.hasCancelButton ? cancelButtonSize.width + 11.0 : 0.0), height: textBackgroundHeight))
         if case .glass = self.fieldStyle {
-            textBackgroundFrame.size.width = max(0.0, searchPlaceholderFrame.maxX - 44.0 - 8.0 - textBackgroundFrame.minX)
+            textBackgroundFrame.size.width = max(0.0, searchPlaceholderFrame.maxX - SearchBarPlaceholderContentView.ayuCloseReserve(cancelTitle: self.strings?.Common_Cancel) - textBackgroundFrame.minX)
         } else {
             textBackgroundFrame.size.width -= padding
         }
@@ -1281,6 +1281,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                         self.cancel?()
                     }
                     inlineSearchPlaceholderContentsView.closeAccessibilityLabel = self.strings?.Common_Close
+                    inlineSearchPlaceholderContentsView.cancelTitle = self.strings?.Common_Cancel
+                    inlineSearchPlaceholderContentsView.cancelColor = self.theme?.accent
                     self.inlineSearchPlaceholderContentsView = inlineSearchPlaceholderContentsView
                     self.view.insertSubview(inlineSearchPlaceholderContentsView, at: 0)
                 }
@@ -1331,6 +1333,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             self.cancel?()
         }
         takenSearchPlaceholderContentView.closeAccessibilityLabel = self.strings?.Common_Close
+        takenSearchPlaceholderContentView.cancelTitle = self.strings?.Common_Cancel
+        takenSearchPlaceholderContentView.cancelColor = self.theme?.accent
         self.takenSearchPlaceholderContentView = takenSearchPlaceholderContentView
         self.view.insertSubview(takenSearchPlaceholderContentView, at: 0)
         if let inlineSearchPlaceholderContentsView  = self.inlineSearchPlaceholderContentsView {

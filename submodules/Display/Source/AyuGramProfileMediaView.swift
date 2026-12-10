@@ -18,6 +18,7 @@ public final class AyuGramProfileMediaView: UIView {
     private var observers: [NSObjectProtocol] = []
     private var audioPlayer: AVPlayer?
     private var audioPlaying = false
+    private var clockTimer: Timer?
 
     public private(set) var hasAudio = false {
         didSet {
@@ -33,17 +34,27 @@ public final class AyuGramProfileMediaView: UIView {
         didSet {
             if self.isMuted != oldValue {
                 if !self.isMuted {
-                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                    try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
                     try? AVAudioSession.sharedInstance().setActive(true)
                     self.audioPlayer?.seek(to: self.currentLoopTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+                    self.updateAudio()
+                } else {
+                    self.updateAudio()
+                    AyuGramProfileMediaView.releaseAudioSession()
                 }
-                self.updateAudio()
             }
         }
     }
 
     private var loopStart: CFTimeInterval = 0.0
     private var playingVideo = false
+
+    public var playbackTime: Double? {
+        guard self.isVideo, self.loopStart > 0.0 else {
+            return nil
+        }
+        return max(0.0, CACurrentMediaTime() - self.loopStart)
+    }
 
     public var isActive: Bool = true {
         didSet {
@@ -56,6 +67,14 @@ public final class AyuGramProfileMediaView: UIView {
     public var brightness: CGFloat = 0.0 {
         didSet {
             if self.brightness != oldValue {
+                self.updateOverlays()
+            }
+        }
+    }
+
+    public var showsShade: Bool = true {
+        didSet {
+            if self.showsShade != oldValue {
                 self.updateOverlays()
             }
         }
@@ -117,8 +136,18 @@ public final class AyuGramProfileMediaView: UIView {
             NotificationCenter.default.removeObserver(observer)
         }
         self.imageGenerator?.cancelAllCGImageGeneration()
+        self.clockTimer?.invalidate()
         self.renderer?.stop()
         self.audioPlayer?.pause()
+        if !self.isMuted {
+            AyuGramProfileMediaView.releaseAudioSession()
+        }
+    }
+
+    private static func releaseAudioSession() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func currentLoopTime() -> CMTime {
@@ -137,10 +166,36 @@ public final class AyuGramProfileMediaView: UIView {
             self.audioPlaying = true
             player.seek(to: self.currentLoopTime(), toleranceBefore: .zero, toleranceAfter: .zero)
             player.play()
+            self.startClockSync()
         } else if !shouldPlay && self.audioPlaying {
             self.audioPlaying = false
             player.pause()
+            self.stopClockSync()
         }
+    }
+
+    private func startClockSync() {
+        self.clockTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.25, repeats: true, block: { [weak self] _ in
+            self?.syncClock()
+        })
+        RunLoop.main.add(timer, forMode: .common)
+        self.clockTimer = timer
+        self.syncClock()
+    }
+
+    private func stopClockSync() {
+        self.clockTimer?.invalidate()
+        self.clockTimer = nil
+        self.renderer?.setClock(nil)
+    }
+
+    private func syncClock() {
+        guard self.audioPlaying, let player = self.audioPlayer, let item = player.currentItem, item.status == .readyToPlay else {
+            self.renderer?.setClock(nil)
+            return
+        }
+        self.renderer?.setClock(item.timebase)
     }
 
     public func setMedia(url: URL?, isVideo: Bool) {
@@ -158,6 +213,8 @@ public final class AyuGramProfileMediaView: UIView {
         self.audioPlayer?.pause()
         self.audioPlayer = nil
         self.audioPlaying = false
+        self.clockTimer?.invalidate()
+        self.clockTimer = nil
         self.loopStart = 0.0
         self.hasAudio = false
         self.videoReady = false
@@ -195,7 +252,7 @@ public final class AyuGramProfileMediaView: UIView {
                     guard let self, self.generation == generation else {
                         return
                     }
-                    let renderer = AyuGramSilentVideoRenderer(url: url)
+                    let renderer = AyuGramSilentVideoRenderer(url: url, maxFps: 120.0)
                     renderer.layer.isHidden = true
                     renderer.firstFrameDisplayed = { [weak self, weak renderer] in
                         guard let self, let renderer, self.renderer === renderer else {
@@ -268,12 +325,13 @@ public final class AyuGramProfileMediaView: UIView {
             self.brightnessLayer.opacity = Float(value * 0.45)
         }
         self.dimLayer.opacity = Float(max(0.0, min(0.8, self.dimAlpha)))
+        self.shadeLayer.isHidden = !self.showsShade
         CATransaction.commit()
     }
 
     private func updatePlayback() {
-        let thermalOk = AyuGramThermalBudget.tier != .critical
-        let playing = self.isVideo && self.isActive && self.window != nil && !self.isHidden && self.alpha > 0.01 && UIApplication.shared.applicationState == .active && thermalOk && !ProcessInfo.processInfo.isLowPowerModeEnabled && !UIAccessibility.isReduceMotionEnabled
+        let thermalOk = AyuGramThermalBudget.allowsVideoPlayback
+        let playing = self.isVideo && self.isActive && self.window != nil && !self.isHidden && self.alpha > 0.01 && UIApplication.shared.applicationState == .active && thermalOk && !UIAccessibility.isReduceMotionEnabled
         if playing {
             self.renderer?.start()
         } else {

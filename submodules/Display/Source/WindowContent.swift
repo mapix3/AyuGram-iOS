@@ -838,6 +838,12 @@ public class Window1 {
         #endif
         self.keyboardFrameChangeObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: nil, using: { [weak self] notification in
             if let strongSelf = self {
+                if AyuLegacyUI.isEnabled {
+                    AyuGramKeyboardBacking.update(keyboardView: strongSelf.statusBarHost?.keyboardView)
+                    DispatchQueue.main.async { [weak strongSelf] in
+                        AyuGramKeyboardBacking.update(keyboardView: strongSelf?.statusBarHost?.keyboardView)
+                    }
+                }
                 var isTablet = false
                 if case .regular = strongSelf.windowLayout.metrics.widthClass {
                     isTablet = true
@@ -1085,13 +1091,19 @@ public class Window1 {
         self.ayuIconObserver = NotificationCenter.default.addObserver(forName: Notification.Name("AyuGram.AppIcon.didChange"), object: nil, queue: .main) { [weak self] _ in
             self?.badgeView.image = ayuGramAppBadgeImage()
         }
+        let _ = NotificationCenter.default.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            guard let self, AyuGramPersonalization.shared.settings.appBadgeEnabled, !AyuGramPersonalization.shared.settings.appBadgeStudio.isEmpty else {
+                return
+            }
+            self.badgeView.image = ayuGramAppBadgeImage()
+        }
         let _ = NotificationCenter.default.addObserver(forName: AyuGramPersonalization.didChange, object: nil, queue: .main) { [weak self] _ in
             guard let self else {
                 return
             }
             self.badgeView.image = ayuGramAppBadgeImage()
             if let image = self.badgeView.image {
-                self.badgeView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: self.badgeView.frame.minY), size: image.size)
+                self.badgeView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: self.deviceMetrics.sgAppBadgeOffset() - floorToScreenPixels((image.size.height - 23.0) / 2.0)), size: image.size)
             }
         }
     }
@@ -1787,7 +1799,7 @@ public class Window1 {
                 
                 if let image = self.badgeView.image {
                     self.updateBadgeVisibility()
-                    self.badgeView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: self.deviceMetrics.sgAppBadgeOffset()), size: image.size)
+                    self.badgeView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((self.windowLayout.size.width - image.size.width) / 2.0), y: self.deviceMetrics.sgAppBadgeOffset() - floorToScreenPixels((image.size.height - 23.0) / 2.0)), size: image.size)
                 }
             }
         }

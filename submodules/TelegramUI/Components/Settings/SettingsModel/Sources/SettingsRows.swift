@@ -9,6 +9,7 @@ public enum SettingsSection: Int, CaseIterable {
     case myProfile
     case wallet
     case proxy
+    case swiftgram
     case apps
     case shortcuts
     case advanced
@@ -110,6 +111,9 @@ public enum SettingsRow: Equatable {
     /// Money: the balance as its label above 0.01 TON; the NEW pill after its title always.
     case wallet(showsBalance: Bool)
     case proxy(SettingsProxyState)
+    case swiftgramPro
+    case swiftgram
+    case ayuGram
     case bot(SettingsBot)
     case savedMessages
     case recentCalls
@@ -201,6 +205,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     if let proxy = f.proxy {
         rows[.proxy] = [.proxy(proxy)]
     }
+    rows[.swiftgram] = [.ayuGram]
     rows[.apps] = f.bots.map(SettingsRow.bot)
 
     var shortcuts: [SettingsRow] = [.savedMessages, .recentCalls]

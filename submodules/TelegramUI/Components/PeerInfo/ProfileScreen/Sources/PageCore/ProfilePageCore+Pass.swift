@@ -63,7 +63,7 @@ extension ProfilePageCore {
         titleInput.scroll = profileTitleScroll(scroll: input.scroll, photoShift: pose.contentShift)
         let titles = pose.contentShift == 0.0 ? collapse : profileCollapse(titleInput)
         let carries = self.headerCarriesScroll
-        let ayuFactor = self.ayuDesignFactor(scroll: input.scroll, expand: expand)
+        let ayuFactor = self.ayuDesignFactor(scroll: input.scroll, expand: expand) * (1.0 - max(0.0, min(1.0, titles.titleFraction)))
         self.headerView.ayuDesignPoses = self.ayuHeaderDesignPoses(factor: ayuFactor)
         self.headerView.applyCollapse(collapse, titles: titles, scroll: input.scroll, childScroll: carries ? 0.0 : input.scroll, photoShift: pose.contentShift, hidesAvatarForPhoto: pose.isShown, panePinnedFraction: self.host?.pageCorePinnedFraction(offset: pageScroll) ?? self.headerView.panePinnedFraction, writer: writer)
         // Written at every vertex (a key recorded at some only is dropped, and the header would fly with the content).
@@ -231,21 +231,22 @@ extension ProfilePageCore {
         writer.frame(orbits.frontContainer, containerFrame)
         let restAvatar = input.header.avatarFrame
         let avatarDesign = self.headerView.ayuDesignPoses["avatar"] ?? .identity
-        let ayuFactor = self.ayuDesignFactor(scroll: input.scroll, expand: expand)
+        let ayuFactor = self.ayuDesignFactor(scroll: input.scroll, expand: expand) * (1.0 - max(0.0, min(1.0, collapse.titleFraction)))
         let bubblesDesign = self.ayuDesignPose("bubbles", factor: ayuFactor)
         let effectiveAvatarRadius = collapse.avatarRadius * avatarDesign.scale
         let effectiveAvatarCenter = CGPoint(x: collapse.avatarCenter.x + avatarDesign.offset.x, y: collapse.avatarCenter.y + avatarDesign.offset.y)
         let bubblesMoved = bubblesDesign.offset != CGPoint() || abs(bubblesDesign.scale - 1.0) > 0.001
+        let avatarMoved = avatarDesign.offset != CGPoint() || abs(avatarDesign.scale - 1.0) > 0.001
         let avatarCircle: CGRect?
-        if expand < 0.02 && avatarDesign.alpha > 0.01 && effectiveAvatarRadius >= 1.0 && !bubblesMoved {
+        if expand < 0.02 && avatarDesign.alpha > 0.01 && effectiveAvatarRadius >= 1.0 && !bubblesMoved && !avatarMoved {
             avatarCircle = CGRect(x: effectiveAvatarCenter.x - effectiveAvatarRadius, y: effectiveAvatarCenter.y - effectiveAvatarRadius, width: effectiveAvatarRadius * 2.0, height: effectiveAvatarRadius * 2.0)
         } else {
             avatarCircle = nil
         }
         let inputs = ProfileGiftOrbitsView.Inputs(
-            center: CGPoint(x: restAvatar.midX + avatarDesign.offset.x, y: restAvatar.midY + avatarDesign.offset.y),
-            avatarRadius: restAvatar.width * 0.5 * avatarDesign.scale,
-            suckCenter: effectiveAvatarCenter,
+            center: CGPoint(x: restAvatar.midX, y: restAvatar.midY),
+            avatarRadius: restAvatar.width * 0.5,
+            suckCenter: avatarMoved ? CGPoint(x: restAvatar.midX, y: restAvatar.midY) : effectiveAvatarCenter,
             bounds: CGRect(x: input.bandMinX, y: 0.0, width: input.bandWidth, height: self.pageScroller.bounds.height),
             stretch: max(0.0, -pageScroll),
             expand: expand,

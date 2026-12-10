@@ -226,6 +226,7 @@ public final class AyuSpotify {
     private var pollTimer: Foundation.Timer?
     private var isPollingRequestInFlight = false
     private var artworkURLs: [String: URL] = [:]
+    private var catalogArtworkMisses = Set<String>()
     private var artworkCache: [String: UIImage] = [:]
     private var savedCache: [String: Bool] = [:]
     private var savedFetchInFlight: Set<String> = []
@@ -346,6 +347,7 @@ public final class AyuSpotify {
         UserDefaults.standard.removeObject(forKey: self.pkceVerifierKey)
         UserDefaults.standard.removeObject(forKey: self.pkceStateKey)
         self.artworkURLs.removeAll()
+        self.catalogArtworkMisses.removeAll()
         self.artworkCache.removeAll()
         self.savedCache.removeAll()
         self.savedFetchInFlight.removeAll()
@@ -1242,7 +1244,7 @@ public final class AyuSpotify {
 
     private func fetchWebArtwork(uri: String, completion: @escaping (UIImage?) -> Void) {
         guard let url = self.artworkURLs[uri] else {
-            completion(nil)
+            self.fetchCatalogArtwork(uri: uri, completion: completion)
             return
         }
         self.session.dataTask(with: url, completionHandler: { [weak self] data, _, _ in
@@ -1252,6 +1254,46 @@ public final class AyuSpotify {
                     self.storeArtwork(image, for: uri)
                 }
                 completion(image)
+            }
+        }).resume()
+    }
+
+    private func fetchCatalogArtwork(uri: String, completion: @escaping (UIImage?) -> Void) {
+        guard !self.catalogArtworkMisses.contains(uri), let track = self.spotifyState?.track, track.uri == uri, !track.isAdvertisement, !track.isEpisode, !track.name.isEmpty else {
+            completion(nil)
+            return
+        }
+        let term = [track.artist, track.name].filter { !$0.isEmpty }.joined(separator: " ")
+        guard var components = URLComponents(string: "https://itunes.apple.com/search") else {
+            completion(nil)
+            return
+        }
+        components.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "entity", value: "song"),
+            URLQueryItem(name: "limit", value: "1")
+        ]
+        guard let searchURL = components.url else {
+            completion(nil)
+            return
+        }
+        self.session.dataTask(with: searchURL, completionHandler: { [weak self] data, _, _ in
+            var artworkURL: URL?
+            if let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let results = object["results"] as? [[String: Any]], let first = results.first, let artwork = first["artworkUrl100"] as? String, artwork.hasPrefix("https://") {
+                artworkURL = URL(string: artwork.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
+            }
+            DispatchQueue.main.async {
+                guard let self else {
+                    completion(nil)
+                    return
+                }
+                guard let artworkURL else {
+                    self.catalogArtworkMisses.insert(uri)
+                    completion(nil)
+                    return
+                }
+                self.artworkURLs[uri] = artworkURL
+                self.fetchWebArtwork(uri: uri, completion: completion)
             }
         }).resume()
     }
@@ -1343,7 +1385,7 @@ public final class AyuSpotify {
             }
         }
         if self.appleMusicTimer == nil {
-            self.appleMusicTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true, block: { [weak self] _ in
+            self.appleMusicTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true, block: { [weak self] _ in
                 guard let self, self.isActive else {
                     return
                 }
@@ -1351,6 +1393,21 @@ public final class AyuSpotify {
             })
         }
         self.refreshAppleMusic()
+    }
+
+    public func appleMusicLivePosition() -> (positionMs: Int, isPlaying: Bool)? {
+        guard self.isAppleMusicActive, MPMediaLibrary.authorizationStatus() == .authorized else {
+            return nil
+        }
+        let player = MPMusicPlayerController.systemMusicPlayer
+        guard player.nowPlayingItem != nil else {
+            return nil
+        }
+        let time = player.currentPlaybackTime
+        guard time.isFinite, time >= 0.0 else {
+            return nil
+        }
+        return (Int(time * 1000.0), player.playbackState == .playing)
     }
 
     private func stopAppleMusic() {
@@ -1403,10 +1460,10 @@ public final class AyuSpotify {
                 self.storeArtwork(image, for: uri)
             }
         }
-        if let current = self.appleMusicState, current.track == track, current.isPaused == isPaused, current.repeatMode == repeatMode, current.isShuffling == isShuffling, abs(self.currentPositionMs(current) - positionMs) < 1200 {
+        if let current = self.appleMusicState, current.track == track, current.isPaused == isPaused, current.repeatMode == repeatMode, current.isShuffling == isShuffling, abs(self.currentPositionMs(current) - positionMs) < 250 {
             return
         }
-        self.appleMusicState = AyuSpotifyPlayerState(track: track, positionMs: positionMs, receivedAt: CACurrentMediaTime(), isPaused: isPaused, playbackSpeed: 1.0, contextTitle: "Apple Music", contextURI: "", isShuffling: isShuffling, repeatMode: repeatMode, canSkipNext: true, canSkipPrevious: true, canSeek: true, canToggleShuffle: true, canRepeatTrack: true, canRepeatContext: true)
+        self.appleMusicState = AyuSpotifyPlayerState(track: track, positionMs: positionMs, receivedAt: CACurrentMediaTime(), isPaused: isPaused, playbackSpeed: 1.0, contextTitle: item.albumTitle ?? "", contextURI: "", isShuffling: isShuffling, repeatMode: repeatMode, canSkipNext: true, canSkipPrevious: true, canSeek: true, canToggleShuffle: true, canRepeatTrack: true, canRepeatContext: true)
         self.publishState()
     }
 

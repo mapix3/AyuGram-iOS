@@ -360,6 +360,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
     private var displayLink: CADisplayLink?
     private var smoothedLyricsTime: Double?
     private var smoothedLyricsStamp: Double = 0.0
+    private var appleMusicLiveSyncStamp: Double = 0.0
     private let statusDisposable = MetaDisposable()
     private let lyricsDisposable = MetaDisposable()
     private let artworkDisposable = MetaDisposable()
@@ -462,7 +463,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         self.lyricsContainer.alpha = 0.0
         self.lyricsContainer.isHidden = true
         self.rootView.addSubview(self.lyricsContainer)
-        self.lyricsView.creditTexts = (i18n("Ayu.Player.LyricsFrom", self.locale), i18n("Ayu.Player.LyricsUploadedBy", self.locale), i18n("Ayu.Player.LyricsMadeBy", self.locale))
+        self.lyricsView.creditTexts = (i18n("Ayu.Player.LyricsFrom", self.locale, "%@"), i18n("Ayu.Player.LyricsUploadedBy", self.locale, "%@"), i18n("Ayu.Player.LyricsMadeBy", self.locale, "%@"))
         self.lyricsView.openURL = { [weak self] url in
             self?.context.sharedContext.applicationBindings.openUrl(url)
         }
@@ -917,10 +918,16 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         }
         self.forwardButton.imageView.alpha = state.canSkipNext ? 1.0 : 0.4
         self.backwardButton.imageView.alpha = state.canSkipPrevious || state.canSeek ? 1.0 : 0.4
+        let isAppleMusic = state.track.uri.hasPrefix("applemusic:")
+        let serviceName = isAppleMusic ? "Apple Music" : "Spotify"
+        let captionText = i18n(isAppleMusic ? "Ayu.Player.PlayingFromAppleMusic" : "Ayu.Spotify.PlayingFrom", self.locale).uppercased()
+        if self.contextCaptionLabel.text != captionText {
+            self.contextCaptionLabel.text = captionText
+        }
         let contextTitle = state.contextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let contextChanged = (self.contextTitleLabel.text ?? "") != contextTitle
         self.contextTitleLabel.text = contextTitle
-        self.queueTitleLabel.text = contextTitle.isEmpty ? "Spotify" : contextTitle
+        self.queueTitleLabel.text = contextTitle.isEmpty ? serviceName : contextTitle
         let panelChanged = self.updateSpotifyPanel()
         if contextChanged || panelChanged {
             self.layoutViews(animated: hadStatus)
@@ -1298,8 +1305,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
                     guard let self else {
                         return
                     }
-                    self.context.sharedContext.openSearch(filter: .music, query: artist)
-                    self.dismiss()
+                    self.openArtistSearch(artist)
                 }))
             }
             var footer: [UIMenuElement] = []
@@ -1343,8 +1349,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
                 guard let self else {
                     return
                 }
-                self.context.sharedContext.openSearch(filter: .music, query: artist)
-                self.dismiss()
+                self.openArtistSearch(artist)
             }))
         }
         var footer: [UIMenuElement] = []
@@ -1582,8 +1587,24 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         guard let track = self.currentTrack, track.hasArtist else {
             return
         }
-        self.context.sharedContext.openSearch(filter: .music, query: track.artist)
-        self.dismiss()
+        self.openArtistSearch(track.artist)
+    }
+
+    private func openArtistSearch(_ artist: String) {
+        let query = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return
+        }
+        let bindings = self.context.sharedContext.applicationBindings
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+        if self.source == .spotify && AyuSpotify.shared.isAppleMusicActive {
+            bindings.openUrl("https://music.apple.com/search?term=\(encoded)")
+        } else if bindings.canOpenUrl("spotify:") {
+            bindings.openUrl("spotify:search:\(encoded)")
+        } else {
+            bindings.openUrl("https://open.spotify.com/search/\(encoded)")
+        }
     }
 
     @objc private func artworkTapped() {
@@ -1661,12 +1682,35 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         return max(0.0, position)
     }
 
+    private func syncAppleMusicLive() {
+        guard self.source == .spotify, let status = self.currentStatus, case .playing = status.status, self.spotifyState?.track.uri.hasPrefix("applemusic:") == true else {
+            return
+        }
+        let now = CACurrentMediaTime()
+        if now - self.appleMusicLiveSyncStamp < 0.25 {
+            return
+        }
+        self.appleMusicLiveSyncStamp = now
+        guard let live = AyuSpotify.shared.appleMusicLivePosition(), live.isPlaying else {
+            return
+        }
+        var position = Double(live.positionMs) / 1000.0
+        if status.duration > 0.0 {
+            position = min(position, status.duration)
+        }
+        self.currentStatus = MediaPlayerStatus(generationTimestamp: now, duration: status.duration, dimensions: status.dimensions, timestamp: position, baseRate: status.baseRate, seekId: status.seekId, status: status.status, soundEnabled: status.soundEnabled)
+    }
+
     private func tick() {
+        if !self.lyricsContainer.isHidden {
+            self.syncAppleMusicLive()
+        }
         let duration = self.currentStatus?.duration ?? self.currentTrack?.duration ?? 0.0
         let position = self.currentPosition()
         self.scrubber.update(position: position, duration: duration)
         if !self.lyricsContainer.isHidden {
-            self.lyricsView.update(time: self.smoothLyricsTime(position) + 0.08)
+            let lead = self.spotifyState?.track.uri.hasPrefix("applemusic:") == true && self.source == .spotify ? 0.0 : 0.08
+            self.lyricsView.update(time: self.smoothLyricsTime(position) + lead)
         } else {
             self.smoothedLyricsTime = nil
         }
@@ -1697,6 +1741,8 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         let result: Double
         if abs(error) > 0.35 {
             result = position
+        } else if error < 0.0 {
+            result = predicted + error * min(1.0, delta * 4.0)
         } else {
             result = max(previous, predicted + error * min(1.0, delta * 8.0))
         }

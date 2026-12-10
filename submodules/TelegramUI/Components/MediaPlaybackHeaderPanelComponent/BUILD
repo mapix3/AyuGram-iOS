@@ -33,6 +33,7 @@ swift_library(
         "//submodules/PresentationDataUtils",
         "//Swiftgram/AyuSpotify:AyuSpotify",
         "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
+        "//Swiftgram/SGStrings:SGStrings",
     ],
     visibility = [
         "//visibility:public",

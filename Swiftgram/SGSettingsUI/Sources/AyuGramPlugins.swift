@@ -274,6 +274,7 @@ final class AyuGramPluginRuntime {
     private var blocking = 0
     private var stopped = false
     private(set) var hasSettings = false
+    let imaging = AyuGramPluginImaging()
 
     init(info: AyuGramPluginInfo, directory: URL, manager: AyuGramPluginManager) {
         self.info = info
@@ -655,6 +656,7 @@ final class AyuGramPluginRuntime {
             self.interceptNames.removeAll()
             self.interceptLock.unlock()
             self.subscriptions.removeAll()
+            self.imaging.reset()
         }
     }
 
@@ -750,6 +752,14 @@ final class AyuGramPluginRuntime {
         }
         if method.hasPrefix("fs.") {
             return self.fileCall(method: method, args: args)
+        }
+        if method.hasPrefix("pil.") {
+            switch self.imaging.call(method: method, args: args) {
+            case let .success(value):
+                return ayuGramPluginJSON(value)
+            case let .failure(error):
+                return ayuGramPluginError(error.localizedDescription)
+            }
         }
         switch method {
         case "sdk.manifest":

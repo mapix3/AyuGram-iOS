@@ -1,4 +1,5 @@
 import Foundation
+import SGSimpleSettings
 import UIKit
 import Display
 import SwiftSignalKit
@@ -397,7 +398,7 @@ final class QrStudioScreenComponent: Component {
             guard let settings = self.rawSettings, !self.isLookModified else {
                 return
             }
-            let hasPremium = context.isPremium || self.component.flatMap { !self.canEdit($0) } ?? false
+            let hasPremium = context.isPremium || AyuGramSettings.shared.client.localPremium || self.component.flatMap { !self.canEdit($0) } ?? false
             let allowedCustomFiles = self.customEmojiFiles.filter { hasPremium || !$0.value.isPremiumEmoji }
             let resolved = settings.resolve(unicodeFiles: self.unicodeEmojiFiles, customFiles: allowedCustomFiles, giftIds: nil, hasPremium: true)
             var look = self.look

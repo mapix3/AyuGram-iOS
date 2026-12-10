@@ -63,9 +63,19 @@ protocol ProfilePageCoreHost: AnyObject {
     /// The stories' state arrived: whether a relayout may run now (the profile's layout gate absorbs re-entry).
     func pageCoreShouldRelayOutNow() -> Bool
     func pageCoreSetDesignerPaused(_ paused: Bool)
+    var pageCoreAyuDesignCards: [String: UIView] { get }
+    var pageCoreAyuStickerAnchorView: UIView? { get }
 }
 
 extension ProfilePageCoreHost {
+    var pageCoreAyuDesignCards: [String: UIView] {
+        return [:]
+    }
+
+    var pageCoreAyuStickerAnchorView: UIView? {
+        return nil
+    }
+
     func pageCorePhotoNeedsUpdate(animated: Bool) {
         self.pageCoreNeedsUpdate(transition: .immediate)
     }

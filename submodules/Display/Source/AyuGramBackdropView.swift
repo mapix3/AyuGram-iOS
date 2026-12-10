@@ -4,6 +4,18 @@ import AVFoundation
 import ImageIO
 import SGSimpleSettings
 
+enum AyuGramBackdropGate {
+    static var allowsBlur: () -> Bool = {
+        return !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState == .nominal
+    }
+    static var allowsChatVideo: () -> Bool = {
+        return !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+    static var allowsDecorativeMotion: () -> Bool = {
+        return !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState == .nominal
+    }
+}
+
 public final class AyuGramBackdropView: UIView {
     public typealias Scope = AyuGramAppearanceScope
     private let scope: Scope
@@ -76,7 +88,7 @@ public final class AyuGramBackdropView: UIView {
                         let transform = track.preferredTransform
                         DispatchQueue.main.async { [weak self] in
                             guard let self, self.url == nextURL, self.generation == generation else { return }
-                            let renderer = AyuGramSilentVideoRenderer(url: nextURL)
+                            let renderer = AyuGramSilentVideoRenderer(url: nextURL, powerRule: .chatVideo)
                             renderer.layer.isHidden = true
                             renderer.firstFrameDisplayed = { [weak self, weak renderer] in
                                 guard let self, let renderer, self.renderer === renderer else { return }
@@ -93,7 +105,7 @@ public final class AyuGramBackdropView: UIView {
                 }
             }
         }
-        let blurAllowed = settings.blur > 0.01 && !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState == .nominal
+        let blurAllowed = settings.blur > 0.01 && AyuGramBackdropGate.allowsBlur()
         blurView.isHidden = !blurAllowed
         blurView.effect = blurAllowed ? UIBlurEffect(style: .regular) : nil
         blurView.alpha = blurAllowed ? CGFloat(settings.blur) : 0.0
@@ -144,8 +156,8 @@ public final class AyuGramBackdropView: UIView {
     }
     private func updatePlayback() {
         let settings = AyuGramAppearance.shared.effectiveSettings(for: scope)
-        let thermalOk = ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
-        let playing = window != nil && !isHidden && alpha > 0.01 && UIApplication.shared.applicationState == .active && settings.animateVideo && thermalOk && !ProcessInfo.processInfo.isLowPowerModeEnabled && !UIAccessibility.isReduceMotionEnabled
+        let thermalOk = AyuGramBackdropGate.allowsChatVideo()
+        let playing = window != nil && !isHidden && alpha > 0.01 && UIApplication.shared.applicationState == .active && settings.animateVideo && thermalOk && !UIAccessibility.isReduceMotionEnabled
         if playing { renderer?.start() } else { renderer?.stop() }
         if let videoLayer = renderer?.layer {
             CATransaction.begin()
@@ -158,7 +170,7 @@ public final class AyuGramBackdropView: UIView {
     public override func didMoveToWindow() { super.didMoveToWindow(); updatePlayback() }
     private var parallaxApplied = false
     private func applyParallax() {
-        let enabled = AyuGramAppearance.shared.settings.parallax == true && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState == .nominal
+        let enabled = AyuGramAppearance.shared.settings.parallax == true && !UIAccessibility.isReduceMotionEnabled && AyuGramBackdropGate.allowsDecorativeMotion()
         if enabled == parallaxApplied {
             return
         }

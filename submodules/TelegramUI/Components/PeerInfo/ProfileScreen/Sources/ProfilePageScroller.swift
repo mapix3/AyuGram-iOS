@@ -451,16 +451,59 @@ final class ProfilePageTouchRecognizer: UIGestureRecognizer {
 /// off its own bounds: its hit test returns its subviews' hits without checking its bounds, and never itself, so a
 /// shifted card stays tappable to its bottom and empty space falls through to the scroll view.
 final class ProfilePageContentView: UIView {
+    var ayuHitTransforms: [ObjectIdentifier: CGAffineTransform] = [:]
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if self.isHidden || !self.isUserInteractionEnabled || self.alpha < 0.01 {
             return nil
         }
         for subview in self.subviews.reversed() {
-            if let result = subview.hitTest(self.convert(point, to: subview), with: event) {
+            let local = self.convert(point, to: subview)
+            if let transform = self.ayuHitTransforms[ObjectIdentifier(subview)] {
+                if let result = self.ayuTransformedHitTest(subview, local: local, transform: transform, event: event) {
+                    return result
+                }
+                continue
+            }
+            if let result = subview.hitTest(local, with: event) {
                 return result
             }
         }
         return nil
+    }
+
+    private func ayuTransformedHitTest(_ view: UIView, local: CGPoint, transform: CGAffineTransform, event: UIEvent?) -> UIView? {
+        if view.isHidden || !view.isUserInteractionEnabled || view.alpha < 0.01 {
+            return nil
+        }
+        let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let inverse = transform.inverted()
+        let shifted = CGPoint(x: local.x - center.x, y: local.y - center.y).applying(inverse)
+        let mapped = CGPoint(x: shifted.x + center.x, y: shifted.y + center.y)
+        guard view.bounds.contains(mapped) else {
+            return nil
+        }
+        let kitApplies = self.ayuKitAppliesSublayerTransform(view, center: center)
+        for child in view.subviews.reversed() {
+            let childPoint = view.convert(kitApplies ? local : mapped, to: child)
+            if let result = child.hitTest(childPoint, with: event) {
+                return result
+            }
+        }
+        return view
+    }
+
+    private func ayuKitAppliesSublayerTransform(_ view: UIView, center: CGPoint) -> Bool {
+        if CATransform3DIsIdentity(view.layer.sublayerTransform) {
+            return false
+        }
+        guard let child = view.subviews.first(where: { $0.transform == .identity && CATransform3DIsIdentity($0.layer.transform) }) else {
+            return false
+        }
+        let probe = CGPoint(x: center.x + 37.0, y: center.y + 53.0)
+        let converted = view.convert(probe, to: child)
+        let plain = CGPoint(x: probe.x - child.frame.minX + child.bounds.minX, y: probe.y - child.frame.minY + child.bounds.minY)
+        return hypot(converted.x - plain.x, converted.y - plain.y) > 0.5
     }
 }
 

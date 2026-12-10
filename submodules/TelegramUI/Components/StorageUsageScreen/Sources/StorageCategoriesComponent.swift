@@ -38,29 +38,29 @@ final class StorageCategoriesComponent: Component {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let categories: [CategoryData]
-    let isOtherExpanded: Bool
+    let expandedCategories: Set<StorageUsageScreenComponent.Category>
     let displayAction: Bool
     let toggleCategorySelection: (StorageUsageScreenComponent.Category) -> Void
-    let toggleOtherExpanded: () -> Void
+    let toggleExpanded: (StorageUsageScreenComponent.Category) -> Void
     let clearAction: () -> Void
     
     init(
         theme: PresentationTheme,
         strings: PresentationStrings,
         categories: [CategoryData],
-        isOtherExpanded: Bool,
+        expandedCategories: Set<StorageUsageScreenComponent.Category>,
         displayAction: Bool,
         toggleCategorySelection: @escaping (StorageUsageScreenComponent.Category) -> Void,
-        toggleOtherExpanded: @escaping () -> Void,
+        toggleExpanded: @escaping (StorageUsageScreenComponent.Category) -> Void,
         clearAction: @escaping () -> Void
     ) {
         self.theme = theme
         self.strings = strings
         self.categories = categories
-        self.isOtherExpanded = isOtherExpanded
+        self.expandedCategories = expandedCategories
         self.displayAction = displayAction
         self.toggleCategorySelection = toggleCategorySelection
-        self.toggleOtherExpanded = toggleOtherExpanded
+        self.toggleExpanded = toggleExpanded
         self.clearAction = clearAction
     }
     
@@ -74,7 +74,7 @@ final class StorageCategoriesComponent: Component {
         if lhs.categories != rhs.categories {
             return false
         }
-        if lhs.isOtherExpanded != rhs.isOtherExpanded {
+        if lhs.expandedCategories != rhs.expandedCategories {
             return false
         }
         if lhs.displayAction != rhs.displayAction {
@@ -105,7 +105,6 @@ final class StorageCategoriesComponent: Component {
             self.component = component
             self.state = state
             
-            let expandedCategory: StorageUsageScreenComponent.Category? = component.isOtherExpanded ? .other : nil
             
             var totalSelectedSize: Int64 = 0
             var hasDeselected = false
@@ -152,7 +151,7 @@ final class StorageCategoriesComponent: Component {
                         strings: component.strings,
                         category: category,
                         isExpandedLevel: false,
-                        isExpanded: expandedCategory == category.key,
+                        isExpanded: component.expandedCategories.contains(category.key),
                         hasNext: i != component.categories.count - 1,
                         action: { [weak self] key, actionType in
                             guard let self, let component = self.component else {
@@ -162,7 +161,7 @@ final class StorageCategoriesComponent: Component {
                             switch actionType {
                             case .generic:
                                 if let category = component.categories.first(where: { $0.key == key }), !category.subcategories.isEmpty {
-                                    component.toggleOtherExpanded()
+                                    component.toggleExpanded(key)
                                 } else {
                                     component.toggleCategorySelection(key)
                                 }

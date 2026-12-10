@@ -2537,6 +2537,36 @@ private final class GiftViewSheetContent: CombinedComponent {
             
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
+            if controller.ayuFakeNft, case let .unique(fakeGift) = arguments.gift {
+                var items: [ContextMenuItem] = []
+                if let controls = controller.ayuFakeControls {
+                    let pinned = controls.isPinned
+                    items.append(.action(ContextMenuActionItem(text: pinned ? presentationData.strings.PeerInfo_Gifts_Context_Unpin : presentationData.strings.PeerInfo_Gifts_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: pinned ? "Chat/Context Menu/Unpin" : "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak self, weak controller] c, _ in
+                        c?.dismiss(completion: nil)
+                        controls.togglePin()
+                        controller?.ayuFakeControls?.isPinned = !pinned
+                        self?.updated(transition: .immediate)
+                    })))
+                }
+                let fakeLink = "https://t.me/nft/\(fakeGift.slug)"
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_CopyLink, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
+                }, action: { [weak controller] c, _ in
+                    c?.dismiss(completion: nil)
+                    UIPasteboard.general.string = fakeLink
+                    controller?.present(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                })))
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_Share, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
+                }, action: { [weak self] c, _ in
+                    c?.dismiss(completion: nil)
+                    self?.shareGift()
+                })))
+                let contextController = makeContextController(presentationData: presentationData, source: .reference(GiftViewContextReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+                controller.presentInGlobalOverlay(contextController)
+                return
+            }
+            
             guard case let .unique(gift) = arguments.gift else {
                 if self.canDeleteGift {
                     let items: [ContextMenuItem] = [
@@ -2618,6 +2648,22 @@ private final class GiftViewSheetContent: CombinedComponent {
                     
                     self?.shareGift()
                 })))
+                
+                if ayuGramCanAddNftToProfile(context: self.context) {
+                    let ayuSlug = gift.slug
+                    let ayuContext = self.context
+                    items.append(.action(ContextMenuActionItem(text: i18n("Ayu.Nft.AddToProfile", presentationData.strings.baseLanguageCode), icon: { theme in
+                        return generateTintedImage(image: UIImage(systemName: "plus.rectangle.on.rectangle"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak controller] c, _ in
+                        c?.dismiss(completion: nil)
+                        guard let controller else {
+                            return
+                        }
+                        let navigationController = controller.navigationController as? NavigationController
+                        controller.dismissAnimated()
+                        ayuGramAddNftToProfile(context: ayuContext, slug: ayuSlug, navigationController: navigationController, source: nil)
+                    })))
+                }
                 
                 if let displayed = self.onchainProfileDisplayState(gift) {
                     items.append(.action(ContextMenuActionItem(text: displayed ? strings.Gift_View_Context_HideFromProfile : strings.Gift_View_Context_ShowOnProfile, icon: { theme in
@@ -3608,7 +3654,6 @@ private final class GiftViewSheetContent: CombinedComponent {
         
         let priceButtonMeasure = Child(MultilineTextWithEntitiesComponent.self)
         let priceButton = Child(GlassBarButtonComponent.self)
-        let ayuFakeBadge = Child(GlassBarButtonComponent.self)
     
         let spaceRegex = try? NSRegularExpression(pattern: "\\[(.*?)\\]", options: [])
         
@@ -3624,6 +3669,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             let nameDisplayOrder = component.context.sharedContext.currentPresentationData.with { $0 }.nameDisplayOrder
             let controller = environment.controller
             let isAyuFakeNft = (controller() as? GiftViewScreen)?.ayuFakeNft == true
+            let ayuFakeControls = isAyuFakeNft ? (controller() as? GiftViewScreen)?.ayuFakeControls : nil
             
             let state = context.state
             let subject = state.subject
@@ -3884,7 +3930,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
                                     
             var originY: CGFloat = 0.0
-            let displaysHeaderButtons = (isMyOwnedUniqueGift || isMyHostedUniqueGift || isMyWalletGift || isChannelGift) && !isAyuFakeNft
+            let displaysHeaderButtons = ((isMyOwnedUniqueGift || isMyHostedUniqueGift || isMyWalletGift || isChannelGift) && !isAyuFakeNft) || ayuFakeControls != nil
             let headerButtonHeight: CGFloat = 58.0
             let headerButtonsBottomInset: CGFloat = 16.0
                         
@@ -4708,42 +4754,6 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                 }
                 
-                if isAyuFakeNft, uniqueGift != nil {
-                    let languageCode = strings.baseLanguageCode
-                    let badgeString = NSAttributedString(string: i18n("Ayu.FakeNft.Badge", languageCode), font: Font.semibold(13.0), textColor: UIColor.white)
-                    let badgeTextSize = badgeString.boundingRect(with: CGSize(width: context.availableSize.width - sideInset * 2.0 - 40.0, height: 100.0), options: .usesLineFragmentOrigin, context: nil).size
-                    let badgeSize = CGSize(width: ceil(badgeTextSize.width) + 22.0, height: 24.0)
-                    let ayuFakeBadge = ayuFakeBadge.update(
-                        component: GlassBarButtonComponent(
-                            size: badgeSize,
-                            backgroundColor: UIColor(rgb: 0xff3b30),
-                            isDark: true,
-                            state: .tintedGlass,
-                            component: AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                                MultilineTextComponent(text: .plain(badgeString), horizontalAlignment: .center, maximumNumberOfLines: 1)
-                            )),
-                            action: { _ in
-                                guard let controller = controller() else {
-                                    return
-                                }
-                                let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-                                controller.present(UndoOverlayController(presentationData: presentationData, content: .info(title: i18n("Ayu.FakeNft.Title", languageCode), text: i18n("Ayu.FakeNft.Info", languageCode), timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                            }
-                        ),
-                        availableSize: badgeSize,
-                        transition: context.transition
-                    )
-                    headerComponents.append({
-                        context.add(ayuFakeBadge
-                            .position(CGPoint(x: context.availableSize.width / 2.0, y: 207.0 + descriptionOffset + ayuFakeBadge.size.height / 2.0))
-                            .appear(.default(scale: true, alpha: true))
-                            .disappear(.default(scale: true, alpha: true))
-                        )
-                    })
-                    descriptionText = ""
-                    originY += 7.0
-                }
-                
                 var useDescriptionTint = false
                 if !descriptionText.isEmpty {
                     var linkColor = theme.actionSheet.controlAccentColor
@@ -5090,6 +5100,10 @@ private final class GiftViewSheetContent: CombinedComponent {
                     isWearing = true
                 }
                 
+                if let ayuFakeControls {
+                    isWearing = ayuFakeControls.isWearing
+                }
+                
                 if !soldOut {
                     if let uniqueGift {
                         switch uniqueGift.owner {
@@ -5370,6 +5384,10 @@ private final class GiftViewSheetContent: CombinedComponent {
                         } else if subject.arguments?.transferStars == nil && !isMyWalletGift {
                             canTransfer = false
                         }
+                        if ayuFakeControls != nil {
+                            canTransfer = false
+                            canResell = false
+                        }
                         
                         var buttonsCount = 1
                         if canTransfer {
@@ -5421,6 +5439,12 @@ private final class GiftViewSheetContent: CombinedComponent {
                                 buttonColor: buttonColor,
                                 iconName: isWearing ? "Premium/Collectible/Unwear" : "Premium/Collectible/Wear",
                                 action: { [weak state] in
+                                    if let state, let screen = controller() as? GiftViewScreen, let controls = screen.ayuFakeControls {
+                                        controls.toggleWear()
+                                        screen.ayuFakeControls?.isWearing = !controls.isWearing
+                                        state.updated(transition: .easeInOut(duration: 0.2))
+                                        return
+                                    }
                                     if let state {
                                         if isWearing {
                                             state.commitTakeOff()
@@ -6715,7 +6739,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             ))
             
             var rightControlItems: [GlassControlGroupComponent.Item] = []
-            if uniqueGift != nil && !showWearPreview && !isDismantled && !isAyuFakeNft {
+            if uniqueGift != nil && !showWearPreview && !isDismantled {
                 if let _ = component.subject.arguments?.canCraftDate {
                     rightControlItems.append(GlassControlGroupComponent.Item(
                         id: AnyHashable("craft"),
@@ -7545,6 +7569,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let openChatTheme: (() -> Void)?
     fileprivate let customAction: CustomAction?
     fileprivate let ayuFakeNft: Bool
+    public var ayuFakeControls: AyuFakeNftControls?
     
     public var disposed: () -> Void = {}
     /// An on-chain lot was bought from this page (the wallet has sent the transaction): the screen that listed it
@@ -8371,5 +8396,19 @@ private func uniqueGiftSellerName(_ gift: StarGift.UniqueGift, peerMap: [EngineP
         return name
     default:
         return ""
+    }
+}
+
+public struct AyuFakeNftControls {
+    public var isPinned: Bool
+    public var isWearing: Bool
+    public let togglePin: () -> Void
+    public let toggleWear: () -> Void
+
+    public init(isPinned: Bool, isWearing: Bool, togglePin: @escaping () -> Void, toggleWear: @escaping () -> Void) {
+        self.isPinned = isPinned
+        self.isWearing = isWearing
+        self.togglePin = togglePin
+        self.toggleWear = toggleWear
     }
 }

@@ -19,6 +19,9 @@ final class AyuPlayerCapsuleSlider: UIView {
     private let fill = UIView()
     private(set) var value: CGFloat = 0.0
     private(set) var isTracking = false
+    private(set) var isPulsing = false
+    private var pulseGeneration = 0
+    private(set) var lastTrackingEnd: CFAbsoluteTime = 0.0
     private var trackingStartValue: CGFloat = 0.0
     private var trackingStartX: CGFloat = 0.0
     private let normalHeight: CGFloat
@@ -61,15 +64,16 @@ final class AyuPlayerCapsuleSlider: UIView {
     }
 
     private func layoutTrack() {
-        let height = self.isTracking ? self.expandedHeight : self.normalHeight
-        let inset: CGFloat = self.isTracking ? -6.0 : 0.0
+        let expanded = self.isTracking || self.isPulsing
+        let height = expanded ? self.expandedHeight : self.normalHeight
+        let inset: CGFloat = expanded ? -6.0 : 0.0
         let frame = CGRect(x: inset, y: (self.bounds.height - height) / 2.0, width: self.bounds.width - inset * 2.0, height: height)
         self.track.frame = frame
         self.track.layer.cornerRadius = height / 2.0
         self.fill.frame = CGRect(x: 0.0, y: 0.0, width: frame.width * self.value, height: height)
     }
 
-    func setValue(_ value: CGFloat) {
+    func setValue(_ value: CGFloat, animated: Bool = false) {
         if self.isTracking {
             return
         }
@@ -78,21 +82,62 @@ final class AyuPlayerCapsuleSlider: UIView {
             return
         }
         self.value = clamped
-        self.fill.frame = CGRect(x: 0.0, y: 0.0, width: self.track.bounds.width * clamped, height: self.track.bounds.height)
+        let frame = CGRect(x: 0.0, y: 0.0, width: self.track.bounds.width * clamped, height: self.track.bounds.height)
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.38, delay: 0.0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
+                self.fill.frame = frame
+            })
+        } else {
+            self.fill.frame = frame
+        }
+    }
+
+    func pulse() {
+        if self.isTracking {
+            return
+        }
+        self.pulseGeneration += 1
+        let generation = self.pulseGeneration
+        if !self.isPulsing {
+            self.isPulsing = true
+            self.expansionChanged?(true)
+            self.animateExpansion(true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
+            guard let self, self.pulseGeneration == generation, self.isPulsing, !self.isTracking else {
+                return
+            }
+            self.isPulsing = false
+            self.expansionChanged?(false)
+            self.animateExpansion(false)
+        }
+    }
+
+    private func animateExpansion(_ expanded: Bool) {
+        UIView.animate(withDuration: 0.42, delay: 0.0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            self.layoutTrack()
+            self.fill.backgroundColor = UIColor(white: 1.0, alpha: expanded ? 0.95 : 0.62)
+            self.track.backgroundColor = UIColor(white: 1.0, alpha: expanded ? 0.28 : 0.22)
+        })
     }
 
     private func setTracking(_ tracking: Bool) {
         if self.isTracking == tracking {
             return
         }
+        let wasPulsing = self.isPulsing
         self.isTracking = tracking
+        if tracking {
+            self.isPulsing = false
+            self.pulseGeneration += 1
+        } else {
+            self.lastTrackingEnd = CFAbsoluteTimeGetCurrent()
+        }
         self.trackingChanged?(tracking)
-        self.expansionChanged?(tracking)
-        UIView.animate(withDuration: 0.42, delay: 0.0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-            self.layoutTrack()
-            self.fill.backgroundColor = UIColor(white: 1.0, alpha: tracking ? 0.95 : 0.62)
-            self.track.backgroundColor = UIColor(white: 1.0, alpha: tracking ? 0.28 : 0.22)
-        })
+        if !(tracking && wasPulsing) {
+            self.expansionChanged?(tracking)
+        }
+        self.animateExpansion(tracking)
     }
 
     @objc private func handlePress(_ recognizer: UILongPressGestureRecognizer) {
@@ -260,12 +305,30 @@ final class AyuPlayerScrubber: UIView {
     }
 }
 
+private final class AyuPlayerVolumeLinkTarget: NSObject {
+    weak var owner: AyuPlayerVolumeView?
+
+    init(owner: AyuPlayerVolumeView) {
+        self.owner = owner
+    }
+
+    @objc func tick() {
+        guard let owner = self.owner else {
+            return
+        }
+        owner.tickVolume()
+    }
+}
+
 final class AyuPlayerVolumeView: UIView {
     let slider = AyuPlayerCapsuleSlider(normalHeight: 7.0, expandedHeight: 11.0)
     private let minIcon = UIImageView()
     private let maxIcon = UIImageView()
     private let systemVolume = MPVolumeView(frame: CGRect(x: -1000.0, y: -1000.0, width: 100.0, height: 40.0))
     private var observation: NSKeyValueObservation?
+    private var pendingVolume: Float?
+    private var volumeLink: CADisplayLink?
+    private var lastSent: Float = -1.0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -283,7 +346,13 @@ final class AyuPlayerVolumeView: UIView {
         self.addSubview(self.slider)
         self.slider.setValue(CGFloat(AVAudioSession.sharedInstance().outputVolume))
         self.slider.valueChanged = { [weak self] value in
-            self?.setSystemVolume(Float(value))
+            self?.queueSystemVolume(Float(value))
+        }
+        self.slider.trackingChanged = { [weak self] tracking in
+            guard let self, !tracking else {
+                return
+            }
+            self.flushSystemVolume()
         }
         self.slider.expansionChanged = { [weak self] expanded in
             guard let self else {
@@ -300,7 +369,21 @@ final class AyuPlayerVolumeView: UIView {
         self.observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new]) { [weak self] session, _ in
             let volume = session.outputVolume
             DispatchQueue.main.async {
-                self?.slider.setValue(CGFloat(volume))
+                guard let self else {
+                    return
+                }
+                if self.slider.isTracking {
+                    return
+                }
+                let current = self.slider.value
+                let justReleased = CFAbsoluteTimeGetCurrent() - self.slider.lastTrackingEnd < 0.8
+                if justReleased && abs(CGFloat(volume) - current) < 0.07 {
+                    return
+                }
+                self.slider.setValue(CGFloat(volume), animated: true)
+                if !justReleased && abs(CGFloat(volume) - current) > 0.001 {
+                    self.slider.pulse()
+                }
             }
         }
     }
@@ -311,6 +394,42 @@ final class AyuPlayerVolumeView: UIView {
 
     deinit {
         self.observation?.invalidate()
+        self.volumeLink?.invalidate()
+    }
+
+    private func queueSystemVolume(_ value: Float) {
+        self.pendingVolume = value
+        if self.volumeLink == nil {
+            let link = CADisplayLink(target: AyuPlayerVolumeLinkTarget(owner: self), selector: #selector(AyuPlayerVolumeLinkTarget.tick))
+            if #available(iOS 15.0, *) {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 20.0, maximum: 30.0, preferred: 30.0)
+            }
+            link.add(to: .main, forMode: .common)
+            self.volumeLink = link
+        }
+    }
+
+    fileprivate func tickVolume() {
+        guard let value = self.pendingVolume else {
+            self.volumeLink?.invalidate()
+            self.volumeLink = nil
+            return
+        }
+        self.pendingVolume = nil
+        if abs(value - self.lastSent) > 0.002 {
+            self.lastSent = value
+            self.setSystemVolume(value)
+        }
+    }
+
+    private func flushSystemVolume() {
+        if let value = self.pendingVolume {
+            self.pendingVolume = nil
+            self.lastSent = value
+            self.setSystemVolume(value)
+        }
+        self.volumeLink?.invalidate()
+        self.volumeLink = nil
     }
 
     private func setSystemVolume(_ value: Float) {

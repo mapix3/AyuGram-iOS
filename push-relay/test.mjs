@@ -5,7 +5,7 @@ import { accountHash, ipTag } from './stats.js';
 import { checkBadgePayments, lockOf } from './badges.js';
 import { cleanBrightness, cleanNfts, cleanNumber, cleanPatch, cleanUsernames, inspectMedia, network } from './profile.js';
 import { scanPlugin, unpackPlugin, compareVersions } from './scan.js';
-import worker, { Market, Profiles, base64urlEncode, describe, sendToBark, chatTarget, seenUpdate, alreadySeen, Presence, activityId, Stats, stashRecord } from './worker.js';
+import worker, { Market, Profiles, base64urlEncode, describe, isSilentPush, sendToBark, chatTarget, seenUpdate, alreadySeen, Presence, activityId, Stats, stashRecord } from './worker.js';
 
 const cacheStore = new Map();
 globalThis.caches = { default: {
@@ -1618,6 +1618,17 @@ async function testProfiles() {
     assert.deepEqual(designed.style.layout, { avatar: { x: 0.6, y: -0.2, s: 2.5, a: 0.5, h: false }, title: { x: 0, y: 0, s: 1, a: 1, h: true } }, 'A designer layout is clamped and untouched elements are dropped');
     assert.equal((await put('1201', { style: { layout: { header: { x: 0.1 } } } })).status, 400, 'Unknown layout elements are refused');
     assert.equal((await (await read('1201')).json()).items[0].style.layout.title.h, true, 'Everyone sees the layout');
+    const cards = await (await put('1201', { style: { layout: { channel: { x: 0.1, y: 2.0, s: 0.8 }, info: { y: -0.3 }, s3: { x: 0.2, y: 0.4, s: 1.4 } } } })).json();
+    assert.deepEqual(Object.keys(cards.style.layout).sort(), ['channel', 'info', 's3'], 'Cards and free media can be placed');
+    const sticker = await (await call('/profile/background?slot=s3', { method: 'PUT', headers: { ...auth('1201'), 'content-type': 'image/png', 'content-length': String(png(50, 50).length) }, body: png(50, 50) })).json();
+    assert.ok(sticker.stickers.s3 && sticker.stickers.s3.url.endsWith('.png'), 'Free media goes to its own slot');
+    assert.ok((await (await read('1201')).json()).items[0].stickers.s3, 'Everyone sees the free media');
+    const unstuck = await (await call('/profile/background?slot=s3', { method: 'DELETE', headers: auth('1201') })).json();
+    assert.equal(unstuck.stickers.s3, undefined, 'and it can be removed alone');
+    const bio = await (await put('1201', { bio: '  Long ' + 'x'.repeat(590) + '  ' })).json();
+    assert.equal(bio.bio.length, 595, 'A bio for AyuGram users is trimmed');
+    assert.equal((await put('1201', { bio: 'y'.repeat(601) })).status, 400, 'and limited to 600 characters');
+    assert.equal((await (await put('1201', { bio: null })).json()).bio, null, 'and can be removed');
     await put('1201', { style: { accent: 'FF00AA', plate: '101010', opacity: 0.4, list: 'media', avatar: 3, title: 0.7, blur: 0.5 } });
     const listSlot = await (await call('/profile/background?slot=list', { method: 'PUT', headers: { ...auth('1201'), 'content-type': 'image/png', 'content-length': String(png(40, 40).length) }, body: png(40, 40) })).json();
     assert.ok(listSlot.listBackground && listSlot.listBackground.url.endsWith('.png'), 'A second background goes under the plates');
@@ -1976,3 +1987,8 @@ async function testRepoBlock() {
   }
   console.log('lyrics ok');
 }
+assert.equal(isSilentPush({ loc_key: 'MESSAGE_TEXT', custom: { msg_id: '1', silent: '1' } }), true);
+assert.equal(isSilentPush({ loc_key: 'MESSAGE_TEXT', silent: 1, custom: { msg_id: '1' } }), true);
+assert.equal(isSilentPush({ loc_key: 'MESSAGE_TEXT', custom: { msg_id: '1' } }), false);
+assert.equal(isSilentPush(null), false);
+console.log('silent push ok');

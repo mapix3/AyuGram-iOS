@@ -19,7 +19,7 @@ private enum AyuVideoToggle: Equatable {
 }
 
 private enum AyuVideoPicker: Equatable {
-    case roundQuality, roundFrameRate, roundBitrate
+    case roundQuality, roundFrameRate, roundBitrate, roundDesign
 }
 
 private final class AyuVideoArguments {
@@ -109,7 +109,10 @@ private func ayuVideoBitrateTitle(_ value: Int32, locale: String) -> String {
     if value <= 0 {
         return i18n("Ayu.Video.RoundBitrateAuto", locale)
     }
-    return "\(value) " + i18n("Ayu.Video.RoundBitrateUnit", locale)
+    if value % 1000 == 0 {
+        return "\(value / 1000) " + i18n("Ayu.Video.RoundBitrateUnit", locale)
+    }
+    return String(format: "%.1f ", Double(value) / 1000.0) + i18n("Ayu.Video.RoundBitrateUnit", locale)
 }
 
 private func ayuVideoFrameRateTitle(_ value: Int32) -> String {
@@ -123,11 +126,11 @@ private func ayuVideoEntries(data: PresentationData, video: AyuGramVideoSettings
     }
     var entries: [AyuVideoEntry] = []
     entries.append(.header(id: 10, section: .round, text: s("Ayu.Video.RoundSection")))
+    entries.append(.picker(id: 15, section: .round, key: .roundDesign, symbol: "paintpalette.fill", color: AyuGramRowColor.pink, title: s("Ayu.RoundDesign.Title"), label: s("Ayu.RoundDesign.Row")))
     entries.append(.picker(id: 20, section: .round, key: .roundQuality, symbol: "circle.circle.fill", color: AyuGramRowColor.purple, title: s("Ayu.Video.RoundQuality"), label: ayuVideoQualityTitle(video.roundQualityIndex, locale: locale)))
     entries.append(.picker(id: 30, section: .round, key: .roundFrameRate, symbol: "speedometer", color: AyuGramRowColor.orange, title: s("Ayu.Video.RoundFrameRate"), label: ayuVideoFrameRateTitle(Int32(video.roundFps))))
-    entries.append(.picker(id: 32, section: .round, key: .roundBitrate, symbol: "gauge", color: AyuGramRowColor.red, title: s("Ayu.Video.RoundBitrate"), label: ayuVideoBitrateTitle(video.roundBitrateOverride == nil ? 0 : video.roundBitrateMbps, locale: locale)))
+    entries.append(.picker(id: 32, section: .round, key: .roundBitrate, symbol: "gauge", color: AyuGramRowColor.red, title: s("Ayu.Video.RoundBitrate"), label: ayuVideoBitrateTitle(video.roundBitrateOverride == nil ? 0 : video.roundBitrateKbps, locale: locale)))
     entries.append(.toggle(id: 34, section: .round, key: .roundHEVC, symbol: "cpu", color: AyuGramRowColor.indigo, title: s("Ayu.Video.RoundHEVC"), subtitle: s("Ayu.Video.RoundHEVCInfo"), value: video.roundHEVC))
-    entries.append(.toggle(id: 40, section: .round, key: .roundFromGallery, symbol: "photo.on.rectangle.angled", color: AyuGramRowColor.blue, title: s("Ayu.Video.RoundFromGallery"), subtitle: s("Ayu.Video.RoundFromGalleryInfo"), value: video.roundFromGallery))
     entries.append(.footer(id: 50, section: .round, text: s("Ayu.Video.RoundFooter")))
 
     entries.append(.header(id: 100, section: .video, text: s("Ayu.Video.VideoSection")))
@@ -165,6 +168,10 @@ public func ayuGramVideoSettingsController(context: AccountContext) -> ViewContr
             }
         }
     }, pick: { key in
+        if key == .roundDesign {
+            ayuGramPresentRoundDesign(context: context)
+            return
+        }
         let data = context.sharedContext.currentPresentationData.with { $0 }
         let locale = data.strings.baseLanguageCode
         let video = AyuGramSettings.shared.video
@@ -186,13 +193,15 @@ public func ayuGramVideoSettingsController(context: AccountContext) -> ViewContr
                 }))
             }
         case .roundBitrate:
-            let current: Int32 = video.roundBitrateOverride == nil ? 0 : video.roundBitrateMbps
+            let current: Int32 = video.roundBitrateOverride == nil ? 0 : video.roundBitrateKbps
             for value in AyuGramVideoSettings.roundBitrateChoices {
                 items.append(ActionSheetButtonItem(title: (value == current ? "✓ " : "") + ayuVideoBitrateTitle(value, locale: locale), color: .accent, action: { [weak sheet] in
                     sheet?.dismissAnimated()
-                    AyuGramSettings.shared.updateVideo { $0.roundBitrateMbps = value }
+                    AyuGramSettings.shared.updateVideo { $0.roundBitrateKbps = value }
                 }))
             }
+        case .roundDesign:
+            break
         }
         sheet.setItemGroups([
             ActionSheetItemGroup(items: items),

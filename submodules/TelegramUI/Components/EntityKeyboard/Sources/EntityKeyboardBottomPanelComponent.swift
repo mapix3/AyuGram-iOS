@@ -183,6 +183,11 @@ final class EntityKeyboardBottomPanelComponent: Component {
                                     
             super.init(frame: frame)
             
+            if AyuLegacyUI.isEnabled {
+                self.addSubview(self.backgroundView)
+                self.addSubview(self.separatorView)
+                self.edgeEffectView.isHidden = true
+            }
             self.addSubview(self.edgeEffectView)
             
             self.addSubview(self.backgroundContainer)
@@ -257,7 +262,12 @@ final class EntityKeyboardBottomPanelComponent: Component {
             if self.component?.theme !== component.theme {
                 self.separatorView.backgroundColor = component.theme.list.itemPlainSeparatorColor.withMultipliedAlpha(0.5)
                 
-                self.backgroundView.updateColor(color: component.theme.chat.inputPanel.panelBackgroundColor.withMultipliedAlpha(1.0), transition: .immediate)
+                if AyuLegacyUI.isEnabled {
+                    self.separatorView.backgroundColor = component.theme.chat.inputPanel.panelSeparatorColor
+                    self.backgroundView.updateColor(color: component.theme.chat.inputMediaPanel.backgroundColor.withAlphaComponent(1.0), transition: .immediate)
+                } else {
+                    self.backgroundView.updateColor(color: component.theme.chat.inputPanel.panelBackgroundColor.withMultipliedAlpha(1.0), transition: .immediate)
+                }
             }
             
             let intrinsicHeight: CGFloat = 34.0
@@ -516,6 +526,7 @@ final class EntityKeyboardBottomPanelComponent: Component {
             
             // Centred on the band, on the grid's axis, between the accessory buttons (iPhone Duo's side strip makes the
             // side insets differ).
+            self.liquidLensView.isHidden = panelEnvironment.contentIcons.count <= 1
             transition.setFrame(view: self.liquidLensView, frame: CGRect(origin: CGPoint(x: floor(entityKeyboardBandCenteredX(width: tabsSize.width, containerWidth: availableSize.width, leftInset: component.containerInsets.left, rightInset: component.containerInsets.right)), y: 0.0), size: tabsSize))
             self.liquidLensView.update(size: CGSize(width: tabsSize.width, height: tabsSize.height), selectionOrigin: CGPoint(x: max(0.0, min(tabsSize.width - lensSelection.width, lensSelection.x)), y: 0.0), selectionSize: CGSize(width: lensSelection.width, height: tabsSize.height), inset: 3.0, isDark: component.theme.overallDarkAppearance, isLifted: self.selectionGestureState != nil, isCollapsed: activeContentId == nil, transition: transition)
             
@@ -535,6 +546,9 @@ final class EntityKeyboardBottomPanelComponent: Component {
             transition.setFrame(view: self.tintSeparatorView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: availableSize.width, height: UIScreenPixel)))
             
             transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: availableSize.width, height: height)))
+            if AyuLegacyUI.isEnabled {
+                self.backgroundView.update(size: CGSize(width: availableSize.width, height: height), transition: transition.containedViewLayoutTransition)
+            }
             //self.backgroundView.update(size: CGSize(width: availableSize.width, height: height), transition: transition.containedViewLayoutTransition)
                         
             let edgeEffectHeight: CGFloat = 80.0

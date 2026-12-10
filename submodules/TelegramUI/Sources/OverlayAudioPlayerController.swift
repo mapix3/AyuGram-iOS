@@ -149,8 +149,18 @@ final class OverlayAudioPlayerControllerImpl: ViewController, OverlayAudioPlayer
                 guard let self else {
                     return
                 }
-                self.context.sharedContext.openSearch(filter: .music, query: artist)
-                self.dismiss()
+                let query = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !query.isEmpty else {
+                    return
+                }
+                let bindings = self.context.sharedContext.applicationBindings
+                let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+                let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+                if bindings.canOpenUrl("spotify:") {
+                    bindings.openUrl("spotify:search:\(encoded)")
+                } else {
+                    bindings.openUrl("https://open.spotify.com/search/\(encoded)")
+                }
             },
             requestAdd: { [weak self] in
                 guard let self, let navigationController = self.parentNavigationController else {

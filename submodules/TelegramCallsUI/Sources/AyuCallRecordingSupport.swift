@@ -7,15 +7,17 @@ import TelegramPresentationData
 import TelegramVoip
 import PresentationDataUtils
 
-func ayuCallRecordingAlert(sharedContext: SharedAccountContext, strings: PresentationStrings, forceTheme: PresentationTheme? = nil, start: @escaping (Bool) -> Void) -> ViewController {
+func ayuCallRecordingAlert(sharedContext: SharedAccountContext, strings: PresentationStrings, forceTheme: PresentationTheme? = nil, group: Bool = false, start: @escaping (Bool) -> Void) -> ViewController {
     let code = strings.baseLanguageCode
     let russian = code == "ru" || code == "be"
     let ukrainian = code == "uk"
     let title = ukrainian ? "Запис дзвінка" : (russian ? "Запись звонка" : "Record call")
     let text = ukrainian ? "Запис розмови без згоди співрозмовників у багатьох країнах незаконний. Попередьте їх. Сигнал на початку запису почують усі. Запис збережеться в Обраному." : (russian ? "Запись разговора без согласия собеседников во многих странах незаконна. Предупредите их. Сигнал в начале записи услышат все. Запись сохранится в Избранном." : "Recording a conversation without the other people's consent is illegal in many countries. Let them know. Everyone hears the beep at the start. The recording is saved to Saved Messages.")
+    let sceneNote = ukrainian ? " Відео з тими, хто говорить, збережеться в галерею." : (russian ? " Видео с говорящими сохранится в галерею." : " A video showing who is speaking is saved to your gallery.")
+    let fullText = group ? text + sceneNote : text
     let withBeep = ukrainian ? "Записувати із сигналом" : (russian ? "Записывать с сигналом" : "Record with a beep")
     let withoutBeep = ukrainian ? "Записувати без сигналу" : (russian ? "Записывать без сигнала" : "Record without a beep")
-    return textAlertController(sharedContext: sharedContext, forceTheme: forceTheme, title: title, text: text, actions: [
+    return textAlertController(sharedContext: sharedContext, forceTheme: forceTheme, title: title, text: fullText, actions: [
         TextAlertAction(type: .defaultAction, title: withBeep, action: {
             start(true)
         }),
@@ -35,10 +37,12 @@ func ayuCallRecordingMenuTitle(strings: PresentationStrings) -> String {
 }
 
 func ayuFinishCallRecording(context: AccountContext, peerTitle: String, languageCode code: String) {
+    let scene = AyuGroupCallScene.takeCurrent()
     AyuCallRecording.stop(completion: { url, duration in
         guard let url else {
             return
         }
+        scene?.render(audioURL: url, duration: duration)
         let formatter = DateFormatter()
         formatter.dateFormat = "dd.MM.yyyy HH:mm"
         let stamp = formatter.string(from: Date())

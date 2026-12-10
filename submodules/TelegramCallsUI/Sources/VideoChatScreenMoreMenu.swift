@@ -425,8 +425,16 @@ extension VideoChatScreenComponent.View {
                     ayuFinishCallRecording(context: context, peerTitle: peerTitle, languageCode: environment.strings.baseLanguageCode)
                     return
                 }
-                let alert = ayuCallRecordingAlert(sharedContext: context.sharedContext, strings: environment.strings, forceTheme: environment.theme, start: { beep in
+                var groupCall: PresentationGroupCall?
+                if case let .group(group) = currentCall {
+                    groupCall = group
+                }
+                let languageCode = environment.strings.baseLanguageCode
+                let alert = ayuCallRecordingAlert(sharedContext: context.sharedContext, strings: environment.strings, forceTheme: environment.theme, group: groupCall != nil, start: { beep in
                     AyuCallRecording.start(beep: beep)
+                    if let groupCall {
+                        AyuGroupCallScene.start(call: groupCall, title: peerTitle, languageCode: languageCode)
+                    }
                 })
                 environment.controller()?.present(alert, in: .window(.root))
             })))

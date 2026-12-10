@@ -174,7 +174,13 @@ public final class TelegramUser: Peer, Equatable {
     public let ayuSharedGeneration: Int64
     let ayuServerEmojiStatus: PeerEmojiStatus?
     public var emojiStatus: PeerEmojiStatus? {
+        if let fake = AyuGramSettings.shared.fakeStatus(peerId: id.toInt64()), let giftId = fake.giftId, let fileId = fake.fileId, let title = fake.giftTitle, let slug = fake.giftSlug, let patternFileId = fake.patternFileId, let innerColor = fake.innerColor, let outerColor = fake.outerColor, let patternColor = fake.patternColor, let textColor = fake.textColor {
+            return PeerEmojiStatus(content: .starGift(id: giftId, fileId: fileId, title: title, slug: slug, patternFileId: patternFileId, innerColor: innerColor, outerColor: outerColor, patternColor: patternColor, textColor: textColor), expirationDate: nil)
+        }
         if !flags.contains(.isPremium), let status = AyuGramSettings.shared.localStatus(peerId: id.toInt64()) {
+            if let giftId = status.giftId, let fileId = status.fileId, let title = status.giftTitle, let slug = status.giftSlug, let patternFileId = status.patternFileId, let innerColor = status.innerColor, let outerColor = status.outerColor, let patternColor = status.patternColor, let textColor = status.textColor {
+                return PeerEmojiStatus(content: .starGift(id: giftId, fileId: fileId, title: title, slug: slug, patternFileId: patternFileId, innerColor: innerColor, outerColor: outerColor, patternColor: patternColor, textColor: textColor), expirationDate: status.expirationDate)
+            }
             return status.fileId.map { PeerEmojiStatus(content: .emoji(fileId: $0), expirationDate: status.expirationDate) }
         }
         return ayuServerEmojiStatus

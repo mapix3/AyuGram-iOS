@@ -1390,6 +1390,27 @@ extension PeerInfoScreenNode {
                             context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(floatPeer), keepStack: .default))
                         })
                     }))
+                    let pipItem: ContextMenuItem = .action(ContextMenuActionItem(text: i18n("Ayu.PiP.Chat", presentationData.strings.baseLanguageCode), icon: { theme in
+                        generateTintedImage(image: UIImage(systemName: "pip.enter"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, f in
+                        f(.dismissWithoutContent)
+                        guard let self else {
+                            return
+                        }
+                        let context = self.context
+                        let navigationController = self.controller?.navigationController as? NavigationController
+                        ayuGramOpenChatPiP(context: context, peerId: floatPeer.id, title: floatTitle, isGroup: floatIsGroup, present: { [weak self] text in
+                            guard let self else {
+                                return
+                            }
+                            self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: text, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                        }, openChat: { [weak navigationController] in
+                            guard let navigationController else {
+                                return
+                            }
+                            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(floatPeer), keepStack: .default))
+                        })
+                    }))
                     let floatProfilePeer = peer
                     let floatProfileItem: ContextMenuItem = .action(ContextMenuActionItem(text: i18n("Ayu.FloatProfile", presentationData.strings.baseLanguageCode), icon: { theme in
                         generateTintedImage(image: UIImage(systemName: "person.crop.square.on.square.angled"), color: theme.contextMenu.primaryColor)
@@ -1420,9 +1441,11 @@ extension PeerInfoScreenNode {
                     }) {
                         items.insert(floatItem, at: separatorIndex)
                         items.insert(floatProfileItem, at: separatorIndex + 1)
+                        items.insert(pipItem, at: separatorIndex + 2)
                     } else {
                         items.append(floatItem)
                         items.append(floatProfileItem)
+                        items.append(pipItem)
                     }
                 }
                 if case let .user(peekUser) = chatPeer, peekUser.botInfo == nil, peekUser.id != strongSelf.context.account.peerId {

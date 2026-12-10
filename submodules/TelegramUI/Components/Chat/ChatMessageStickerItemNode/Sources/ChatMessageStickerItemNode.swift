@@ -69,6 +69,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
     public let contextSourceNode: ContextExtractedContentContainingNode
     private let containerNode: ContextControllerSourceNode
     public let imageNode: TransformImageNode
+    private var ayuNSFWGuard: AyuNSFWGuard?
     private var backgroundNode: WallpaperBubbleBackgroundNode?
     private var placeholderNode: StickerShimmerEffectNode
     public var textNode: TextNode?
@@ -161,6 +162,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.ayuNSFWGuard?.consider(image: image)
             if image != nil {
                 if firstTime && !strongSelf.placeholderNode.isEmpty {
                     if strongSelf.enableSynchronousImageApply {
@@ -222,6 +224,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
         self.addSubnode(self.containerNode)
         self.contextSourceNode.contentNode.addSubnode(self.placeholderNode)
         self.contextSourceNode.contentNode.addSubnode(self.imageNode)
+        self.ayuNSFWGuard = AyuNSFWGuard(target: self.imageNode, host: self.contextSourceNode.contentNode)
         self.contextSourceNode.contentNode.addSubnode(self.dateAndStatusNode)
         self.addSubnode(self.messageAccessibilityArea)
         
@@ -337,6 +340,13 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
     
     override public func setupItem(_ item: ChatMessageItem, synchronousLoad: Bool) {
         super.setupItem(item, synchronousLoad: synchronousLoad)
+        
+        if let stickerFile = item.message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile {
+            self.ayuNSFWGuard?.setKey("s\(stickerFile.fileId.namespace)_\(stickerFile.fileId.id)")
+            self.ayuNSFWGuard?.consider(image: self.imageNode.image)
+        } else {
+            self.ayuNSFWGuard?.setKey(nil)
+        }
         
         if item.message.id.namespace == Namespaces.Message.Local || item.message.id.namespace == Namespaces.Message.ScheduledLocal || item.message.id.namespace == Namespaces.Message.QuickReplyLocal {
             self.wasPending = true

@@ -68,13 +68,68 @@ private func ayuGhostMirrorsEntryId() -> ItemCacheEntryId {
     return ItemCacheEntryId(collectionId: 122, key: ValueBoxKey("ghostMirrors"))
 }
 
+private let ayuGhostMirrorIdsCache = Atomic<Set<MessageId>>(value: Set())
+
+private func ayuUpdateGhostMirrorIdsCache(_ list: AyuGhostMirrors) {
+    let ids = Set(list.entries.map(ayuGhostMirrorMessageId))
+    let _ = ayuGhostMirrorIdsCache.swap(ids)
+}
+
+public func ayuIsGhostMirrorMessage(_ id: MessageId) -> Bool {
+    guard id.namespace == Namespaces.Message.Local else {
+        return false
+    }
+    return ayuGhostMirrorIdsCache.with { $0.contains(id) }
+}
+
 private func ayuGhostMirrors(transaction: Transaction) -> AyuGhostMirrors {
-    return transaction.retrieveItemCacheEntry(id: ayuGhostMirrorsEntryId())?.get(AyuGhostMirrors.self) ?? AyuGhostMirrors(entries: [])
+    let list = transaction.retrieveItemCacheEntry(id: ayuGhostMirrorsEntryId())?.get(AyuGhostMirrors.self) ?? AyuGhostMirrors(entries: [])
+    ayuUpdateGhostMirrorIdsCache(list)
+    return list
 }
 
 private func ayuStoreGhostMirrors(transaction: Transaction, _ list: AyuGhostMirrors) {
     if let entry = CodableEntry(list) {
         transaction.putItemCacheEntry(id: ayuGhostMirrorsEntryId(), entry: entry)
+    }
+    ayuUpdateGhostMirrorIdsCache(list)
+}
+
+public enum AyuGhostSendNowResult {
+    case sent
+    case notReady
+    case notFound
+}
+
+func _internal_ayuSendGhostMirrorNow(postbox: Postbox, messageId: MessageId) -> Signal<AyuGhostSendNowResult, NoError> {
+    return postbox.transaction { transaction -> AyuGhostSendNowResult in
+        let list = ayuGhostMirrors(transaction: transaction)
+        guard let mirror = list.entries.first(where: { ayuGhostMirrorMessageId($0) == messageId }) else {
+            return .notFound
+        }
+        var cloudId: MessageId?
+        var hasLocal = false
+        transaction.withAllMessages(peerId: messageId.peerId, namespace: Namespaces.Message.ScheduledCloud, { message in
+            if abs(message.timestamp - mirror.scheduleTime) <= 2 && message.text == mirror.text {
+                cloudId = message.id
+                return false
+            }
+            return true
+        })
+        if cloudId == nil {
+            transaction.withAllMessages(peerId: messageId.peerId, namespace: Namespaces.Message.ScheduledLocal, { message in
+                if abs(message.timestamp - mirror.scheduleTime) <= 2 && message.text == mirror.text {
+                    hasLocal = true
+                    return false
+                }
+                return true
+            })
+        }
+        guard let cloudId else {
+            return hasLocal ? .notReady : .notFound
+        }
+        transaction.setPendingMessageAction(type: .sendScheduledMessageImmediately, id: cloudId, action: SendScheduledMessageImmediatelyAction())
+        return .sent
     }
 }
 

@@ -504,7 +504,7 @@ final class TabBarControllerNode: ASDisplayNode {
             } else {
                 centeredX = floor((params.layout.size.width - tabBarSize.width) * 0.5)
             }
-            tabBarFrame = CGRect(origin: CGPoint(x: centeredX, y: params.layout.size.height - (self.tabBarHidden ? 0.0 : (tabBarSize.height + tabBarBottomInset))), size: tabBarSize)
+            tabBarFrame = CGRect(origin: CGPoint(x: centeredX, y: params.layout.size.height - (self.tabBarHidden ? 0.0 : (tabBarSize.height + tabBarBottomInset + (keyboardBottomInset > 0.0 ? 0.0 : CGFloat(AyuGramTabBarLayout.lift))))), size: tabBarSize)
         }
         
         if let tabBarComponentView = self.tabBarView.view {

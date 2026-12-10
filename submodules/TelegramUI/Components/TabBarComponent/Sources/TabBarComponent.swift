@@ -423,7 +423,7 @@ public final class TabBarComponent: Component {
         fileprivate var accessibilityLabel: String? {
             switch self.content {
             case let .tabBarItem(tabBarItem):
-                return tabBarItem.accessibilityLabel ?? tabBarItem.title
+                return tabBarItem.accessibilityLabel ?? AyuGramTabBarLayout.customTitle(for: tabBarItem) ?? tabBarItem.title
             case let .customItem(customItem):
                 return customItem.title
             }
@@ -502,6 +502,7 @@ public final class TabBarComponent: Component {
     /// A horizontal regular bar takes iOS 27's portrait tab bar layout (`tabBarSystemItemsLayout`); without it, its
     /// items share the available width (`tabBarItemsLayout`), as where iOS would switch to its wide bar.
     public let usesSystemLayout: Bool
+    public let ayuRevision: Int
 
     public init(
         theme: PresentationTheme,
@@ -527,9 +528,13 @@ public final class TabBarComponent: Component {
         self.axis = axis
         self.isCompact = isCompact
         self.usesSystemLayout = usesSystemLayout
+        self.ayuRevision = AyuGramTabBarLayout.revision
     }
     
     public static func ==(lhs: TabBarComponent, rhs: TabBarComponent) -> Bool {
+        if lhs.ayuRevision != rhs.ayuRevision {
+            return false
+        }
         if lhs.theme !== rhs.theme {
             return false
         }
@@ -934,6 +939,8 @@ public final class TabBarComponent: Component {
             } else {
                 barHeight = (SGSimpleSettings.shared.showTabNames ? 56.0 : 40.0) + innerInset * 2.0
             }
+            let ayuExtraHeight: CGFloat = (component.axis == .horizontal && !component.isCompact) ? CGFloat(AyuGramTabBarLayout.heightOffset) : 0.0
+            let ayuBarHeight = barHeight + ayuExtraHeight
 
             // Each item's title width at the unselected font, as `-[_UITabButton sizeThatFits:]` measures it.
             var titleWidths: [CGFloat] = []
@@ -970,13 +977,17 @@ public final class TabBarComponent: Component {
 
             var availableLength: CGFloat = availableSize.width
             if search != nil {
-                availableLength -= barHeight + 8.0
+                availableLength -= ayuBarHeight + 8.0
             }
-            let itemsLayout: TabBarItemsLayout
+            var itemsLayout: TabBarItemsLayout
             if isSystemLayout {
-                itemsLayout = tabBarSystemItemsLayout(fittedItemWidths: titleWidths, availableLength: availableLength, hasAccessory: search != nil)
+                itemsLayout = tabBarSystemItemsLayout(fittedItemWidths: titleWidths, availableLength: availableLength, hasAccessory: search != nil || SGSimpleSettings.shared.wideTabBar)
             } else {
                 itemsLayout = tabBarItemsLayout(axis: component.axis, isCompact: component.isCompact, unboundItemWidths: titleWidths.map { $0 + 10.0 * 2.0 }, availableLength: availableLength)
+            }
+            if ayuExtraHeight > 0.0 {
+                let shift = floor(ayuExtraHeight * 0.5)
+                itemsLayout = TabBarItemsLayout(size: CGSize(width: itemsLayout.size.width, height: itemsLayout.size.height + ayuExtraHeight), itemFrames: itemsLayout.itemFrames.map { $0.offsetBy(dx: 0.0, dy: shift) })
             }
             let tabsSize = itemsLayout.size
 
@@ -1141,8 +1152,8 @@ public final class TabBarComponent: Component {
                     searchSize = CGSize(width: availableSize.width, height: 48.0)
                     searchFrame = CGRect(origin: CGPoint(x: 0.0, y: size.height - searchSize.height), size: searchSize)
                 } else {
-                    searchSize = CGSize(width: barHeight, height: barHeight)
-                    size.width += barHeight + 8.0
+                    searchSize = CGSize(width: ayuBarHeight, height: ayuBarHeight)
+                    size.width += ayuBarHeight + 8.0
                     searchFrame = CGRect(origin: CGPoint(x: tabBarSearchButtonOrigin(tabsLength: tabsSize.width, availableLength: availableSize.width, buttonLength: searchSize.width, isCompact: component.isCompact && component.axis == .horizontal), y: 0.0), size: searchSize)
                 }
 
@@ -1212,6 +1223,7 @@ private final class ItemComponent: Component {
     let isSystemLayout: Bool
     /// Measures the title alone: its width at the unselected font is the item's size.
     let isUnconstrained: Bool
+    let ayuRevision: Int = AyuGramTabBarLayout.revision
     
     init(item: TabBarComponent.Item, theme: PresentationTheme, isSearchActive: Bool, showsTitle: Bool, isSelected: Bool, tintSelectedItem: Bool, isSystemLayout: Bool, isUnconstrained: Bool) {
         self.item = item
@@ -1247,6 +1259,9 @@ private final class ItemComponent: Component {
             return false
         }
         if lhs.isUnconstrained != rhs.isUnconstrained {
+            return false
+        }
+        if lhs.ayuRevision != rhs.ayuRevision {
             return false
         }
         return true
@@ -1387,7 +1402,7 @@ private final class ItemComponent: Component {
 
             switch component.item.content {
             case let .tabBarItem(tabBarItem):
-                title = tabBarItem.title ?? " "
+                title = AyuGramTabBarLayout.customTitle(for: tabBarItem) ?? tabBarItem.title ?? " "
                 badgeValue = tabBarItem.badgeValue
 
                 if let animationName = tabBarItem.animationName {

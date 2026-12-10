@@ -21,7 +21,7 @@ import SGStrings
 import AyuGramProfileExtras
 
 private enum AyuProfileExtrasSection: Int32 {
-    case intro, verify, nfts, number, usernames, bubbles, background, brightness, style, opacity, listBackground, blur, avatarSize, titleSize, danger
+    case intro, verify, nfts, nftActions, number, bio, usernames, bubbles, nowPlaying, background, brightness, style, opacity, listBackground, blur, avatarSize, titleSize, danger
 }
 
 private enum AyuProfileExtrasEntry: ItemListNodeEntry {
@@ -35,6 +35,7 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
     case action(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, symbol: String, title: String, enabled: Bool)
     case destructive(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, title: String, enabled: Bool)
     case nft(id: Int, sortIndex: Int, index: Int, title: String, label: String, color: UInt32, isReordering: Bool, enabled: Bool)
+    case nftGrid(id: Int, cells: [AyuGramNftGridCell], enabled: Bool)
     case username(id: Int, index: Int, title: String, enabled: Bool)
     case slider(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasSlider, value: Int32, enabled: Bool)
     case choice(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, symbol: String, title: String, selected: Bool, enabled: Bool)
@@ -56,7 +57,7 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
             return section.rawValue
         case let .destructive(_, section, _, _, _):
             return section.rawValue
-        case .nft:
+        case .nft, .nftGrid:
             return AyuProfileExtrasSection.nfts.rawValue
         case .username:
             return AyuProfileExtrasSection.usernames.rawValue
@@ -82,6 +83,8 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
         case let .destructive(id, _, _, _, _):
             return id
         case let .nft(id, _, _, _, _, _, _, _):
+            return id
+        case let .nftGrid(id, _, _):
             return id
         case let .username(id, _, _, _):
             return id
@@ -142,6 +145,10 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
             return AyuGramFakeNftRowItem(presentationData: presentationData, title: title, subtitle: label, color: color == 0 ? AyuGramRowColor.purple : UIColor(rgb: color), symbol: "gift.fill", isReordering: isReordering, enabled: enabled, sectionId: self.section, action: {
                 arguments.openNft(index)
             })
+        case let .nftGrid(_, cells, enabled):
+            return AyuGramNftGridItem(context: arguments.context, presentationData: presentationData, cells: cells, enabled: enabled, sectionId: self.section, action: { index in
+                arguments.openNft(index)
+            })
         case let .username(_, index, title, enabled):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("at", color: AyuGramRowColor.teal), title: title, enabled: enabled, label: "", sectionId: self.section, style: .blocks, action: {
                 if enabled {
@@ -174,6 +181,7 @@ private enum AyuProfileExtrasToggle: Equatable {
     case bubbles
     case showBubbles
     case hideReal
+    case nowPlaying
 }
 
 private enum AyuProfileExtrasAction: Equatable {
@@ -186,11 +194,14 @@ private enum AyuProfileExtrasAction: Equatable {
     case reorder
     case addUsername
     case number
+    case ayuBio
+    case telegramBio
     case deleteAll
     case chooseAccent
     case choosePlate
     case listNone
     case listExtend
+    case listAmbient
     case listMedia
     case chooseListPhoto
     case chooseListVideo
@@ -207,6 +218,7 @@ private enum AyuProfileExtrasSlider: Equatable {
 }
 
 private final class AyuProfileExtrasArguments {
+    let context: AccountContext
     let toggle: (AyuProfileExtrasToggle, Bool) -> Void
     let updateBrightness: (Int32) -> Void
     let perform: (AyuProfileExtrasAction) -> Void
@@ -214,7 +226,8 @@ private final class AyuProfileExtrasArguments {
     let openUsername: (Int) -> Void
     let updateSlider: (AyuProfileExtrasSlider, Int32) -> Void
 
-    init(toggle: @escaping (AyuProfileExtrasToggle, Bool) -> Void, updateBrightness: @escaping (Int32) -> Void, perform: @escaping (AyuProfileExtrasAction) -> Void, openNft: @escaping (Int) -> Void, openUsername: @escaping (Int) -> Void, updateSlider: @escaping (AyuProfileExtrasSlider, Int32) -> Void) {
+    init(context: AccountContext, toggle: @escaping (AyuProfileExtrasToggle, Bool) -> Void, updateBrightness: @escaping (Int32) -> Void, perform: @escaping (AyuProfileExtrasAction) -> Void, openNft: @escaping (Int) -> Void, openUsername: @escaping (Int) -> Void, updateSlider: @escaping (AyuProfileExtrasSlider, Int32) -> Void) {
+        self.context = context
         self.toggle = toggle
         self.updateSlider = updateSlider
         self.updateBrightness = updateBrightness
@@ -248,6 +261,8 @@ private final class AyuProfileExtrasModel {
     var resolving = Set<String>()
     var reordering = false
     var numberBusy = false
+    var bioBusy = false
+    var telegramBio: String?
     private var nftIds: [String: Int] = [:]
     private var nextNftId = 0
 
@@ -335,6 +350,14 @@ private final class AyuProfileExtrasModel {
     }
 }
 
+private func ayuProfileBioPreview(_ text: String) -> String {
+    let line = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    if line.count > 40 {
+        return String(line.prefix(40)) + "…"
+    }
+    return line
+}
+
 private final class AyuProfileExtrasHolder {
     let disposables: DisposableSet
     let picker = AyuProfileMediaPicker()
@@ -356,7 +379,7 @@ private final class AyuProfileExtrasHolder {
     }
 }
 
-private final class AyuProfileMediaPicker: NSObject, PHPickerViewControllerDelegate {
+final class AyuProfileMediaPicker: NSObject, PHPickerViewControllerDelegate {
     weak var controller: UIViewController?
     var completion: ((URL?, Bool) -> Void)?
     private var pickingVideo = false
@@ -462,7 +485,7 @@ private final class AyuProfileMediaPicker: NSObject, PHPickerViewControllerDeleg
     }
 }
 
-private struct AyuPreparedProfileMedia {
+struct AyuPreparedProfileMedia {
     let url: URL
     let mime: String
     let width: Int
@@ -470,7 +493,7 @@ private struct AyuPreparedProfileMedia {
     let isVideo: Bool
 }
 
-private func ayuPrepareProfilePhoto(_ url: URL, maxBytes: Int) -> AyuPreparedProfileMedia? {
+func ayuPrepareProfilePhoto(_ url: URL, maxBytes: Int) -> AyuPreparedProfileMedia? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
         return nil
     }
@@ -501,7 +524,7 @@ private func ayuPrepareProfilePhoto(_ url: URL, maxBytes: Int) -> AyuPreparedPro
     return nil
 }
 
-private final class AyuProfileVideoExporter {
+final class AyuProfileVideoExporter {
     private let source: URL
     private let maxSeconds: Double
     private let maxBytes: Int
@@ -652,11 +675,12 @@ private final class AyuProfileVideoExporter {
         for value in [self.frameRate, min(self.frameRate, 60), min(self.frameRate, 30)] where !rates.contains(value) {
             rates.append(value)
         }
-        for side in [2560.0, 1920.0, 1280.0, 960.0, 720.0] as [CGFloat] {
-            let scale = min(1.0, side / longest)
-            let pixels = Double(self.naturalSize.width * scale) * Double(self.naturalSize.height * scale)
-            for fps in rates {
-                if Double(bitrate) / (pixels * Double(fps)) >= 0.045 {
+        for fps in rates {
+            let threshold = fps > 30 ? 0.03 : 0.045
+            for side in [2560.0, 1920.0, 1280.0, 960.0, 720.0] as [CGFloat] where fps <= 60 || side >= 1280.0 {
+                let scale = min(1.0, side / longest)
+                let pixels = Double(self.naturalSize.width * scale) * Double(self.naturalSize.height * scale)
+                if Double(bitrate) / (pixels * Double(fps)) >= threshold {
                     return (scale, fps, bitrate)
                 }
             }
@@ -902,31 +926,44 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
     }
 
     let reordering = model.reordering && model.nfts.count > 1
-    entries.append(.header(id: 100, section: .nfts, text: s("Ayu.ProfileExtras.NftsSection") + " · \(model.nfts.count)/\(model.limits.nfts)"))
-    if !reordering {
-        entries.append(.action(id: 101, section: .nfts, key: .addNft, symbol: "plus.circle.fill", title: s("Ayu.ProfileExtras.AddNft"), enabled: editable && model.nfts.count < model.limits.nfts))
+    entries.append(.header(id: 100, section: model.nfts.isEmpty ? .nftActions : .nfts, text: s("Ayu.ProfileExtras.NftsSection") + " · \(model.nfts.count)/\(model.limits.nfts)"))
+    if reordering {
+        for (index, nft) in model.nfts.enumerated() {
+            var title = nft.title
+            var gift: StarGift.UniqueGift?
+            if let slug = nft.slug, let resolved = model.gifts[slug.lowercased()] {
+                title = "\(resolved.title) #\(resolved.number)"
+                gift = resolved
+            }
+            var marks: [String] = []
+            if let slug = nft.slug, slug.lowercased() == model.statusSlug?.lowercased() {
+                marks.append(s("Ayu.ProfileExtras.Status"))
+            }
+            if nft.pinned {
+                marks.append(s("Ayu.ProfileExtras.Pinned"))
+            }
+            entries.append(.nft(id: 100000 + model.nftStableId(nft), sortIndex: 200 + index, index: index, title: title, label: marks.joined(separator: " · "), color: ayuProfileNftColor(gift), isReordering: true, enabled: editable))
+        }
+    } else if !model.nfts.isEmpty {
+        let cells = model.nfts.map { nft -> AyuGramNftGridCell in
+            let isStatus = nft.slug.map { $0.lowercased() == model.statusSlug?.lowercased() } ?? false
+            let badge: String? = isStatus ? s("Ayu.ProfileExtras.Status") : nil
+            let id = "n\(model.nftStableId(nft))"
+            if let slug = nft.slug, let gift = model.gifts[slug.lowercased()] {
+                return AyuGramNftGridCell(id: id, content: .unique(gift, button: nil), isPinned: nft.pinned, badge: badge)
+            }
+            return AyuGramNftGridCell(id: id, content: .placeholder(nft.title), isPinned: nft.pinned, badge: badge)
+        }
+        entries.append(.nftGrid(id: 102, cells: cells, enabled: editable))
     }
-    for (index, nft) in model.nfts.enumerated() {
-        var title = nft.title
-        var gift: StarGift.UniqueGift?
-        if let slug = nft.slug, let resolved = model.gifts[slug.lowercased()] {
-            title = "\(resolved.title) #\(resolved.number)"
-            gift = resolved
-        }
-        var marks: [String] = []
-        if let slug = nft.slug, slug.lowercased() == model.statusSlug?.lowercased() {
-            marks.append(s("Ayu.ProfileExtras.Status"))
-        }
-        if nft.pinned {
-            marks.append(s("Ayu.ProfileExtras.Pinned"))
-        }
-        entries.append(.nft(id: 100000 + model.nftStableId(nft), sortIndex: 200 + index, index: index, title: title, label: marks.joined(separator: " · "), color: ayuProfileNftColor(gift), isReordering: reordering, enabled: editable))
+    if !reordering {
+        entries.append(.action(id: 270, section: .nftActions, key: .addNft, symbol: "plus.circle.fill", title: s("Ayu.ProfileExtras.AddNft"), enabled: editable && model.nfts.count < model.limits.nfts))
     }
     if model.nfts.count > 1 {
-        entries.append(.action(id: 280, section: .nfts, key: .reorder, symbol: reordering ? "checkmark.circle.fill" : "arrow.up.arrow.down", title: s(reordering ? "Ayu.ProfileExtras.ReorderDone" : "Ayu.ProfileExtras.Reorder"), enabled: editable))
+        entries.append(.action(id: 280, section: .nftActions, key: .reorder, symbol: reordering ? "checkmark.circle.fill" : "arrow.up.arrow.down", title: s(reordering ? "Ayu.ProfileExtras.ReorderDone" : "Ayu.ProfileExtras.Reorder"), enabled: editable))
     }
-    entries.append(.toggle(id: 290, section: .nfts, key: .hideReal, symbol: "eye.slash.fill", title: s("Ayu.ProfileExtras.HideReal"), value: model.hideReal, enabled: editable))
-    entries.append(.footer(id: 300, section: .nfts, text: reordering ? s("Ayu.ProfileExtras.ReorderInfo") : s("Ayu.ProfileExtras.NftsInfo") + "\n" + s("Ayu.ProfileExtras.HideRealInfo")))
+    entries.append(.toggle(id: 290, section: .nftActions, key: .hideReal, symbol: "eye.slash.fill", title: s("Ayu.ProfileExtras.HideReal"), value: model.hideReal, enabled: editable))
+    entries.append(.footer(id: 300, section: .nftActions, text: reordering ? s("Ayu.ProfileExtras.ReorderInfo") : s("Ayu.ProfileExtras.NftsInfo") + "\n" + s("Ayu.ProfileExtras.HideRealInfo")))
 
     entries.append(.header(id: 310, section: .number, text: s("Ayu.ProfileExtras.NumberSection")))
     if model.numberBusy {
@@ -938,6 +975,11 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
     }
     entries.append(.footer(id: 312, section: .number, text: model.dirty ? s("Ayu.ProfileExtras.NumberSaveFirst") : s("Ayu.ProfileExtras.NumberInfo")))
 
+    entries.append(.header(id: 380, section: .bio, text: s("Ayu.ProfileExtras.BioSection")))
+    let ayuBio = model.saved?.bio
+    entries.append(.action(id: 381, section: .bio, key: .ayuBio, symbol: "text.bubble.fill", title: ayuBio.map { ayuProfileBioPreview($0) } ?? s("Ayu.ProfileExtras.AyuBio"), enabled: editable && !model.bioBusy))
+    entries.append(.action(id: 382, section: .bio, key: .telegramBio, symbol: "paperplane.fill", title: model.telegramBio.map { ayuProfileBioPreview($0) } ?? s("Ayu.ProfileExtras.TelegramBio"), enabled: !model.bioBusy))
+    entries.append(.footer(id: 383, section: .bio, text: s("Ayu.ProfileExtras.BioInfo")))
     entries.append(.header(id: 400, section: .usernames, text: s("Ayu.ProfileExtras.UsernamesSection") + " · \(model.usernames.count)/\(model.limits.usernames)"))
     entries.append(.action(id: 401, section: .usernames, key: .addUsername, symbol: "plus.circle.fill", title: s("Ayu.ProfileExtras.AddUsername"), enabled: editable && model.usernames.count < model.limits.usernames))
     for (index, name) in model.usernames.enumerated() {
@@ -952,6 +994,9 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
     }
     entries.append(.toggle(id: 612, section: .bubbles, key: .showBubbles, symbol: "eye.fill", title: s("Ayu.ProfileExtras.ShowBubbles"), value: AyuGramProfileRelay.bubblesEnabled, enabled: true))
     entries.append(.footer(id: 613, section: .bubbles, text: fullEditing ? s("Ayu.ProfileExtras.BubblesInfo") : s("Ayu.ProfileExtras.BubblesInfoStandard")))
+    entries.append(.header(id: 615, section: .nowPlaying, text: s("Ayu.ProfileExtras.NowPlayingSection")))
+    entries.append(.toggle(id: 616, section: .nowPlaying, key: .nowPlaying, symbol: "music.note", title: s("Ayu.ProfileExtras.NowPlaying"), value: AyuGramSettings.shared.extra.profileNowPlaying, enabled: true))
+    entries.append(.footer(id: 617, section: .nowPlaying, text: s("Ayu.ProfileExtras.NowPlayingInfo")))
 
     if fullEditing {
         entries.append(.header(id: 620, section: .background, text: s("Ayu.ProfileExtras.BackgroundSection")))
@@ -992,18 +1037,19 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
         entries.append(.header(id: 650, section: .listBackground, text: s("Ayu.ProfileStyle.ListSection")))
         entries.append(.choice(id: 651, section: .listBackground, key: .listNone, symbol: "rectangle.slash", title: s("Ayu.ProfileStyle.ListNone"), selected: style.list == .none, enabled: editable))
         entries.append(.choice(id: 652, section: .listBackground, key: .listExtend, symbol: "arrow.up.and.down.square.fill", title: s("Ayu.ProfileStyle.ListExtend"), selected: style.list == .extend, enabled: editable && model.saved?.background != nil))
-        entries.append(.choice(id: 653, section: .listBackground, key: .listMedia, symbol: "photo.stack.fill", title: s("Ayu.ProfileStyle.ListMedia"), selected: style.list == .media, enabled: editable))
+        entries.append(.choice(id: 653, section: .listBackground, key: .listAmbient, symbol: "light.max", title: s("Ayu.ProfileStyle.ListAmbient"), selected: style.list == .ambient, enabled: editable && model.saved?.background != nil))
+        entries.append(.choice(id: 654, section: .listBackground, key: .listMedia, symbol: "photo.stack.fill", title: s("Ayu.ProfileStyle.ListMedia"), selected: style.list == .media, enabled: editable))
         if style.list == .media {
             if let listBackground = model.saved?.listBackground, model.mediaStatus == nil {
-                entries.append(.status(id: 654, section: .listBackground, symbol: listBackground.isVideo ? "video.fill" : "photo.fill", title: s("Ayu.ProfileStyle.ListCurrent"), label: s(listBackground.isVideo ? "Ayu.ProfileExtras.Video" : "Ayu.ProfileExtras.Photo")))
+                entries.append(.status(id: 655, section: .listBackground, symbol: listBackground.isVideo ? "video.fill" : "photo.fill", title: s("Ayu.ProfileStyle.ListCurrent"), label: s(listBackground.isVideo ? "Ayu.ProfileExtras.Video" : "Ayu.ProfileExtras.Photo")))
             }
-            entries.append(.action(id: 655, section: .listBackground, key: .chooseListPhoto, symbol: "photo.on.rectangle", title: s("Ayu.ProfileExtras.ChoosePhoto"), enabled: editable))
-            entries.append(.action(id: 656, section: .listBackground, key: .chooseListVideo, symbol: "video.badge.plus", title: s("Ayu.ProfileExtras.ChooseVideo"), enabled: editable))
+            entries.append(.action(id: 656, section: .listBackground, key: .chooseListPhoto, symbol: "photo.on.rectangle", title: s("Ayu.ProfileExtras.ChoosePhoto"), enabled: editable))
+            entries.append(.action(id: 657, section: .listBackground, key: .chooseListVideo, symbol: "video.badge.plus", title: s("Ayu.ProfileExtras.ChooseVideo"), enabled: editable))
         }
         if model.saved?.listBackground != nil {
-            entries.append(.destructive(id: 657, section: .listBackground, key: .removeListBackground, title: s("Ayu.ProfileStyle.ListRemove"), enabled: editable))
+            entries.append(.destructive(id: 658, section: .listBackground, key: .removeListBackground, title: s("Ayu.ProfileStyle.ListRemove"), enabled: editable))
         }
-        entries.append(.footer(id: 658, section: .listBackground, text: s("Ayu.ProfileStyle.ListInfo")))
+        entries.append(.footer(id: 659, section: .listBackground, text: s("Ayu.ProfileStyle.ListInfo")))
         if style.list != .none {
             entries.append(.header(id: 660, section: .blur, text: s("Ayu.ProfileStyle.Blur") + " · \(Int((style.blur * 100.0).rounded()))%"))
             entries.append(.slider(id: 661, section: .blur, key: .blur, value: Int32((style.blur * 100.0).rounded()), enabled: editable))
@@ -1040,7 +1086,6 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
     }
     var presentControllerImpl: ((ViewController) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
-    var popToSelfImpl: (() -> Void)?
 
     func locale() -> String {
         return context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
@@ -1117,6 +1162,16 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
             }))
         }
     }
+
+    disposables.add((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AboutText(id: context.account.peerId))
+    |> deliverOnMainQueue).start(next: { about in
+        let value = about.knownValue.flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        if model.bioBusy || model.telegramBio == value {
+            return
+        }
+        model.telegramBio = value
+        changed()
+    }))
 
     func load() {
         model.loadError = nil
@@ -1339,6 +1394,82 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         })
     }
 
+    func bioToast(_ text: String) {
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        presentControllerImpl?(UndoOverlayController(presentationData: data, content: .succeed(text: text, timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }))
+    }
+
+    func applyAyuBio(_ value: String?) {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed == (model.saved?.bio ?? "") {
+            return
+        }
+        if trimmed.count > AyuGramProfileEntry.bioLimit {
+            showText(i18n("Ayu.ProfileExtras.BioTooLong", locale(), "\(AyuGramProfileEntry.bioLimit)"))
+            return
+        }
+        guard !model.bioBusy, !model.busy else {
+            return
+        }
+        model.bioBusy = true
+        changed()
+        AyuGramProfileRelay.shared.updateOwn(accountId: accountId, patch: AyuGramProfilePatch(bio: trimmed.isEmpty ? .clear : .set(trimmed)), completion: { result in
+            model.bioBusy = false
+            switch result {
+            case let .success(own):
+                model.apply(own, keepDraft: true)
+                bioToast(i18n(trimmed.isEmpty ? "Ayu.ProfileExtras.BioCleared" : "Ayu.ProfileExtras.BioSaved", locale()))
+            case let .failure(error):
+                handleFailure(error)
+            }
+            changed()
+        })
+    }
+
+    func applyTelegramBio(_ value: String?) {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed == (model.telegramBio ?? "") {
+            return
+        }
+        let limit = Int(context.userLimits.maxAboutLength)
+        if trimmed.count > limit {
+            showText(i18n("Ayu.ProfileExtras.BioTooLong", locale(), "\(limit)"))
+            return
+        }
+        guard !model.bioBusy else {
+            return
+        }
+        model.bioBusy = true
+        changed()
+        disposables.add((context.engine.accountData.updateAbout(about: trimmed.isEmpty ? nil : trimmed)
+        |> deliverOnMainQueue).start(error: { _ in
+            model.bioBusy = false
+            showText(i18n("Ayu.ProfileExtras.BioFailed", locale()))
+            changed()
+        }, completed: {
+            model.bioBusy = false
+            model.telegramBio = trimmed.isEmpty ? nil : trimmed
+            bioToast(i18n(trimmed.isEmpty ? "Ayu.ProfileExtras.BioCleared" : "Ayu.ProfileExtras.BioSaved", locale()))
+            changed()
+        }))
+    }
+
+    func askAyuBio() {
+        presentControllerImpl?(promptController(context: context, text: i18n("Ayu.ProfileExtras.AyuBio", locale()), subtitle: i18n("Ayu.ProfileExtras.AyuBioPrompt", locale()), value: model.saved?.bio ?? "", placeholder: i18n("Ayu.ProfileExtras.BioPlaceholder", locale()), characterLimit: AyuGramProfileEntry.bioLimit, displayCharacterLimit: true, apply: { value in
+            if let value {
+                applyAyuBio(value)
+            }
+        }))
+    }
+
+    func askTelegramBio() {
+        presentControllerImpl?(promptController(context: context, text: i18n("Ayu.ProfileExtras.TelegramBio", locale()), subtitle: i18n("Ayu.ProfileExtras.TelegramBioPrompt", locale()), value: model.telegramBio ?? "", placeholder: i18n("Ayu.ProfileExtras.BioPlaceholder", locale()), characterLimit: Int(context.userLimits.maxAboutLength), displayCharacterLimit: true, apply: { value in
+            if let value {
+                applyTelegramBio(value)
+            }
+        }))
+    }
+
     func setNumber(_ value: String) {
         guard let number = AyuGramProfileEntry.normalizeNumber(value) else {
             showError(.badNumber)
@@ -1430,7 +1561,7 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         presentControllerImpl?(sheet)
     }
 
-    let arguments = AyuProfileExtrasArguments(toggle: { key, value in
+    let arguments = AyuProfileExtrasArguments(context: context, toggle: { key, value in
         switch key {
         case .bubbles:
             if AyuGramVariant.isCustom {
@@ -1440,6 +1571,9 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
             AyuGramProfileRelay.bubblesEnabled = value
         case .hideReal:
             model.hideReal = value
+        case .nowPlaying:
+            AyuGramSettings.shared.updateExtra { $0.profileNowPlaying = value }
+            NotificationCenter.default.post(name: Notification.Name("AyuGram.ProfileNowPlaying.didChange"), object: nil)
         }
         changed()
     }, updateBrightness: { value in
@@ -1478,6 +1612,9 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
             changed()
         case .listExtend:
             model.style.list = .extend
+            changed()
+        case .listAmbient:
+            model.style.list = .ambient
             changed()
         case .listMedia:
             model.style.list = .media
@@ -1538,14 +1675,23 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
                 showText(i18n("Ayu.ProfileExtras.Error.NftLimit", locale, "\(model.limits.nfts)"))
                 return
             }
-            pushControllerImpl?(ayuGramNftSearchController(context: context, onPick: { gift in
-                if addGift(gift) {
-                    popToSelfImpl?()
-                }
+            pushControllerImpl?(ayuGramNftSearchController(context: context, isAdded: { slug in
+                return model.nfts.contains(where: { $0.slug?.lowercased() == slug.lowercased() })
+            }, onPick: { gift in
+                return addGift(gift)
+            }, onRemove: { gift in
+                let slug = gift.slug.lowercased()
+                model.nfts.removeAll(where: { $0.slug?.lowercased() == slug })
+                model.dropStatusIfMissing()
+                changed()
             }))
         case .reorder:
             model.reordering = !model.reordering
             changed()
+        case .ayuBio:
+            askAyuBio()
+        case .telegramBio:
+            askTelegramBio()
         case .number:
             if model.dirty {
                 showText(i18n("Ayu.ProfileExtras.NumberSaveFirst", locale))
@@ -1624,7 +1770,7 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         if let previewGift {
             items.append(ActionSheetButtonItem(title: i18n("Ayu.ProfileExtras.Preview", locale), color: .accent, action: { [weak sheet] in
                 sheet?.dismissAnimated()
-                pushControllerImpl?(ayuGramFakeNftViewScreen(context: context, gift: previewGift))
+                pushControllerImpl?(ayuGramFakeNftViewScreen(context: context, gift: previewGift, ownerPeerId: context.account.peerId))
             }))
         }
         items.append(ActionSheetButtonItem(title: i18n(nft.pinned ? "Ayu.ProfileExtras.Unpin" : "Ayu.ProfileExtras.Pin", locale), color: .accent, action: { [weak sheet] in
@@ -1788,12 +1934,6 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
     }
     pushControllerImpl = { [weak controller] next in
         (controller?.navigationController as? NavigationController)?.pushViewController(next)
-    }
-    popToSelfImpl = { [weak controller] in
-        guard let controller, let navigationController = controller.navigationController as? NavigationController else {
-            return
-        }
-        let _ = navigationController.popToViewController(controller, animated: true)
     }
     controller.setReorderEntry({ (fromIndex: Int, toIndex: Int, entries: [AyuProfileExtrasEntry]) -> Signal<Bool, NoError> in
         guard fromIndex >= 0, fromIndex < entries.count, case let .nft(_, _, fromNft, _, _, _, _, _) = entries[fromIndex] else {

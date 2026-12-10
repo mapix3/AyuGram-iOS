@@ -149,7 +149,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
     }
 
     public static func hasPremium(context: AccountContext, chatPeerId: EnginePeer.Id?, premiumIfSavedMessages: Bool) -> Signal<Bool, NoError> {
-        if premiumIfSavedMessages, AyuGramSettings.shared.client.localPremium {
+        if AyuGramSettings.shared.client.localPremium {
             return .single(true)
         }
         let hasPremium: Signal<Bool, NoError>

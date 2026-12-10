@@ -1008,42 +1008,40 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 })
             })))
         }
+        if messages.count == 1, ayuIsGhostMirrorMessage(message.id) {
+            actions.insert(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_SendNow, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.default)
+                let mirrorId = message.id
+                let _ = (context.engine.messages.ayuSendGhostMirrorNow(messageId: mirrorId)
+                |> deliverOnMainQueue).startStandalone(next: { result in
+                    if case .notReady = result {
+                        Queue.mainQueue().after(1.5) {
+                            let _ = context.engine.messages.ayuSendGhostMirrorNow(messageId: mirrorId).startStandalone()
+                        }
+                    }
+                })
+            })), at: 0)
+        }
         if messages.count == 1, message.flags.contains(.Incoming), message.id.namespace == Namespaces.Message.Cloud {
             actions.append(.action(ContextMenuActionItem(text: i18n("Ayu.SendReadReceipt", chatPresentationInterfaceState.strings.baseLanguageCode), icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Read"), color: theme.actionSheet.primaryTextColor)
             }, action: { _, f in
                 f(.default)
                 let data = context.sharedContext.currentPresentationData.with { $0 }
-                if !AyuGramSettings.shared.extra.confirmReadReceipt {
-                    let receiptThreadId: Int64?
-                    if case let .replyThread(thread) = chatPresentationInterfaceState.chatLocation {
-                        receiptThreadId = thread.threadId
-                    } else {
-                        receiptThreadId = nil
-                    }
-                    let _ = (context.engine.messages.ayuReportRead(messageId: message.id, threadId: receiptThreadId)
-                    |> deliverOnMainQueue).startStandalone(next: { success in
-                        if !success {
-                            controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: nil, text: i18n("Ayu.ReceiptError", data.strings.baseLanguageCode), actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), nil)
-                        }
-                    })
-                    return
+                let receiptThreadId: Int64?
+                if case let .replyThread(thread) = chatPresentationInterfaceState.chatLocation {
+                    receiptThreadId = thread.threadId
+                } else {
+                    receiptThreadId = nil
                 }
-                controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: i18n("Ayu.SendReadReceipt", data.strings.baseLanguageCode), text: i18n("Ayu.ReadWarning", data.strings.baseLanguageCode), actions: [
-                    TextAlertAction(type: .genericAction, title: data.strings.Common_Cancel, action: {}),
-                    TextAlertAction(type: .defaultAction, title: i18n("Ayu.SendReceipt", data.strings.baseLanguageCode), action: {
-                        let receiptThreadId: Int64?
-                        if case let .replyThread(thread) = chatPresentationInterfaceState.chatLocation {
-                            receiptThreadId = thread.threadId
-                        } else {
-                            receiptThreadId = nil
-                        }
-                        let _ = (context.engine.messages.ayuReportRead(messageId: message.id, threadId: receiptThreadId)
-                        |> deliverOnMainQueue).startStandalone(next: { success in
-                            controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: i18n(success ? "Ayu.ReceiptSent" : "Ayu.ReceiptError", data.strings.baseLanguageCode), text: "", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), nil)
-                        })
-                    })
-                ]), nil)
+                let _ = (context.engine.messages.ayuReportRead(messageId: message.id, threadId: receiptThreadId)
+                |> deliverOnMainQueue).startStandalone(next: { success in
+                    if !success {
+                        controllerInteraction.presentControllerInCurrent(textAlertController(context: context, title: nil, text: i18n("Ayu.ReceiptError", data.strings.baseLanguageCode), actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), nil)
+                    }
+                })
             })))
             if ayuPrivateMediaDisplayMessage(message) != nil {
                 actions.append(.action(ContextMenuActionItem(text: i18n("Ayu.ViewWithoutReceipt", chatPresentationInterfaceState.strings.baseLanguageCode), icon: { theme in

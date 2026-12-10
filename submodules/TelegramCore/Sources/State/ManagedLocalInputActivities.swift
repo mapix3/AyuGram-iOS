@@ -142,20 +142,30 @@ private func actionFromActivity(_ activity: PeerInputActivity?) -> Api.SendMessa
     }
 }
 
+private func ayuActivitySuppressed(_ activity: PeerInputActivity?) -> Bool {
+    let privacy = AyuGramSettings.shared.snapshot
+    guard let activity else {
+        return privacy.suppressTyping && privacy.suppressRecording && privacy.suppressUploading
+    }
+    switch activity {
+    case .typingText, .choosingSticker, .playingGame, .interactingWithEmoji, .seeingEmojiInteraction:
+        return privacy.suppressTyping
+    case .recordingVoice, .recordingInstantVideo:
+        return privacy.suppressRecording
+    case .uploadingFile, .uploadingPhoto, .uploadingVideo, .uploadingInstantVideo:
+        return privacy.suppressUploading
+    case .speakingInGroupCall:
+        return false
+    }
+}
+
 private func requestActivity(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, activity: PeerInputActivity?) -> Signal<Void, NoError> {
+    if ayuActivitySuppressed(activity) {
+        return .complete()
+    }
     return postbox.transaction { transaction -> Signal<Void, NoError> in
-        let privacy = AyuGramSettings.shared.snapshot
-        if let activity = activity {
-            switch activity {
-            case .typingText, .choosingSticker, .playingGame, .interactingWithEmoji, .seeingEmojiInteraction:
-                if privacy.suppressTyping { return .complete() }
-            case .recordingVoice, .recordingInstantVideo:
-                if privacy.suppressRecording { return .complete() }
-            case .uploadingFile, .uploadingPhoto, .uploadingVideo, .uploadingInstantVideo:
-                if privacy.suppressUploading { return .complete() }
-            case .speakingInGroupCall:
-                break
-            }
+        if ayuActivitySuppressed(activity) {
+            return .complete()
         }
         if let peer = transaction.getPeer(peerId) {
             if peerId == accountPeerId {
@@ -197,15 +207,24 @@ private func requestActivity(postbox: Postbox, network: Network, accountPeerId: 
                 if topMessageId != nil {
                     flags |= 1 << 0
                 }
-                return network.request(Api.functions.messages.setTyping(flags: flags, peer: inputPeer, topMsgId: topMessageId, action: actionFromActivity(activity)))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
+                return Signal<Void, NoError>.single(Void())
+                |> mapToSignal { _ -> Signal<Api.Bool, NoError> in
+                    if ayuActivitySuppressed(activity) {
+                        return .complete()
+                    }
+                    return network.request(Api.functions.messages.setTyping(flags: flags, peer: inputPeer, topMsgId: topMessageId, action: actionFromActivity(activity)))
+                    |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                        return .single(.boolFalse)
+                    }
                 }
                 |> mapToSignal { _ -> Signal<Void, NoError> in
                     return .complete()
                 }
             } else if let peer = peer as? TelegramSecretChat, activity == .typingText {
                 let _ = PeerId(peer.id.toInt64())
+                if ayuActivitySuppressed(activity) {
+                    return .complete()
+                }
                 return network.request(Api.functions.messages.setEncryptedTyping(peer: .inputEncryptedChat(.init(chatId: Int32(peer.id.id._internalGetInt64Value()), accessHash: peer.accessHash)), typing: .boolTrue))
                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
                     return .single(.boolFalse)

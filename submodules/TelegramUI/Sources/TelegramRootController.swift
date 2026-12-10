@@ -1,3 +1,4 @@
+import AyuGramProfileExtras
 import SGSimpleSettings
 import TelegramUIPreferences
 import Foundation
@@ -80,6 +81,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private let context: AccountContext
     
     public var rootTabController: TabBarController?
+    private var ayuLastTabFlags: (contacts: Bool, calls: Bool, news: Bool) = (true, true, false)
     
     public var contactsController: ContactsController?
     private weak var pushedContactsController: ContactsController?
@@ -115,6 +117,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
         super.init(mode: .automaticMasterDetail, theme: NavigationControllerTheme(presentationTheme: self.presentationData.theme))
+        AyuGramNowPlayingPublisher.shared.attach(context: context)
+        AyuGramFakeStatusSync.shared.attach(engine: context.engine, accountPeerId: context.account.peerId)
         
         self.presentationDataDisposable = (context.sharedContext.presentationData
         |> deliverOnMainQueue).startStrict(next: { [weak self] presentationData in
@@ -212,6 +216,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func addRootControllers(hidePhoneInSettings: Bool, showContactsTab: Bool, showCallsTab: Bool, showNewsTab: Bool) {
+        self.ayuLastTabFlags = (showContactsTab, showCallsTab, showNewsTab)
         let tabBarController = TabBarControllerImpl(theme: self.presentationData.theme, strings: self.presentationData.strings)
         tabBarController.navigationPresentation = .master
         // The server's killswitch for swipes between tabs: any value turns them off, from the next swipe on.
@@ -224,7 +229,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
             return self.context.getAppConfigValue("ios_killswitch_disable_tab_swipe") != nil
         }
-        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: !GlobalExperimentalSettings.isAppStoreBuild, isSideList: false)
+        let chatListController = self.context.sharedContext.makeChatListController(context: self.context, location: .chatList(groupId: .root), controlsHistoryPreload: true, hideNetworkActivityStatus: false, previewing: false, enableDebugActions: false, isSideList: false)
         if let sharedContext = self.context.sharedContext as? SharedAccountContextImpl {
             chatListController.tabBarItem.badgeValue = sharedContext.switchingData.chatListBadge
             chatListController.tabBarItem.accessibilityValue = sharedContext.switchingData.chatListBadgeAccessibilityValue
@@ -280,9 +285,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             strongSelf.pushViewController(debugController(sharedContext: strongSelf.context.sharedContext, context: strongSelf.context))
         }
         controllers.append(accountSettingsController)
+        AyuGramTabBarLayout.tag(contactsController.tabBarItem, id: AyuGramTabBarLayout.contacts)
+        AyuGramTabBarLayout.tag(callListController.tabBarItem, id: AyuGramTabBarLayout.calls)
+        AyuGramTabBarLayout.tag(chatListController.tabBarItem, id: AyuGramTabBarLayout.chats)
+        AyuGramTabBarLayout.tag(accountSettingsController.tabBarItem, id: AyuGramTabBarLayout.settingsTab)
+        controllers = self.ayuOrderedTabs(controllers, contacts: contactsController, calls: callListController, news: newsController, chats: chatListController, settings: accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
-        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
+        let settingsIndex = controllers.firstIndex(where: { $0 === accountSettingsController }) ?? (controllers.count - 1)
+        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? settingsIndex : chatsIndex)
         
         self.contactsController = contactsController
         self.callListController = callListController
@@ -416,7 +427,52 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     }
         
+    private func ayuOrderedTabs(_ controllers: [ViewController], contacts: ViewController?, calls: ViewController?, news: ViewController?, chats: ViewController?, settings: ViewController?) -> [ViewController] {
+        let order = AyuGramTabBarLayout.settings.order
+        func rank(_ controller: ViewController, _ fallback: Int) -> Double {
+            let id: String?
+            var shift = 0.0
+            if controller === contacts {
+                id = AyuGramTabBarLayout.contacts
+            } else if controller === calls {
+                id = AyuGramTabBarLayout.calls
+            } else if controller === chats {
+                id = AyuGramTabBarLayout.chats
+            } else if controller === settings {
+                id = AyuGramTabBarLayout.settingsTab
+            } else if controller === news {
+                id = AyuGramTabBarLayout.chats
+                shift = -0.5
+            } else {
+                id = nil
+            }
+            if let id, let index = order.firstIndex(of: id) {
+                return Double(index) + shift
+            }
+            return Double(order.count + fallback)
+        }
+        return controllers.enumerated().sorted { lhs, rhs in
+            let l = rank(lhs.element, lhs.offset)
+            let r = rank(rhs.element, rhs.offset)
+            if l != r {
+                return l < r
+            }
+            return lhs.offset < rhs.offset
+        }.map { $0.element }
+    }
+
+    public func ayuRefreshTabBar() {
+        guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
+            return
+        }
+        let callListSettings = self.ayuLastTabFlags
+        self.updateRootControllers(showContactsTab: callListSettings.contacts, showCallsTab: callListSettings.calls, showNewsTab: callListSettings.news)
+        rootTabController.updateIsTabBarHidden(SGSimpleSettings.shared.hideTabBar, transition: .animated(duration: 0.3, curve: .spring))
+        rootTabController.updateLayout(transition: .animated(duration: 0.3, curve: .spring))
+    }
+
     public func updateRootControllers(showContactsTab: Bool, showCallsTab: Bool, showNewsTab: Bool) {
+        self.ayuLastTabFlags = (showContactsTab, showCallsTab, showNewsTab)
         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {
             return
         }
@@ -432,6 +488,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
+        controllers = self.ayuOrderedTabs(controllers, contacts: self.contactsController, calls: self.callListController, news: self.newsController, chats: self.chatListController, settings: self.accountSettingsController)
 
         // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
         var selectedIndex: Int?

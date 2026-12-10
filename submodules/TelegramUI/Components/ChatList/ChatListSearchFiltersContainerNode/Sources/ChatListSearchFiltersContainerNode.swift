@@ -78,7 +78,7 @@ public final class ChatListSearchFiltersContainerNode: ASDisplayNode {
             }
             if let legacySeparatorNode = self.legacySeparatorNode {
                 legacySeparatorNode.backgroundColor = presentationData.theme.rootController.navigationBar.separatorColor
-                componentTransition.setFrame(layer: legacySeparatorNode.layer, frame: CGRect(origin: CGPoint(), size: CGSize(width: size.width, height: UIScreenPixel)))
+                componentTransition.setFrame(layer: legacySeparatorNode.layer, frame: CGRect(origin: CGPoint(x: 0.0, y: size.height - UIScreenPixel), size: CGSize(width: size.width, height: UIScreenPixel)))
             }
         } else {
             componentTransition.setFrame(view: self.backgroundContainer, frame: CGRect(origin: CGPoint(), size: size))

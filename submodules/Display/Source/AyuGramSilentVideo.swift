@@ -23,9 +23,26 @@ enum AyuGramSilentVideo {
     }
 }
 
+enum AyuGramSilentVideoPowerRule {
+    case profileVideo
+    case chatVideo
+}
+
 enum AyuGramSilentVideoGate {
     static let didChange = Notification.Name("AyuGram.BackgroundLean.didChange")
     static var isSuspended: () -> Bool = { false }
+    static var isBlocked: (AyuGramSilentVideoPowerRule) -> Bool = { _ in
+        return ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.critical.rawValue
+    }
+    static var frameBudget: () -> (fps: Double, constrained: Bool) = {
+        return (30.0, true)
+    }
+    static var screenFrameLimit: () -> Double = {
+        return 60.0
+    }
+    static var makeHighRateToken: () -> AnyObject? = {
+        return nil
+    }
 }
 
 final class AyuGramSilentVideoRenderer {
@@ -41,6 +58,25 @@ final class AyuGramSilentVideoRenderer {
     private var output: AVAssetReaderTrackOutput?
     private var pending: CMSampleBuffer?
     private var loopStartTime: CFTimeInterval = 0.0
+    private let clockLock = NSLock()
+    private var clockTimebase: CMTimebase?
+
+    func setClock(_ timebase: CMTimebase?) {
+        self.clockLock.lock()
+        self.clockTimebase = timebase
+        self.clockLock.unlock()
+    }
+
+    private func clockTime() -> Double? {
+        self.clockLock.lock()
+        let timebase = self.clockTimebase
+        self.clockLock.unlock()
+        guard let timebase, CMTimebaseGetRate(timebase) > 0.0 else {
+            return nil
+        }
+        let seconds = CMTimeGetSeconds(CMTimebaseGetTime(timebase))
+        return seconds.isFinite ? seconds : nil
+    }
     private var loopStartTimestamp: CMTime?
     private var loopHasFrames = false
     private var notifiedFirstFrame = false
@@ -48,13 +84,35 @@ final class AyuGramSilentVideoRenderer {
     private var retryCount = 0
     private var trackFrameInterval: Double = 1.0 / 30.0
     private var observers: [NSObjectProtocol] = []
+    private let maxFps: Double
 
-    private static var isBlockedByPower: Bool {
-        return ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.critical.rawValue
+    private static var screenLimit: Double = 60.0
+    private var highRateToken: AnyObject?
+
+    private static func refreshScreenInfo() {
+        AyuGramSilentVideoRenderer.screenLimit = AyuGramSilentVideoGate.screenFrameLimit()
     }
 
-    init(url: URL) {
+    private func updateHighRateLink(_ enabled: Bool) {
+        if enabled && self.wantsPlayback {
+            if self.highRateToken == nil {
+                self.highRateToken = AyuGramSilentVideoGate.makeHighRateToken()
+            }
+        } else {
+            self.highRateToken = nil
+        }
+    }
+
+    private let powerRule: AyuGramSilentVideoPowerRule
+
+    private var isBlockedByPower: Bool {
+        return AyuGramSilentVideoGate.isBlocked(self.powerRule)
+    }
+
+    init(url: URL, maxFps: Double = 30.0, powerRule: AyuGramSilentVideoPowerRule = .profileVideo) {
         self.url = url
+        self.powerRule = powerRule
+        self.maxFps = maxFps
         self.asset = AVURLAsset(url: url)
         self.layer.videoGravity = .resizeAspectFill
         let center = NotificationCenter.default
@@ -67,7 +125,7 @@ final class AyuGramSilentVideoRenderer {
                 guard let self, self.wantsPlayback else {
                     return
                 }
-                if AyuGramSilentVideoGate.isSuspended() || AyuGramSilentVideoRenderer.isBlockedByPower {
+                if AyuGramSilentVideoGate.isSuspended() || self.isBlockedByPower {
                     self.stopDecoding()
                 } else {
                     self.startDecoding()
@@ -82,12 +140,14 @@ final class AyuGramSilentVideoRenderer {
         }
         self.timer?.cancel()
         self.reader?.cancelReading()
+        self.highRateToken = nil
     }
 
     func start() {
+        AyuGramSilentVideoRenderer.refreshScreenInfo()
         self.wantsPlayback = true
         self.retryCount = 0
-        if AyuGramSilentVideoGate.isSuspended() || AyuGramSilentVideoRenderer.isBlockedByPower {
+        if AyuGramSilentVideoGate.isSuspended() || self.isBlockedByPower {
             return
         }
         self.startDecoding()
@@ -95,6 +155,7 @@ final class AyuGramSilentVideoRenderer {
 
     func stop() {
         self.wantsPlayback = false
+        self.updateHighRateLink(false)
         self.stopDecoding()
     }
 
@@ -128,7 +189,7 @@ final class AyuGramSilentVideoRenderer {
                 guard let self, self.wantsPlayback else {
                     return
                 }
-                if !AyuGramSilentVideoGate.isSuspended() && !AyuGramSilentVideoRenderer.isBlockedByPower {
+                if !AyuGramSilentVideoGate.isSuspended() && !self.isBlockedByPower {
                     self.startDecoding()
                 }
             }
@@ -161,8 +222,21 @@ final class AyuGramSilentVideoRenderer {
             return false
         }
         let nominal = Double(track.nominalFrameRate)
-        let cappedFps = nominal > 1.0 ? min(30.0, max(15.0, nominal)) : 30.0
-        self.trackFrameInterval = 1.0 / cappedFps
+        let budget = AyuGramSilentVideoGate.frameBudget()
+        let budgetFps = budget.fps
+        let constrained = budget.constrained
+        let screenLimit = max(30.0, AyuGramSilentVideoRenderer.screenLimit)
+        let limit = constrained ? min(budgetFps, self.maxFps, screenLimit) : min(self.maxFps, screenLimit)
+        let cappedFps = nominal > 1.0 ? min(limit, max(15.0, nominal)) : min(30.0, limit)
+        let interval = 1.0 / cappedFps
+        let wantsHighRate = cappedFps > 60.5
+        DispatchQueue.main.async { [weak self] in
+            self?.updateHighRateLink(wantsHighRate)
+        }
+        if abs(interval - self.trackFrameInterval) > 0.0001 {
+            self.trackFrameInterval = interval
+            self.timer?.schedule(deadline: .now(), repeating: interval, leeway: .milliseconds(4))
+        }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: NSNumber(value: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()
@@ -190,7 +264,12 @@ final class AyuGramSilentVideoRenderer {
             }
             return
         }
-        let elapsed = CACurrentMediaTime() - self.loopStartTime
+        let now = CACurrentMediaTime()
+        var elapsed = now - self.loopStartTime
+        if let audio = self.clockTime(), audio >= 0.0, abs(audio - elapsed) < 1.5 {
+            elapsed = audio
+            self.loopStartTime = now - audio
+        }
         var frame: CMSampleBuffer?
         var frameOffset: Double = 0.0
         var reachedEnd = false

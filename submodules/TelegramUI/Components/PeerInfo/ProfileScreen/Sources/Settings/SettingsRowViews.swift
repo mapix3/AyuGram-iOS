@@ -188,6 +188,12 @@ enum SettingsRowBuilder {
                         label = strings.SocksProxySetup_ProxySocks5
                     }
                     cardRows.append(disclosure("proxy", icon: PresentationResourcesSettings.proxy, title: strings.Settings_Proxy, value: .text(label), destination: .proxy))
+                case .swiftgramPro:
+                    cardRows.append(disclosure("swiftgramPro", icon: PresentationResourcesSettings.swiftgramPro, title: "Swiftgram Pro", destination: .swiftgramPro))
+                case .swiftgram:
+                    cardRows.append(disclosure("swiftgram", icon: PresentationResourcesSettings.swiftgram, title: "Swiftgram", destination: .swiftgram))
+                case .ayuGram:
+                    cardRows.append(disclosure("ayuGram", icon: ayuGramSettingsIcon(), title: "AyuGram", destination: .ayuGram))
                 case .savedMessages:
                     cardRows.append(disclosure("savedMessages", icon: PresentationResourcesSettings.savedMessages, title: strings.Settings_SavedMessages, destination: .savedMessages))
                 case .recentCalls:

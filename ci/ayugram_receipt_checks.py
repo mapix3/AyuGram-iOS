@@ -179,7 +179,11 @@ def check_context_menu_receipt_alerts(source: Path, output: Path):
                 depth += (char == '(') - (char == ')')
             end += 1
         calls.append(menus[match.start():end])
-    assert len(calls) == 6, len(calls)
+    assert len(calls) == 4, len(calls)
+    read_action = menus.split('i18n("Ayu.SendReadReceipt"', 1)[1].split('Ayu.ViewWithoutReceipt', 1)[0]
+    assert 'ayuReportRead(messageId: message.id, threadId: receiptThreadId)' in read_action, 'Read receipts are sent right away'
+    assert 'Ayu.ReadWarning' not in read_action and 'Ayu.SendReceipt"' not in read_action, 'Read receipts ask for no confirmation'
+    assert 'if !success' in read_action and 'Ayu.ReceiptError' in read_action, 'A failed read receipt is reported'
     fixture = '''
 import Foundation
 class ViewController {}
@@ -239,16 +243,7 @@ let controllerInteraction = ControllerInteraction()
     for index, call in enumerate(calls):
         fixture += 'func makeDialog' + str(index) + '(success: Bool) -> AlertController { return ' + call + ' as! AlertController }\n'
     fixture += '''
-let readDialog = makeDialog0(success: false)
-precondition(readDialog.title == "Ayu.SendReadReceipt:en" && readDialog.text == "Ayu.ReadWarning:en")
-readDialog.actions[0].action()
-precondition(context.engine.messages.readRequests == 0, "Cancel never sends a read receipt")
-readDialog.actions[1].action()
-precondition(context.engine.messages.readRequests == 1 && controllerInteraction.alerts.last!.title == "Ayu.ReceiptError:en")
-context.engine.messages.result = true
-readDialog.actions[1].action()
-precondition(context.engine.messages.readRequests == 2 && controllerInteraction.alerts.last!.title == "Ayu.ReceiptSent:en")
-let viewDialog = makeDialog2(success: false)
+let viewDialog = makeDialog0(success: false)
 precondition(viewDialog.title == "Ayu.ReportPhotoView:en" && viewDialog.text == "Ayu.ViewWarning:en")
 viewDialog.actions[0].action()
 precondition(context.engine.messages.viewRequests == 0, "Cancel never consumes media")
@@ -258,7 +253,7 @@ precondition(context.engine.messages.viewRequests == 1 && controllerInteraction.
 context.engine.messages.result = true
 viewDialog.actions[1].action()
 precondition(context.engine.messages.viewRequests == 2 && controllerInteraction.alerts.last!.title == "Ayu.ReceiptSent:en")
-let mediaDialog = makeDialog4(success: false)
+let mediaDialog = makeDialog2(success: false)
 precondition(mediaDialog.title == "Ayu.ReportMediaView:en" && mediaDialog.text == "Ayu.ViewWarning:en")
 let viewsBefore = context.engine.messages.viewRequests
 mediaDialog.actions[0].action()
@@ -271,11 +266,11 @@ mediaDialog.actions[1].action()
 precondition(context.engine.messages.viewRequests == viewsBefore + 2 && controllerInteraction.alerts.last!.title == "Ayu.ReceiptSent:en")
 for success in [false, true] {
     let expected = success ? "Ayu.ReceiptSent:en" : "Ayu.ReceiptError:en"
-    for dialog in [makeDialog1(success: success), makeDialog3(success: success), makeDialog5(success: success)] {
+    for dialog in [makeDialog1(success: success), makeDialog3(success: success)] {
         precondition(dialog.title == expected && dialog.text.isEmpty, "Result dialogs follow the actual nonoptional text API")
     }
 }
-print("Production context-menu receipt dialogs checked against PresentationDataUtils: cancel, read/view failure and success passed")
+print("Production context-menu receipt dialogs checked against PresentationDataUtils: read without confirmation, view cancel, failure and success passed")
 '''
     file = output / 'ContextMenuReceiptTests.swift'
     file.write_text(fixture)

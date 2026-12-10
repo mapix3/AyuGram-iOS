@@ -1496,11 +1496,12 @@ export default {
           await new Promise((resolve) => setTimeout(resolve, delay));
         }
         const { title, text, link, icon, id, group } = notification;
+        const silent = isSilentPush(data);
         if (await alreadySeen(route.barkKey, data.custom) || !await claimDelivery(env, route.barkKey, id, route.account)) {
           return;
         }
         const url = route.account && link ? link + '&acct=' + route.account : link;
-        const result = await sendToBark(route.barkKey, title, text, { url, icon, id, group });
+        const result = await sendToBark(route.barkKey, title, text, { url, icon, id, group, silent });
         if (!result.ok) {
           console.log('Bark refused the push: ' + result.status + ' ' + result.body);
         }
@@ -1535,15 +1536,24 @@ export async function sendToBark(key, title, text, options = {}) {
   const json = await attempt(() => fetch(BARK_PUSH, {
     method: 'POST',
     headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify({ device_key: key, title, body: text, group, icon, url, isArchive: '1', ttl: ARCHIVE_TTL, ...(options.id ? { id: options.id } : {}) }),
+    body: JSON.stringify({ device_key: key, title, body: text, group, icon, url, isArchive: '1', ttl: ARCHIVE_TTL, ...(options.id ? { id: options.id } : {}), ...(options.silent ? { level: 'passive' } : {}) }),
   }));
   if (json.ok) {
     return json;
   }
-  const query = new URLSearchParams({ group, icon, url, isArchive: '1', ttl: String(ARCHIVE_TTL), ...(options.id ? { id: options.id } : {}) });
+  const query = new URLSearchParams({ group, icon, url, isArchive: '1', ttl: String(ARCHIVE_TTL), ...(options.id ? { id: options.id } : {}), ...(options.silent ? { level: 'passive' } : {}) });
   const path = BARK_BASE + '/' + encodeURIComponent(key) + '/' + encodeURIComponent(title) + '/' + encodeURIComponent(text) + '?' + query;
   const legacy = await attempt(() => fetch(path));
   return legacy.ok ? legacy : { ok: false, status: legacy.status, body: 'json ' + json.status + ' ' + json.body + ' | path ' + legacy.status + ' ' + legacy.body };
+}
+
+export function isSilentPush(data) {
+  if (!data || typeof data !== 'object') {
+    return false;
+  }
+  const custom = data.custom && typeof data.custom === 'object' ? data.custom : {};
+  const flag = (value) => value === true || value === 1 || value === '1' || value === 'true';
+  return flag(data.silent) || flag(data.mute) || flag(custom.silent) || flag(custom.mute);
 }
 
 export async function deleteFromBark(key, id) {

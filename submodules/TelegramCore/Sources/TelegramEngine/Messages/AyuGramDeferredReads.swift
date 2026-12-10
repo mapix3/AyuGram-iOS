@@ -257,7 +257,7 @@ final class AyuDeferredReadsFlusher {
         self.postbox = postbox
         self.network = network
         self.stateManager = stateManager
-        self.wasSuppressed = AyuGramSettings.shared.snapshot.suppressRead || AyuGramSettings.shared.snapshot.suppressOnline
+        self.wasSuppressed = AyuGramSettings.shared.storedSnapshot.suppressRead || AyuGramSettings.shared.storedSnapshot.suppressOnline
         self.observer = NotificationCenter.default.addObserver(forName: AyuGramSettings.didChange, object: nil, queue: nil) { [weak self] _ in
             self?.settingsChanged()
         }
@@ -277,7 +277,7 @@ final class AyuDeferredReadsFlusher {
     }
 
     private func settingsChanged() {
-        let suppressed = AyuGramSettings.shared.snapshot.suppressRead || AyuGramSettings.shared.snapshot.suppressOnline
+        let suppressed = AyuGramSettings.shared.storedSnapshot.suppressRead || AyuGramSettings.shared.storedSnapshot.suppressOnline
         let shouldFlush = self.wasSuppressed && !suppressed
         self.wasSuppressed = suppressed
         if shouldFlush {

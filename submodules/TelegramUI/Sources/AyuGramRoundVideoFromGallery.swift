@@ -14,9 +14,6 @@ import SGStrings
 
 extension ChatControllerImpl {
     func ayuRoundVideoFromGalleryHandler() -> (title: String, action: (PHAsset) -> Void)? {
-        guard AyuGramSettings.shared.video.roundFromGallery else {
-            return nil
-        }
         if case .scheduledMessages = self.presentationInterfaceState.subject {
             return nil
         }

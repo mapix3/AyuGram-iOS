@@ -13,6 +13,7 @@ import SGStrings
 import AyuSpotify
 
 private let ayuSpotifyPanelDismissedURI = ValuePromise<String?>(nil, ignoreRepeated: true)
+private let ayuMediaPanelDismissedKey = ValuePromise<String?>(nil, ignoreRepeated: true)
 
 public final class GlobalControlPanelsContext {
     public final class SpotifyPlayback: Equatable {
@@ -35,6 +36,10 @@ public final class GlobalControlPanelsContext {
 
     public static func ayuDismissSpotifyPanel(uri: String) {
         ayuSpotifyPanelDismissedURI.set(uri)
+    }
+
+    public static func ayuDismissMediaPanel(key: String) {
+        ayuMediaPanelDismissedKey.set(key)
     }
 
     public final class MediaPlayback: Equatable {
@@ -215,6 +220,8 @@ public final class GlobalControlPanelsContext {
 
         var spotifyPlayback: SpotifyPlayback?
         var spotifyDisposable: Disposable?
+        var ayuDismissedMediaKey: String?
+        var ayuDismissedMediaDisposable: Disposable?
 
         init(queue: Queue, context: AccountContext, mediaPlayback: Bool, liveLocationMode: LiveLocationMode?, groupCalls: EnginePeer.Id?, chatListNotices: Bool) {
             self.queue = queue
@@ -264,6 +271,7 @@ public final class GlobalControlPanelsContext {
                                 voiceEnded = true
                             }
                             strongSelf.playlistStateAndType = nil
+                            ayuMediaPanelDismissedKey.set(nil)
                             if voiceEnded {
                                 strongSelf.tempVoicePlaylistEnded?()
                             }
@@ -276,12 +284,23 @@ public final class GlobalControlPanelsContext {
             }
             
             if mediaPlayback {
+                self.ayuDismissedMediaDisposable = (ayuMediaPanelDismissedKey.get()
+                |> deliverOnMainQueue).start(next: { [weak self] key in
+                    guard let self, self.ayuDismissedMediaKey != key else {
+                        return
+                    }
+                    self.ayuDismissedMediaKey = key
+                    self.notifyStateUpdated()
+                })
+            }
+
+            if mediaPlayback {
                 self.spotifyDisposable = (combineLatest(AyuSpotify.shared.stateSignal, ayuSpotifyPanelDismissedURI.get())
                 |> map { state, dismissedURI -> SpotifyPlayback? in
                     guard let state, !state.track.isAdvertisement, !state.track.uri.isEmpty else {
                         return nil
                     }
-                    if state.isPaused && dismissedURI == state.track.uri {
+                    if dismissedURI == state.track.uri && (state.isPaused || AyuGramSettings.shared.extra.musicIsland) {
                         return nil
                     }
                     return SpotifyPlayback(uri: state.track.uri, title: state.track.name, artist: state.track.artist, isPaused: state.isPaused)
@@ -291,7 +310,7 @@ public final class GlobalControlPanelsContext {
                     guard let self else {
                         return
                     }
-                    if let spotifyPlayback, !spotifyPlayback.isPaused {
+                    if let spotifyPlayback, !spotifyPlayback.isPaused, !AyuGramSettings.shared.extra.musicIsland {
                         ayuSpotifyPanelDismissedURI.set(nil)
                     }
                     if self.spotifyPlayback != spotifyPlayback {
@@ -698,11 +717,15 @@ public final class GlobalControlPanelsContext {
             self.suggestedChatListNoticeDisposable?.dispose()
             self.currentGroupCallDisposable?.dispose()
             self.spotifyDisposable?.dispose()
+            self.ayuDismissedMediaDisposable?.dispose()
         }
         
         private func notifyStateUpdated() {
             self.stateValue = State(
-                mediaPlayback: self.playlistStateAndType.flatMap { playlistStateAndType in
+                mediaPlayback: self.playlistStateAndType.flatMap { playlistStateAndType -> MediaPlayback? in
+                    if playlistStateAndType.4 == .music, let dismissedKey = self.ayuDismissedMediaKey, dismissedKey == String(describing: playlistStateAndType.0.stableId), AyuGramSettings.shared.extra.musicIsland {
+                        return nil
+                    }
                     return MediaPlayback(
                         version: playlistStateAndType.7,
                         item: playlistStateAndType.0,

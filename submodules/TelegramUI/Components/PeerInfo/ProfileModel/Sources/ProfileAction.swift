@@ -104,6 +104,7 @@ public enum ProfileAction: Equatable {
     case translateBio
     case copyNote
     case ayuCopyText(String)
+    case ayuMenu(AyuProfileMenuCommand)
     case ayuShowFakePhone(String)
     /// A group's or channel's `https://t.me/<name>` copied ("Link copied", slice 5a).
     case copyGroupLink

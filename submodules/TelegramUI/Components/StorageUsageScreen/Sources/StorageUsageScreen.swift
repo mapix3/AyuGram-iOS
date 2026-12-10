@@ -279,9 +279,46 @@ final class StorageUsageScreenComponent: Component {
         case avatars
         case misc
         case stories
+        case ayuGroup(AyuGramDeletedStorageKind)
+        case ayuDeleted(AyuGramDeletedStorageKind)
+        case ayuDeletedMessages
+        
+        static func ayuBase(_ kind: AyuGramDeletedStorageKind) -> Category {
+            switch kind {
+            case .photos:
+                return .photos
+            case .videos:
+                return .videos
+            case .files:
+                return .files
+            case .music:
+                return .music
+            }
+        }
+        
+        static func ayuKind(_ category: Category) -> AyuGramDeletedStorageKind? {
+            switch category {
+            case .photos:
+                return .photos
+            case .videos:
+                return .videos
+            case .files:
+                return .files
+            case .music:
+                return .music
+            default:
+                return nil
+            }
+        }
         
         var color: UIColor {
             switch self {
+            case let .ayuGroup(kind):
+                return Category.ayuBase(kind).color
+            case let .ayuDeleted(kind):
+                return Category.ayuBase(kind).color.withMultipliedBrightnessBy(0.65)
+            case .ayuDeletedMessages:
+                return UIColor(rgb: 0xFF3B30)
             case .photos:
                 return UIColor(rgb: 0x5AC8FA)
             case .videos:
@@ -304,7 +341,25 @@ final class StorageUsageScreenComponent: Component {
         }
         
         func title(strings: PresentationStrings) -> String {
+            let code = strings.baseLanguageCode
+            let ru = code == "ru" || code == "be"
+            let uk = code == "uk"
             switch self {
+            case let .ayuGroup(kind):
+                return Category.ayuBase(kind).title(strings: strings)
+            case let .ayuDeleted(kind):
+                switch kind {
+                case .photos:
+                    return uk ? "Видалені фото" : (ru ? "Удалённые фото" : "Deleted Photos")
+                case .videos:
+                    return uk ? "Видалені відео" : (ru ? "Удалённые видео" : "Deleted Videos")
+                case .files:
+                    return uk ? "Видалені файли" : (ru ? "Удалённые файлы" : "Deleted Files")
+                case .music:
+                    return uk ? "Видалена музика й голосові" : (ru ? "Удалённая музыка и голосовые" : "Deleted Music & Voice")
+                }
+            case .ayuDeletedMessages:
+                return uk ? "Видалені повідомлення" : (ru ? "Удалённые сообщения" : "Deleted Messages")
             case .photos:
                 return strings.StorageManagement_SectionPhotos
             case .videos:
@@ -328,6 +383,10 @@ final class StorageUsageScreenComponent: Component {
         
         var particle: String? {
             switch self {
+            case let .ayuGroup(kind), let .ayuDeleted(kind):
+                return Category.ayuBase(kind).particle
+            case .ayuDeletedMessages:
+                return "Settings/Storage/ParticleOther"
             case .photos:
                 return "Settings/Storage/ParticlePhotos"
             case .videos:
@@ -353,6 +412,7 @@ final class StorageUsageScreenComponent: Component {
     private final class AggregatedData {
         let peerId: EnginePeer.Id?
         let stats: AllStorageUsageStats
+        let ayuDeleted: AyuGramDeletedStorage?
         let contextStats: StorageUsageStats
         let messages: [EngineMessage.Id: EngineMessage]
 
@@ -383,10 +443,12 @@ final class StorageUsageScreenComponent: Component {
             peerItems: StoragePeerListPanelComponent.Items?,
             imageItems: StorageMediaGridPanelComponent.Items?,
             fileItems: StorageFileListPanelComponent.Items?,
-            musicItems: StorageFileListPanelComponent.Items?
+            musicItems: StorageFileListPanelComponent.Items?,
+            ayuDeleted: AyuGramDeletedStorage?
         ) {
             self.peerId = peerId
             self.stats = stats
+            self.ayuDeleted = peerId == nil ? ayuDeleted : nil
             if let peerId {
                 self.contextStats = stats.peers[peerId]?.stats ?? StorageUsageStats(categories: [:])
             } else {
@@ -445,8 +507,17 @@ final class StorageUsageScreenComponent: Component {
                     existingCategories.insert(StorageUsageScreenComponent.Category(category))
                 }
             }
+            let selectedCategories = existingCategories
+            if let ayuDeleted = self.ayuDeleted {
+                for kind in [AyuGramDeletedStorageKind.photos, .videos, .files, .music] where ayuDeleted.size(kind) > 0 {
+                    existingCategories.insert(.ayuDeleted(kind))
+                }
+                if ayuDeleted.messageCount > 0 {
+                    existingCategories.insert(.ayuDeletedMessages)
+                }
+            }
             self.existingCategories = existingCategories
-            self.selectedCategories = existingCategories
+            self.selectedCategories = selectedCategories
             
             if self.peerId != nil {
                 var selectedMessages = self.selectionState.selectedMessages
@@ -750,7 +821,19 @@ final class StorageUsageScreenComponent: Component {
             }
         }
         
-        private var isOtherCategoryExpanded: Bool = false
+        private var expandedCategories: Set<Category> = Set()
+        private var isOtherCategoryExpanded: Bool {
+            get {
+                return self.expandedCategories.contains(.other)
+            }
+            set {
+                if newValue {
+                    self.expandedCategories.insert(.other)
+                } else {
+                    self.expandedCategories.remove(.other)
+                }
+            }
+        }
         
         private let navigationRightButtonsBackground: GlassBackgroundView
         private let navigationEditButton = ComponentView<Empty>()
@@ -1390,7 +1473,7 @@ final class StorageUsageScreenComponent: Component {
                         mappedCategory = .misc
                     case .stories:
                         mappedCategory = .stories
-                    case .other:
+                    case .other, .ayuGroup, .ayuDeleted, .ayuDeletedMessages:
                         continue
                     }
                     
@@ -1759,6 +1842,35 @@ final class StorageUsageScreenComponent: Component {
                 }
             }
             
+            if let aggregatedData = self.aggregatedData, let ayuDeleted = aggregatedData.ayuDeleted {
+                let selected = aggregatedData.selectedCategories
+                for kind in [AyuGramDeletedStorageKind.photos, .videos, .files, .music] {
+                    let deletedSize = ayuDeleted.size(kind)
+                    if deletedSize <= 0 {
+                        continue
+                    }
+                    let base = Category.ayuBase(kind)
+                    let deletedKey = Category.ayuDeleted(kind)
+                    let deletedData = StorageCategoriesComponent.CategoryData(key: deletedKey, color: deletedKey.color, title: deletedKey.title(strings: environment.strings), size: deletedSize, sizeFraction: 0.0, isSelected: selected.contains(deletedKey), subcategories: [])
+                    if let index = listCategories.firstIndex(where: { $0.key == base }) {
+                        let regular = listCategories[index]
+                        listCategories[index] = StorageCategoriesComponent.CategoryData(key: .ayuGroup(kind), color: regular.color, title: regular.title, size: regular.size + deletedSize, sizeFraction: regular.sizeFraction, isSelected: regular.isSelected && deletedData.isSelected, subcategories: [regular, deletedData])
+                    } else if let index = listCategories.firstIndex(where: { $0.key == .other }) {
+                        var other = listCategories[index]
+                        other.subcategories.append(deletedData)
+                        other.size += deletedSize
+                        other.isSelected = other.isSelected && deletedData.isSelected
+                        listCategories[index] = other
+                    } else {
+                        listCategories.append(deletedData)
+                    }
+                }
+                if ayuDeleted.messageCount > 0 {
+                    let key = Category.ayuDeletedMessages
+                    listCategories.append(StorageCategoriesComponent.CategoryData(key: key, color: key.color, title: key.title(strings: environment.strings), size: ayuDeleted.messagesSize, sizeFraction: 0.0, isSelected: selected.contains(key), subcategories: []))
+                }
+            }
+            
             if !listCategories.isEmpty {
                 self.categoriesView.parentState = state
                 let categoriesSize = self.categoriesView.update(
@@ -1767,14 +1879,25 @@ final class StorageUsageScreenComponent: Component {
                         theme: environment.theme,
                         strings: environment.strings,
                         categories: listCategories,
-                        isOtherExpanded: self.isOtherCategoryExpanded,
+                        expandedCategories: self.expandedCategories,
                         displayAction: component.peer == nil,
                         toggleCategorySelection: { [weak self] key in
                             guard let self, let aggregatedData = self.aggregatedData else {
                                 return
                             }
-                            if key == Category.other {
-                                let otherCategories = self.otherCategories.filter(aggregatedData.existingCategories.contains)
+                            if case let .ayuGroup(kind) = key {
+                                let groupCategories = [Category.ayuBase(kind), Category.ayuDeleted(kind)].filter(aggregatedData.existingCategories.contains)
+                                let selectAll = !groupCategories.allSatisfy(aggregatedData.selectedCategories.contains)
+                                for item in groupCategories {
+                                    aggregatedData.setIsCategorySelected(category: item, isSelected: selectAll)
+                                }
+                            } else if key == Category.other {
+                                var otherCategories = self.otherCategories.filter(aggregatedData.existingCategories.contains)
+                                for item in self.otherCategories {
+                                    if let kind = Category.ayuKind(item), aggregatedData.existingCategories.contains(.ayuDeleted(kind)) {
+                                        otherCategories.insert(.ayuDeleted(kind))
+                                    }
+                                }
                                 if !otherCategories.isEmpty {
                                     if otherCategories.allSatisfy(aggregatedData.selectedCategories.contains) {
                                         for item in otherCategories {
@@ -1795,12 +1918,16 @@ final class StorageUsageScreenComponent: Component {
                             }
                             self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                         },
-                        toggleOtherExpanded: { [weak self] in
+                        toggleExpanded: { [weak self] key in
                             guard let self else {
                                 return
                             }
                             
-                            self.isOtherCategoryExpanded = !self.isOtherCategoryExpanded
+                            if self.expandedCategories.contains(key) {
+                                self.expandedCategories.remove(key)
+                            } else {
+                                self.expandedCategories.insert(key)
+                            }
                             self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                         },
                         clearAction: { [weak self] in
@@ -2377,8 +2504,10 @@ final class StorageUsageScreenComponent: Component {
                 return
             }
             
-            self.statsDisposable = (component.context.engine.resources.collectStorageUsageStats()
-            |> deliverOnMainQueue).start(next: { [weak self] stats in
+            let ayuDeletedSignal: Signal<AyuGramDeletedStorage?, NoError> = component.peer == nil ? (component.context.engine.ayuGramDeletedStorage() |> map(Optional.init)) : .single(nil)
+            self.statsDisposable = (combineLatest(component.context.engine.resources.collectStorageUsageStats(), ayuDeletedSignal)
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self] stats, ayuDeleted in
                 guard let self, let component = self.component else {
                     completion()
                     return
@@ -2413,7 +2542,8 @@ final class StorageUsageScreenComponent: Component {
                     peerItems: StoragePeerListPanelComponent.Items(items: peerItems),
                     imageItems: nil,
                     fileItems: nil,
-                    musicItems: nil
+                    musicItems: nil,
+                    ayuDeleted: ayuDeleted
                 )
                 let contextStats = initialAggregatedData.contextStats
                 
@@ -2555,7 +2685,8 @@ final class StorageUsageScreenComponent: Component {
                         peerItems: initialAggregatedData.peerItems,
                         imageItems: StorageMediaGridPanelComponent.Items(items: result.imageItems),
                         fileItems: StorageFileListPanelComponent.Items(items: result.fileItems),
-                        musicItems: StorageFileListPanelComponent.Items(items: result.musicItems)
+                        musicItems: StorageFileListPanelComponent.Items(items: result.musicItems),
+                        ayuDeleted: ayuDeleted
                     )
                     
                     self.isClearing = false
@@ -2970,7 +3101,7 @@ final class StorageUsageScreenComponent: Component {
                         mappedCategories.append(.files)
                     case .music:
                         mappedCategories.append(.music)
-                    case .other:
+                    case .other, .ayuGroup, .ayuDeleted, .ayuDeletedMessages:
                         break
                     case .stickers:
                         mappedCategories.append(.stickers)
@@ -3021,7 +3152,7 @@ final class StorageUsageScreenComponent: Component {
                             mappedCategories.append(.files)
                         case .music:
                             mappedCategories.append(.music)
-                        case .other:
+                        case .other, .ayuGroup, .ayuDeleted, .ayuDeletedMessages:
                             break
                         case .stickers:
                             mappedCategories.append(.stickers)
@@ -3052,7 +3183,7 @@ final class StorageUsageScreenComponent: Component {
                             mappedCategory = .files
                         case .music:
                             mappedCategory = .music
-                        case .other:
+                        case .other, .ayuGroup, .ayuDeleted, .ayuDeletedMessages:
                             continue
                         case .stickers:
                             mappedCategory = .stickers
@@ -3079,7 +3210,23 @@ final class StorageUsageScreenComponent: Component {
                         }).startStandalone()
                     }
                     
-                    let _ = (component.context.engine.resources.clearStorage(peerId: component.peer?.id, categories: mappedCategories, includeMessages: [], excludeMessages: [])
+                    var ayuKinds = Set<AyuGramDeletedStorageKind>()
+                    var ayuMessages = false
+                    for category in aggregatedData.selectedCategories {
+                        if case let .ayuDeleted(kind) = category {
+                            ayuKinds.insert(kind)
+                            totalSize += aggregatedData.ayuDeleted?.size(kind) ?? 0
+                        } else if category == .ayuDeletedMessages {
+                            ayuMessages = true
+                            totalSize += aggregatedData.ayuDeleted?.messagesSize ?? 0
+                        }
+                    }
+                    let clearSignal = component.context.engine.resources.clearStorage(peerId: component.peer?.id, categories: mappedCategories, includeMessages: [], excludeMessages: [])
+                    let combinedClearSignal = (ayuKinds.isEmpty && !ayuMessages) ? clearSignal : (component.context.engine.ayuGramClearDeletedStorage(kinds: ayuKinds, messages: ayuMessages)
+                    |> mapToSignal { _ in
+                        return clearSignal
+                    })
+                    let _ = (combinedClearSignal
                     |> deliverOnMainQueue).start(next: { [weak self] progress in
                         guard let self else {
                             return

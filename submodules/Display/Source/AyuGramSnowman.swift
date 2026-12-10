@@ -36,6 +36,7 @@ final class AyuGramSnowman {
     private var headGone = false
     var onGone: ((Bool) -> Void)?
     var onThrow: ((CGPoint) -> Void)?
+    var hostKey: Int = 0
     var throwsSnowballs = true
 
     init(width: CGFloat) {

@@ -36,6 +36,7 @@ swift_library(
     data = [":QrStudioMetalSourcesBundle"],
     deps = [
         "//submodules/AccountContext",
+        "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
         "//submodules/ComponentFlow",
         "//submodules/Components/BundleIconComponent",
         "//submodules/Components/ComponentDisplayAdapters",

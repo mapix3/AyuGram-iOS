@@ -192,8 +192,65 @@ public extension TelegramEngine {
         }
 
         public func setStarGiftStatus(starGift: StarGift.UniqueGift, expirationDate: Int32?) -> Signal<Never, NoError> {
-            return self.setStarGiftStatusWithResult(starGift: starGift, expirationDate: expirationDate)
-            |> `catch` { _ in .complete() }
+            let account = self.account
+            return account.postbox.transaction { transaction -> Bool in
+                transaction.getPeer(account.peerId)?.isPremium ?? false
+            }
+            |> mapToSignal { [weak self] isPremium -> Signal<Never, NoError> in
+                guard let self else {
+                    return .complete()
+                }
+                if !isPremium && AyuGramSettings.shared.client.localPremium {
+                    return self.ayuApplyLocalStarGiftStatus(starGift: starGift, expirationDate: expirationDate)
+                }
+                return self.setStarGiftStatusWithResult(starGift: starGift, expirationDate: expirationDate)
+                |> `catch` { _ in .complete() }
+            }
+        }
+
+        public func ayuRefreshAccountPeer() -> Signal<Never, NoError> {
+            let peerId = self.account.peerId
+            return self.account.postbox.transaction { transaction -> Void in
+                if let peer = transaction.getPeer(peerId) as? TelegramUser {
+                    updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedFlags(peer.flags)], update: { _, updated in
+                        updated
+                    })
+                }
+            }
+            |> ignoreValues
+        }
+
+        private func ayuApplyLocalStarGiftStatus(starGift: StarGift.UniqueGift, expirationDate: Int32?) -> Signal<Never, NoError> {
+            var file: TelegramMediaFile?
+            var patternFile: TelegramMediaFile?
+            var colors: (Int32, Int32, Int32, Int32)?
+            for attribute in starGift.attributes {
+                switch attribute {
+                case let .model(_, fileValue, _, _):
+                    file = fileValue
+                case let .pattern(_, patternFileValue, _):
+                    patternFile = patternFileValue
+                case let .backdrop(_, _, innerColor, outerColor, patternColor, textColor, _):
+                    colors = (innerColor, outerColor, patternColor, textColor)
+                default:
+                    break
+                }
+            }
+            guard let file, let patternFile, let colors else {
+                return .complete()
+            }
+            let peerId = self.account.peerId
+            AyuGramSettings.shared.setLocalStatus(peerId: peerId.toInt64(), status: AyuGramLocalStatus(giftId: starGift.id, fileId: file.fileId.id, title: starGift.title, slug: starGift.slug, patternFileId: patternFile.fileId.id, innerColor: colors.0, outerColor: colors.1, patternColor: colors.2, textColor: colors.3, expirationDate: expirationDate))
+            return self.account.postbox.transaction { transaction -> Void in
+                transaction.storeMediaIfNotPresent(media: file)
+                transaction.storeMediaIfNotPresent(media: patternFile)
+                if let peer = transaction.getPeer(peerId) as? TelegramUser {
+                    updatePeersCustom(transaction: transaction, peers: [peer.withUpdatedFlags(peer.flags)], update: { _, updated in
+                        updated
+                    })
+                }
+            }
+            |> ignoreValues
         }
 
         public func setEmojiStatusWithResult(file: TelegramMediaFile?, expirationDate: Int32?) -> Signal<Never, SetEmojiStatusError> {
