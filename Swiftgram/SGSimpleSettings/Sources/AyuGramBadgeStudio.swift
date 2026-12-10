@@ -337,6 +337,12 @@ public final class AyuBadgeStore {
         if let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), text.hasPrefix(AyuBadgeStore.codePrefix), let decoded = Data(base64Encoded: String(text.dropFirst(AyuBadgeStore.codePrefix.count))) {
             payload = decoded
         }
+        guard payload.count < 24 * 1024 * 1024 else {
+            return nil
+        }
+        if let root = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any], (root["format"] as? String) != "ayubadge" {
+            return self.importGhostgram(root)
+        }
         guard payload.count < 6 * 1024 * 1024, let package = try? JSONDecoder().decode(AyuBadgePackage.self, from: payload), package.format == "ayubadge" else {
             return nil
         }

@@ -1481,6 +1481,8 @@
 "Ayu.BadgeStudio.TurnOff" = "Выключить свой бейдж";
 "Ayu.BadgeStudio.TurnedOff" = "Вернулся встроенный бейдж";
 "Ayu.BadgeStudio.ShareFile" = "Поделиться файлом";
+"Ayu.BadgeStudio.ShareGhostgram" = "Поделиться .ggbadge (Ghostgram)";
+"Ayu.BadgeStudio.ExportFailed" = "Не удалось экспортировать бейдж";
 "Ayu.BadgeStudio.CopyCode" = "Скопировать код";
 "Ayu.BadgeStudio.ImportFile" = "Импорт из файла";
 "Ayu.BadgeStudio.PasteCode" = "Вставить код";

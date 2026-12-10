@@ -170,6 +170,10 @@ public enum AyuBadgeRenderer {
         }
     }
 
+    public static func layerImage(_ document: AyuBadgeDocument, _ layer: AyuBadgeLayer, scale: CGFloat) -> UIImage? {
+        return self.contentImage(document, layer, scale: scale)?.0
+    }
+
     private static func contentImage(_ document: AyuBadgeDocument, _ layer: AyuBadgeLayer, scale: CGFloat) -> (UIImage, CGFloat)? {
         let size = self.contentSize(document, layer)
         let color = ayuBadgeColor(hex: layer.color)

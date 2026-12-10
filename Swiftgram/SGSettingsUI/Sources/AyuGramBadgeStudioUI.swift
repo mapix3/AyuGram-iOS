@@ -763,6 +763,12 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             }
             self.shareFile(self.document, source: self.moreButton)
         }))
+        sheet.addAction(UIAlertAction(title: self.L("ShareGhostgram"), style: .default, handler: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.shareGhostgram(self.document, source: self.moreButton)
+        }))
         sheet.addAction(UIAlertAction(title: self.L("CopyCode"), style: .default, handler: { [weak self] _ in
             guard let self else {
                 return
@@ -838,6 +844,32 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         do {
             try data.write(to: url, options: .atomic)
         } catch {
+            return
+        }
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.popoverPresentationController?.sourceView = source
+        controller.popoverPresentationController?.sourceRect = source.bounds
+        self.present?(controller)
+    }
+
+    private func shareGhostgram(_ target: AyuBadgeDocument, source: UIView) {
+        var rendered: [String: (png: Data, height: Double)] = [:]
+        for layer in target.layers where layer.kind != .text {
+            guard let image = AyuBadgeRenderer.layerImage(target, layer, scale: 3.0), let png = image.pngData() else {
+                continue
+            }
+            rendered[layer.id] = (png, Double(image.size.height))
+        }
+        guard let data = AyuBadgeStore.shared.ghostgramPackage(target, renderedLayers: rendered) else {
+            self.toast?(self.L("ExportFailed"))
+            return
+        }
+        let safe = target.name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "-")
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent((safe.isEmpty ? "badge" : safe) + "." + AyuBadgeGG.fileExtension)
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            self.toast?(self.L("ExportFailed"))
             return
         }
         let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
@@ -1593,6 +1625,9 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         }))
         sheet.addAction(UIAlertAction(title: self.L("ShareFile"), style: .default, handler: { [weak self] _ in
             self?.shareFile(target, source: source)
+        }))
+        sheet.addAction(UIAlertAction(title: self.L("ShareGhostgram"), style: .default, handler: { [weak self] _ in
+            self?.shareGhostgram(target, source: source)
         }))
         sheet.addAction(UIAlertAction(title: self.L("CopyCode"), style: .default, handler: { [weak self] _ in
             self?.copyCode(target)

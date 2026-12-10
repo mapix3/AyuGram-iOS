@@ -1486,6 +1486,8 @@
 "Ayu.BadgeStudio.TurnOff" = "Turn off my badge";
 "Ayu.BadgeStudio.TurnedOff" = "Built-in badge is back";
 "Ayu.BadgeStudio.ShareFile" = "Share as file";
+"Ayu.BadgeStudio.ShareGhostgram" = "Share as .ggbadge (Ghostgram)";
+"Ayu.BadgeStudio.ExportFailed" = "Couldn't export the badge";
 "Ayu.BadgeStudio.CopyCode" = "Copy code";
 "Ayu.BadgeStudio.ImportFile" = "Import from file";
 "Ayu.BadgeStudio.PasteCode" = "Paste code";
