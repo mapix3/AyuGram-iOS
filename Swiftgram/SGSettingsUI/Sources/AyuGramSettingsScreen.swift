@@ -72,7 +72,7 @@ private enum AyuScreenPage: Equatable {
 private enum AyuScreenToggle: Equatable {
     case ghost, read, online, typing, recording, uploading, stories
     case offlineAfterSending, readOnSend, quickToggle
-    case ignoreProtection, screenshots, ignoreIOSRestrictions, sensitiveContent, nsfwFilter
+    case ignoreProtection, screenshots, ignoreIOSRestrictions, sensitiveContent, nsfwFilter, loudWarning
     case history, premium
     case scheduleInGhost, disableAds, disableLinkWarning, disableGreeting, dimDeleted, repeatMessage, confirmStickers, confirmGifs, confirmRead
     case anonymousStats, assistantBubble, disableLiquidGlass, androidInterface, chatCopilot, styleLearning, aiChatCommand, aiSignature
@@ -285,6 +285,7 @@ private func ayuScreenAllEntries(data: PresentationData, privacy: AyuGramPrivacy
     entries.append(.toggle(id: 425, section: .content, key: .ignoreIOSRestrictions, symbol: "eye.fill", tint: .blue, title: s("Ayu.IgnoreIOSRestrictions"), subtitle: s("Ayu.IgnoreIOSRestrictionsInfo"), value: extra.ignoreIOSRestrictions, enabled: true))
     entries.append(.toggle(id: 428, section: .content, key: .sensitiveContent, symbol: "exclamationmark.shield.fill", tint: .red, title: s("Ayu.SensitiveContent"), subtitle: nil, value: extra.sensitiveContent, enabled: true))
     entries.append(.toggle(id: 429, section: .content, key: .nsfwFilter, symbol: "eye.trianglebadge.exclamationmark.fill", tint: .pink, title: s("Ayu.NSFWFilter"), subtitle: s("Ayu.NSFWFilterInfo"), value: extra.nsfwFilter, enabled: true))
+    entries.append(.toggle(id: 427, section: .content, key: .loudWarning, symbol: "speaker.wave.3.fill", tint: .orange, title: s("Ayu.LoudWarning"), subtitle: s("Ayu.LoudWarningInfo"), value: extra.loudWarning, enabled: true))
     entries.append(.footer(id: 430, section: .content, text: s("Ayu.ContentFooter")))
 
     entries.append(.header(id: 431, section: .chats, text: s("Ayu.ChatsSection")))
@@ -426,6 +427,7 @@ private func ayuScreenApplyToggle(context: AccountContext, key: AyuScreenToggle,
     case .ignoreProtection: settings.updateExtra { $0.ignoreCopyProtection = value }
     case .screenshots: settings.updateExtra { $0.allowScreenshots = value }
     case .nsfwFilter: settings.updateExtra { $0.nsfwFilter = value }
+    case .loudWarning: settings.updateExtra { $0.loudWarning = value }
     case .sensitiveContent:
         let locale = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
         let _ = (contentSettingsConfiguration(network: context.account.network)
@@ -991,6 +993,7 @@ private let ayuDeepToggles: [(String, AyuScreenToggle, String, Bool)] = [
     ("ignoreprotection", .ignoreProtection, "Ayu.IgnoreProtection", false),
     ("screenshots", .screenshots, "Ayu.AllowScreenshots", false),
     ("nsfwfilter", .nsfwFilter, "Ayu.NSFWFilter", false),
+    ("loudwarning", .loudWarning, "Ayu.LoudWarning", false),
     ("ignoreiosrestrictions", .ignoreIOSRestrictions, "Ayu.IgnoreIOSRestrictions", false),
     ("disableads", .disableAds, "Ayu.DisableAds", false),
     ("disablelinkwarning", .disableLinkWarning, "Ayu.DisableLinkWarning", false),

@@ -40,6 +40,7 @@ import DeviceProximity
 import ShimmeringLinkNode
 import StaticGlassBackground
 import ChatInputDictation
+import AyuLoudnessBadge
 
 private struct FetchControls {
     let fetch: (Bool) -> Void
@@ -229,6 +230,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var arguments: Arguments?
     private var presentationData: ChatPresentationData?
     private var file: TelegramMediaFile?
+    private let ayuLoudBadge = AyuLoudBadge(height: 16.0, fontSize: 11.0)
     private var progressFrame: CGRect?
     // Bubble mode off: an incoming file's control is a glass circle (an image of it) tinted with the control's colour,
     // under its glyph.
@@ -1234,6 +1236,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             strongSelf.titleNode.frame = titleFrame
                             strongSelf.descriptionNode.frame = descriptionFrame
                             strongSelf.descriptionMeasuringNode.frame = CGRect(origin: CGPoint(), size: descriptionMeasuringLayout.size)
+                            strongSelf.ayuLoudBadge.update(context: arguments.context, file: arguments.file, locale: arguments.presentationData.strings.baseLanguageCode)
+                            let ayuLoudAnchor = CGRect(origin: descriptionFrame.origin, size: CGSize(width: isVoice ? max(descriptionFrame.width, descriptionMeasuringLayout.size.width) : descriptionFrame.width, height: descriptionFrame.height))
+                            strongSelf.ayuLoudBadge.place(in: strongSelf.view, .trailing(ayuLoudAnchor, maxX: boundingWidth - (statusSizeAndApply?.0.width ?? 0.0) - 8.0, fallback: progressFrame))
                                     
                             if let updatedAudioTranscriptionState = updatedAudioTranscriptionState {
                                 strongSelf.audioTranscriptionState = updatedAudioTranscriptionState

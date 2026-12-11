@@ -1544,6 +1544,9 @@
 "Ayu.ArrowIcon.Subtitle" = "Pick a color for the arrow icon.";
 "Ayu.NSFWFilter" = "Filter NSFW";
 "Ayu.NSFWFilterInfo" = "Blurs adult photos, videos and stickers in chats right on your phone; tap one to see it. Model: NSFWDetector © 2018 LOVOO GmbH (BSD-3).";
+"Ayu.LoudWarning" = "Loud warning";
+"Ayu.LoudWarningInfo" = "Shows ⚠ Loud on videos, round videos, voice messages and audio that start very loud or are loud throughout, so you can turn the volume down first. Checked on your phone after the file downloads.";
+"Ayu.LoudWarning.Badge" = "Loud";
 "Ayu.Settings.Export" = "Export settings";
 "Ayu.Settings.Import" = "Import settings";
 "Ayu.Settings.ExportInfo" = "One config file with all AyuGram and Swiftgram settings. Keys, tokens, hidden chats and account data are not included.";

@@ -31,6 +31,7 @@ import TelegramStringFormatting
 import InvisibleInkDustNode
 import StaticGlassBackground
 import ChatMessageLocalTranscription
+import AyuLoudnessBadge
 
 public struct ChatMessageInstantVideoItemLayoutResult {
     public let contentSize: CGSize
@@ -105,6 +106,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     private var item: ChatMessageBubbleContentItem?
     private var automaticDownload: Bool?
     public var media: TelegramMediaFile?
+    private let ayuLoudBadge = AyuLoudBadge()
     public var appliedForwardInfo: ChatMessageAppliedForwardInfo?
         
     private let fetchDisposable = MetaDisposable()
@@ -714,6 +716,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     }
                     
                     strongSelf.media = updatedFile
+                    strongSelf.ayuLoudBadge.update(context: item.context, file: updatedFile, locale: item.presentationData.strings.baseLanguageCode)
+                    strongSelf.ayuLoudBadge.place(in: strongSelf.view, .insideTopCenter(displayVideoFrame))
                     
                     if let infoBackgroundImage = strongSelf.infoBackgroundNode.image, let muteImage = strongSelf.muteIconNode.image {
                         let infoWidth = muteImage.size.width

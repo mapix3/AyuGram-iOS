@@ -2,6 +2,7 @@ import SGSimpleSettings
 import Foundation
 import UIKit
 import AVFoundation
+import AyuLoudnessBadge
 import AsyncDisplayKit
 import SwiftSignalKit
 import Display
@@ -439,6 +440,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
     private let imageNode: TransformImageNode
     private var ayuNSFWGuard: AyuNSFWGuard?
     private let ayuNSFWFrameDisposable = MetaDisposable()
+    private let ayuLoudBadge = AyuLoudBadge()
     private var ayuNSFWFrameKey: String?
     private var currentImageArguments: TransformImageArguments?
     /// Over a forwarded story's media area while the story is being fetched (the area already has its final size).
@@ -2021,6 +2023,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             }
                             strongSelf.currentImageArguments = arguments
                             imageApply(transition)
+                            strongSelf.ayuLoudBadge.update(context: context, file: media as? TelegramMediaFile, locale: presentationData.strings.baseLanguageCode)
+                            strongSelf.ayuLoudBadge.place(in: strongSelf.pinchContainerNode.contentNode.view, .insideBottomLeft(CGRect(origin: CGPoint(), size: imageFrame.size)))
                             
                             var storyIsLoading = false
                             if let story = media as? TelegramMediaStory, message.associatedStories[story.storyId] == nil {

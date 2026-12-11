@@ -401,6 +401,7 @@ public struct AyuGramExtraSettings: Codable, Equatable {
     public var profileNowPlaying = false
     public var sensitiveContent = false
     public var nsfwFilter = false
+    public var loudWarning = true
     /// Keeps the app running in the background with silent audio and posts local notifications: 0 off, -1 always, else minutes after leaving the app.
 
     public var sendsSilently: Bool {
@@ -443,6 +444,7 @@ public struct AyuGramExtraSettings: Codable, Equatable {
         self.profileNowPlaying = try container.decodeIfPresent(Bool.self, forKey: .profileNowPlaying) ?? defaults.profileNowPlaying
         self.sensitiveContent = try container.decodeIfPresent(Bool.self, forKey: .sensitiveContent) ?? defaults.sensitiveContent
         self.nsfwFilter = try container.decodeIfPresent(Bool.self, forKey: .nsfwFilter) ?? defaults.nsfwFilter
+        self.loudWarning = try container.decodeIfPresent(Bool.self, forKey: .loudWarning) ?? defaults.loudWarning
     }
 }
 
