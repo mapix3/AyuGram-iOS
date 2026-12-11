@@ -152,5 +152,5 @@ func ayuProfileNowPlayingCard(peerId: EnginePeer.Id?, languageCode: String) -> P
     }
     let label = i18n("Ayu.ProfileExtras.NowPlayingLabel", languageCode)
     let via = i18n("Ayu.ProfileExtras.NowPlayingVia", languageCode, "%@").replacingOccurrences(of: "%@", with: source)
-    return .nowPlaying(label: label, title: nowPlaying.title, artist: nowPlaying.artist, via: via, cover: nowPlaying.cover)
+    return .nowPlaying(label: label, title: nowPlaying.title, artist: nowPlaying.artist, via: via, cover: nowPlaying.cover, rawPeerId: entry.id)
 }

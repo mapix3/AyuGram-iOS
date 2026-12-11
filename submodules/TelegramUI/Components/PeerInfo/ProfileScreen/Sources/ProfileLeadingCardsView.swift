@@ -24,7 +24,7 @@ final class ProfileLeadingCardView: UIView {
         /// Today's `PeerInfoScreenCommunityItem`: the community's 30 pt avatar, its title in the list font and its chat
         /// count, a disclosure arrow; 58 pt. A tap opens the community.
         case community(title: String, subtitle: String?, peer: EnginePeer, fontSize: CGFloat)
-        case nowPlaying(label: String, title: String, artist: String, via: String, cover: String?)
+        case nowPlaying(label: String, title: String, artist: String, via: String, cover: String?, rawPeerId: Int64)
     }
 
     struct Colors: Equatable {
@@ -168,7 +168,7 @@ final class ProfileLeadingCardView: UIView {
             self.textLabel.isHidden = false
         }
         switch content {
-        case let .nowPlaying(label, title, artist, via, cover):
+        case let .nowPlaying(label, title, artist, via, cover, rawPeerId):
             self.iconView.isHidden = true
             self.textLabel.isHidden = true
             for line in self.lineViews {
@@ -183,7 +183,7 @@ final class ProfileLeadingCardView: UIView {
                 return view
             }()
             view.isHidden = false
-            let height = view.update(label: label, title: title, artist: artist, via: via, cover: cover, width: width, textColor: colors.text, labelColor: colors.label)
+            let height = view.update(label: label, title: title, artist: artist, via: via, cover: cover, rawPeerId: rawPeerId, width: width, textColor: colors.text, labelColor: colors.label)
             view.frame = CGRect(x: 0.0, y: 0.0, width: width, height: height)
             self.accessibilityLabel = label + ". " + title + (artist.isEmpty ? "" : ", " + artist)
             return height

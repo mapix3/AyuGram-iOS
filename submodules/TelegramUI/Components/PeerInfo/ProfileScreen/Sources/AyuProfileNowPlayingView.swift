@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import SGSimpleSettings
 
 final class AyuProfileNowPlayingView: UIView {
     private static let coverSize: CGFloat = 64.0
@@ -25,6 +26,8 @@ final class AyuProfileNowPlayingView: UIView {
     private var bars: [CALayer] = []
     private var coverURL: String?
     private var task: URLSessionDataTask?
+    private var rawPeerId: Int64?
+    private var refreshTimer: Foundation.Timer?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -70,9 +73,32 @@ final class AyuProfileNowPlayingView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    deinit {
+        self.refreshTimer?.invalidate()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         self.updateAnimations()
+        self.updateRefresh()
+    }
+
+    private func updateRefresh() {
+        guard self.window != nil, let rawPeerId = self.rawPeerId else {
+            self.refreshTimer?.invalidate()
+            self.refreshTimer = nil
+            return
+        }
+        if self.refreshTimer != nil {
+            return
+        }
+        AyuGramProfileRelay.shared.request(rawIds: [rawPeerId], force: true)
+        self.refreshTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true, block: { [weak self] _ in
+            guard let self, self.window != nil, let rawPeerId = self.rawPeerId else {
+                return
+            }
+            AyuGramProfileRelay.shared.request(rawIds: [rawPeerId], force: true)
+        })
     }
 
     private func updateAnimations() {
@@ -109,7 +135,7 @@ final class AyuProfileNowPlayingView: UIView {
         }
     }
 
-    func update(label: String, title: String, artist: String, via: String, cover: String?, width: CGFloat, textColor: UIColor, labelColor: UIColor) -> CGFloat {
+    func update(label: String, title: String, artist: String, via: String, cover: String?, rawPeerId: Int64, width: CGFloat, textColor: UIColor, labelColor: UIColor) -> CGFloat {
         let inset = AyuProfileNowPlayingView.inset
         let coverSize = AyuProfileNowPlayingView.coverSize
         let discSize = AyuProfileNowPlayingView.discSize
@@ -161,6 +187,12 @@ final class AyuProfileNowPlayingView: UIView {
 
         self.loadCover(cover)
         self.updateAnimations()
+        if self.rawPeerId != rawPeerId {
+            self.rawPeerId = rawPeerId
+            self.refreshTimer?.invalidate()
+            self.refreshTimer = nil
+        }
+        self.updateRefresh()
         return height
     }
 
