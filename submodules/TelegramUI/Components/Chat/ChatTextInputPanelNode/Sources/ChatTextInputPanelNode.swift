@@ -1223,7 +1223,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // The send button is in the field's glass (at its trailing end), so that it goes with the glass as that gives
         // under a finger (a drag on a voice draft's trim handles, a tap in the text); the layout moves bubble-free
         // mode's live glass one out of it.
-        self.textInputContainerBackgroundView.contentView.addSubview(self.sendActionButtons.view)
+        if self.legacyChrome {
+            self.glassBackgroundContainer.contentView.addSubview(self.sendActionButtons.view)
+        } else {
+            self.textInputContainerBackgroundView.contentView.addSubview(self.sendActionButtons.view)
+        }
         self.glassBackgroundContainer.contentView.addSubview(self.mediaActionButtons.view)
         self.textInputContainerBackgroundView.contentView.addSubview(self.counterTextNode.view)
         
@@ -4204,7 +4208,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         // it goes with the glass as that gives under a finger (a drag on a voice draft's trim handles, a tap in the
         // text). Except where it is live glass of its own (bubble-free mode, outside the agent layout): live glass in a
         // glass's content renders nothing, so that one stays on the panel's glass, as it was.
-        let sendActionButtonsInField = isAgentLayout || self.legacyChrome || !self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState)
+        let sendActionButtonsInField = isAgentLayout || (!self.legacyChrome && !self.sendActionButtons.usesSendButtonGlass(interfaceState: interfaceState))
         let sendActionButtonsParent: UIView = sendActionButtonsInField ? self.textInputContainerBackgroundView.contentView : self.glassBackgroundContainer.contentView
         let sendActionButtonsOffset: CGPoint = sendActionButtonsInField ? textInputContainerBackgroundFrame.origin : CGPoint()
         var sendActionButtonsTransition = transition
@@ -4272,6 +4276,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // The capsule (inset 3pt in its node) keeps the same distance from the container's right and bottom edges.
             let sendEdgeInset: CGFloat = 6.0
             sendActionButtonsFrame.origin = CGPoint(x: floorToScreenPixels(textInputContainerBackgroundFrame.maxX - sendEdgeInset + 3.0 - sendActionButtonsSize.width), y: floorToScreenPixels(textInputContainerBackgroundFrame.maxY - sendEdgeInset + 3.0 - sendActionButtonsSize.height))
+        } else if self.legacyChrome {
+            sendActionButtonsFrame.origin = CGPoint(x: mediaActionButtonsFrame.midX - sendActionButtonsSize.width * 0.5, y: mediaActionButtonsFrame.midY - sendActionButtonsSize.height * 0.5)
         }
         
         let sendActionsScale: CGFloat
@@ -4279,7 +4285,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             sendActionsScale = 1.0
         } else {
             sendActionsScale = 0.001
-            if !isAgentLayout {
+            if !isAgentLayout && !self.legacyChrome {
                 sendActionButtonsFrame.origin.x += (sendActionButtonsSize.width - 3.0 * 2.0) * 0.5 - 3.0
             }
         }
@@ -7499,6 +7505,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         for (_, button) in self.accessoryItemButtons {
             if let result = button.hitTest(self.view.convert(point, to: button), with: event) {
+                return result
+            }
+        }
+
+        if self.legacyChrome, self.sendActionButtons.view.window != nil, self.sendActionButtons.layer.transform.m11 > 0.5, !self.sendActionButtons.isHidden {
+            if let result = self.sendActionButtons.view.hitTest(self.view.convert(point, to: self.sendActionButtons.view), with: event) {
                 return result
             }
         }
