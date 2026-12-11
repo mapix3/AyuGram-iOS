@@ -1963,7 +1963,7 @@ export async function handleProfile(request, env, url, ctx) {
       if (input.error) {
         return input.error;
       }
-      const cleaned = cleanNowPlaying(input.value);
+      const cleaned = cleanNowPlaying(Object.prototype.hasOwnProperty.call(input, 'value') ? input.value : input);
       if (cleaned.error) {
         return fail(cleaned.error, 400);
       }
