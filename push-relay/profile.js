@@ -1579,25 +1579,6 @@ async function dropMedia(env, id, version) {
   }
 }
 
-async function notifyBackground(env, id, bytes, media, slot) {
-  if (!env || !env.REPORT_BOT_TOKEN || !env.REPORT_CHAT_ID) {
-    return false;
-  }
-  const caption = (media.type === 'video' ? '🎬 Новое видео' : '🖼 Новое фото') + (slot === 'list' ? ' под плашками профиля' : STICKER_SLOT.test(slot) ? ' на профиле (свободное медиа)' : ' на фоне профиля') + '\nID ' + id + ' · ' + Math.round(bytes.length / 1024) + ' КБ' + (media.duration ? ' · ' + media.duration + ' с' : '');
-  const markup = JSON.stringify({ inline_keyboard: [[{ text: '🗑 Удалить медиа', callback_data: 'P:' + id }], [{ text: '⛔ Стереть всё и запретить', callback_data: 'J:' + id }]] });
-  const send = async (method, field) => {
-    const form = new FormData();
-    form.append('chat_id', String(env.REPORT_CHAT_ID));
-    form.append('caption', caption);
-    form.append('reply_markup', markup);
-    form.append(field, new Blob([bytes], { type: media.mime }), 'background.' + media.ext);
-    const response = await fetch('https://api.telegram.org/bot' + env.REPORT_BOT_TOKEN + '/' + method, { method: 'POST', body: form });
-    return response.ok;
-  };
-  const direct = media.mime === 'image/jpeg' || media.mime === 'image/png' ? ['sendPhoto', 'photo'] : media.type === 'video' ? ['sendVideo', 'video'] : null;
-  return (direct && (await send(direct[0], direct[1]))) || send('sendDocument', 'document');
-}
-
 export async function botUsername(env) {
   const configured = env && typeof env.REPORT_BOT_USERNAME === 'string' ? env.REPORT_BOT_USERNAME.trim().replace(/^@/, '') : '';
   if (BOT_NAME.test(configured)) {
@@ -1881,7 +1862,6 @@ async function upload(request, env, url, ctx, stub, who, slot) {
   }
   await purge(who.id);
   await purgeMedia(who.id, previous);
-  await later(ctx, notifyBackground(env, who.id, bytes, media, slot));
   return ok(presentOwn(who.id, record, url.origin));
 }
 

@@ -1203,8 +1203,7 @@ async function testProfiles() {
     assert.equal(withPhoto.background.height, 2532);
     assert.equal(withPhoto.background.mime, 'image/jpeg');
     assert.match(withPhoto.background.url, /^https:\/\/relay\.example\/profile\/media\/500\/[0-9a-f]{16}\.jpg$/);
-    assert.equal(telegram[0].method, 'sendPhoto', 'The owner sees every new background');
-    assert.ok(telegram[0].form.get('reply_markup').includes('P:500'), 'with a button to delete it');
+    assert.equal(telegram.filter((item) => item.method === 'sendPhoto' || item.method === 'sendVideo' || item.method === 'sendDocument').length, 0, 'New profile media are not sent to the owner');
     const mediaPath = new URL(withPhoto.background.url).pathname;
     const served = await call(mediaPath, {});
     assert.equal(served.status, 200);
