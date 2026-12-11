@@ -10,6 +10,7 @@ import Postbox
 import TelegramCore
 import AccountContext
 import TelegramPresentationData
+import TelegramUIPreferences
 import TelegramStringFormatting
 import LocalizedPeerData
 import SGStrings
@@ -65,7 +66,7 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
     private var controller: AVPictureInPictureController?
     private var possibleObservation: NSKeyValueObservation?
     private var disposable: Disposable?
-    private var keepAlive: Timer?
+    private var keepAlive: Foundation.Timer?
     private var items: [AyuGramChatPiPItem] = []
     private var unseen = 0
     private var offset = 0
@@ -181,7 +182,7 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
             self?.update(items)
         })
 
-        let timer = Timer(timeInterval: 2.0, repeats: true, block: { [weak self] _ in
+        let timer = Foundation.Timer(timeInterval: 2.0, repeats: true, block: { [weak self] _ in
             self?.enqueue()
         })
         RunLoop.main.add(timer, forMode: .common)
