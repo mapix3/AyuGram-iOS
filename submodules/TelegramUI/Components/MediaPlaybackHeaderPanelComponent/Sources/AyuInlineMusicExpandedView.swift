@@ -53,7 +53,8 @@ private func ayuInlineFormatTime(_ seconds: Double, negative: Bool = false) -> S
 }
 
 private func ayuInlineIsThermallyConstrained() -> Bool {
-    return !AyuGramThermalBudget.allowsDecorativeMotion
+    let info = ProcessInfo.processInfo
+    return info.isLowPowerModeEnabled || info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
 }
 
 func ayuInlineMakeFallbackArtwork(title: String, isVoiceOrVideo: Bool, isDark: Bool) -> UIImage {
@@ -470,7 +471,6 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     private let expandedContainer = UIView()
     private let scrubberView = AyuInlineScrubberView()
-    private let stopButton = UIButton(type: .custom)
     private let previousButton = UIButton(type: .custom)
     private let playButton = UIButton(type: .custom)
     private let nextButton = UIButton(type: .custom)
@@ -504,7 +504,6 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
     var onNext: (() -> Void)?
     var onSeek: ((Double) -> Void)?
     var onHide: (() -> Void)?
-    var onStop: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -545,12 +544,15 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
         }
         self.expandedContainer.addSubview(self.scrubberView)
 
-        self.stopButton.addTarget(self, action: #selector(self.stopPressed), for: .touchUpInside)
         self.previousButton.addTarget(self, action: #selector(self.previousPressed), for: .touchUpInside)
         self.playButton.addTarget(self, action: #selector(self.playPausePressed), for: .touchUpInside)
         self.nextButton.addTarget(self, action: #selector(self.nextPressed), for: .touchUpInside)
-        for button in [self.stopButton, self.previousButton, self.playButton, self.nextButton] {
+        for button in [self.previousButton, self.playButton, self.nextButton] {
             self.expandedContainer.addSubview(button)
+        }
+        for button in [self.miniPlayButton, self.closeButton, self.previousButton, self.playButton, self.nextButton] {
+            button.addTarget(self, action: #selector(self.buttonPressDown(_:)), for: [.touchDown, .touchDragEnter])
+            button.addTarget(self, action: #selector(self.buttonPressUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchDragExit, .touchCancel])
         }
         self.expandedContainer.addSubview(self.equalizerView)
 
@@ -584,6 +586,9 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if self.window != nil && self.bounds.width > 0.0 {
+            self.resetPendingAnimations(size: self.bounds.size)
+        }
         self.updateDisplayLink()
     }
 
@@ -606,7 +611,6 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
         if previous?.controlColor != state.controlColor || previous == nil {
             let color = state.controlColor
             self.closeButton.setImage(self.symbol("xmark", size: 13.0, weight: .semibold, color: color), for: .normal)
-            self.stopButton.setImage(self.symbol("stop.fill", size: 17.0, weight: .regular, color: color), for: .normal)
             self.previousButton.setImage(self.symbol("backward.fill", size: 22.0, weight: .regular, color: color), for: .normal)
             self.nextButton.setImage(self.symbol("forward.fill", size: 22.0, weight: .regular, color: color), for: .normal)
             self.miniTrack.backgroundColor = state.secondaryTextColor.withAlphaComponent(0.2)
@@ -626,7 +630,6 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
             self.playButton.accessibilityLabel = label
         }
         self.closeButton.accessibilityLabel = strings.hide
-        self.stopButton.accessibilityLabel = strings.stop
         self.previousButton.accessibilityLabel = strings.previous
         self.nextButton.accessibilityLabel = strings.next
 
@@ -722,8 +725,10 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
         }
         self.artworkView.frame = artworkFrame
         self.artworkView.layer.cornerRadius = expanded ? 10.0 : 6.0
-        self.closeButton.frame = closeFrame
-        self.miniPlayButton.frame = CGRect(x: width - 82.0, y: 0.0, width: 40.0, height: 40.0)
+        self.closeButton.bounds = CGRect(origin: CGPoint(), size: closeFrame.size)
+        self.closeButton.center = CGPoint(x: closeFrame.midX, y: closeFrame.midY)
+        self.miniPlayButton.bounds = CGRect(x: 0.0, y: 0.0, width: 40.0, height: 40.0)
+        self.miniPlayButton.center = CGPoint(x: width - 62.0, y: 20.0)
 
         self.titleContainer.bounds = CGRect(origin: CGPoint(), size: titleFrame.size)
         self.titleContainer.center = CGPoint(x: titleFrame.midX, y: titleFrame.midY)
@@ -749,10 +754,12 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
         let rowY: CGFloat = 34.0
         let rowHeight: CGFloat = 46.0
         let centerX = floor(width * 0.5)
-        self.playButton.frame = CGRect(x: centerX - 26.0, y: rowY, width: 52.0, height: rowHeight)
-        self.previousButton.frame = CGRect(x: centerX - 26.0 - 64.0, y: rowY, width: 52.0, height: rowHeight)
-        self.nextButton.frame = CGRect(x: centerX + 26.0 + 12.0, y: rowY, width: 52.0, height: rowHeight)
-        self.stopButton.frame = CGRect(x: 8.0, y: rowY, width: 46.0, height: rowHeight)
+        self.playButton.bounds = CGRect(x: 0.0, y: 0.0, width: 52.0, height: rowHeight)
+        self.playButton.center = CGPoint(x: centerX, y: rowY + rowHeight * 0.5)
+        self.previousButton.bounds = CGRect(x: 0.0, y: 0.0, width: 52.0, height: rowHeight)
+        self.previousButton.center = CGPoint(x: centerX - 64.0, y: rowY + rowHeight * 0.5)
+        self.nextButton.bounds = CGRect(x: 0.0, y: 0.0, width: 52.0, height: rowHeight)
+        self.nextButton.center = CGPoint(x: centerX + 64.0, y: rowY + rowHeight * 0.5)
         self.equalizerView.frame = CGRect(x: width - 14.0 - 34.0, y: rowY + 11.0, width: 34.0, height: 24.0)
         self.renderProgress()
     }
@@ -823,11 +830,33 @@ final class AyuMusicIslandView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func closePressed() {
-        self.onHide?()
+        if self.isExpanded {
+            self.onRequestCollapse?()
+        } else {
+            self.onHide?()
+        }
     }
 
-    @objc private func stopPressed() {
-        self.onStop?()
+    @objc private func buttonPressDown(_ sender: UIButton) {
+        UIView.animate(withDuration: 0.12, delay: 0.0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+            sender.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+        }, completion: nil)
+    }
+
+    @objc private func buttonPressUp(_ sender: UIButton) {
+        if sender.transform != .identity {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+        UIView.animate(withDuration: 0.4, delay: 0.0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            sender.transform = .identity
+        }, completion: nil)
+    }
+
+    func resetPendingAnimations(size: CGSize) {
+        for view in [self, self.expandedContainer, self.artworkView, self.titleContainer, self.closeButton, self.miniPlayButton, self.miniTrack] as [UIView] {
+            view.layer.removeAllAnimations()
+        }
+        self.layout(size: size, animated: false)
     }
 
     @objc private func previousPressed() {

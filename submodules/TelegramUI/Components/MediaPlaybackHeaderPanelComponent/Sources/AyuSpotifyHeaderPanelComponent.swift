@@ -142,6 +142,13 @@ public final class AyuSpotifyHeaderPanelComponent: Component {
             super.didMoveToWindow()
             if self.window == nil && self.isExpanded {
                 self.setExpanded(false, animated: false)
+            } else if self.window != nil, let island = self.island {
+                let expectedHeight = self.isExpanded ? AyuMusicIslandView.expandedHeight : AyuMusicIslandView.collapsedHeight
+                if abs(island.bounds.height - expectedHeight) > 0.5 || abs(self.bounds.height - expectedHeight) > 0.5 {
+                    island.frame = CGRect(origin: CGPoint(), size: CGSize(width: island.bounds.width, height: expectedHeight))
+                    island.resetPendingAnimations(size: island.bounds.size)
+                    self.component?.controller()?.requestLayout(transition: .immediate)
+                }
             }
         }
 
@@ -260,13 +267,6 @@ public final class AyuSpotifyHeaderPanelComponent: Component {
                 }
                 self.setExpanded(false, animated: false)
                 GlobalControlPanelsContext.ayuDismissSpotifyPanel(uri: component.data.uri)
-            }
-            island.onStop = { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.setExpanded(false, animated: false)
-                self.panel?.close?()
             }
             return island
         }

@@ -1360,7 +1360,7 @@
 "Ayu.MusicLinkCards" = "Music link cards";
 "Ayu.MusicLinkCardsInfo" = "Show rich music cards for SoundCloud, Spotify and Apple Music links in chats";
 "Ayu.MusicIsland" = "Player island on long press";
-"Ayu.MusicIslandInfo" = "Cover on the bar, swipe it left or right to switch tracks, drag along the bottom edge to seek. Hold to expand with controls; the cross hides the bar without stopping the music";
+"Ayu.MusicIslandInfo" = "Cover on the bar, swipe it left or right to switch tracks, drag along the bottom edge to seek. Hold to expand with controls; in the open island the cross folds it back, on the bar it hides the bar without stopping the music";
 "Ayu.MusicIsland.Hide" = "Hide";
 "Ayu.MusicIsland.Previous" = "Previous track";
 "Ayu.MusicIsland.Next" = "Next track";
