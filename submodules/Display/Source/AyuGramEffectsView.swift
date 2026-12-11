@@ -127,6 +127,8 @@ private struct AyuGramSurface {
 private final class AyuGramWeakView {
     weak var view: UIView?
     weak var host: CALayer?
+    var radius: CGFloat?
+    var radiusSize: CGSize = .zero
     let key: Int
     let isTabBar: Bool
     let isChrome: Bool
@@ -743,8 +745,46 @@ public final class AyuGramEffectsView: UIView {
         }
     }
 
+    private struct RadiusKey: Hashable {
+        let width: Int
+        let height: Int
+        init(_ size: CGSize) {
+            self.width = Int((size.width * 2.0).rounded())
+            self.height = Int((size.height * 2.0).rounded())
+        }
+    }
+
+    private static var surfaceRadii: [RadiusKey: CGFloat] = [:]
+
+    private static func radius(of surface: CGRect) -> CGFloat {
+        let full = min(surface.height, surface.width) / 2.0
+        if let value = AyuGramEffectsView.surfaceRadii[RadiusKey(surface.size)] {
+            return min(full, value)
+        }
+        return full
+    }
+
+    private static func measureRadius(of view: UIView) -> CGFloat? {
+        let size = view.bounds.size
+        var best: CGFloat = 0.0
+        func visit(_ layer: CALayer, depth: Int) {
+            if depth > 4 {
+                return
+            }
+            let bounds = layer.bounds
+            if layer.cornerRadius > 0.5 && abs(bounds.width - size.width) < 3.0 && abs(bounds.height - size.height) < 3.0 {
+                best = max(best, layer.cornerRadius)
+            }
+            for sublayer in layer.sublayers ?? [] {
+                visit(sublayer, depth: depth + 1)
+            }
+        }
+        visit(view.layer, depth: 0)
+        return best > 0.5 ? min(best, min(size.width, size.height) / 2.0) : nil
+    }
+
     private static func ledge(surface: CGRect) -> CGFloat {
-        let radius = min(surface.height, surface.width) / 2.0
+        let radius = AyuGramEffectsView.radius(of: surface)
         return max(3.0, min(11.0, radius * 0.5))
     }
 
@@ -870,6 +910,16 @@ public final class AyuGramEffectsView: UIView {
             }
             let layer = view.layer.presentation() ?? view.layer
             let rect = layer.convert(layer.bounds, to: targetLayer)
+            if item.radiusSize != view.bounds.size {
+                item.radiusSize = view.bounds.size
+                item.radius = AyuGramEffectsView.measureRadius(of: view)
+            }
+            if let measured = item.radius {
+                if AyuGramEffectsView.surfaceRadii.count > 200 {
+                    AyuGramEffectsView.surfaceRadii = [:]
+                }
+                AyuGramEffectsView.surfaceRadii[RadiusKey(rect.size)] = measured
+            }
             if rect.width < 26.0 || rect.height < 26.0 || rect.height > 96.0 || rect.width > size.width * 0.995 || rect.minY < 30.0 || rect.maxY > size.height || rect.minX < -1.0 || rect.maxX > size.width + 1.0 {
                 continue
             }
@@ -967,6 +1017,10 @@ public final class AyuGramEffectsView: UIView {
                 }
                 pile.isTabBar = item.isTabBar
                 pile.isInput = item.isInput
+                if item.isInput && !pile.icicles.isEmpty {
+                    pile.icicles = []
+                    pile.renderedFrame = nil
+                }
                 if pile.heights.count != columns {
                     let previousWidth = pile.previousFrame?.width ?? surface.width
                     pile.heights = AyuGramEffectsView.resample(pile.heights, to: columns)
@@ -994,7 +1048,7 @@ public final class AyuGramEffectsView: UIView {
                 }
                 pile.heights = heights
             }
-            if !item.isTabBar && surface.width > 120.0 && surface.minY > self.bounds.height * 0.5 {
+            if !item.isTabBar && !item.isInput && surface.width > 120.0 && surface.minY > self.bounds.height * 0.5 {
                 pile.icicles = self.makeIcicles(surface: surface)
             }
             pile.lastSurface = surface
@@ -1022,7 +1076,7 @@ public final class AyuGramEffectsView: UIView {
         }
     }
     private func makeIcicles(surface: CGRect) -> [AyuGramIcicle] {
-        let radius = min(surface.width, surface.height) / 2.0
+        let radius = AyuGramEffectsView.radius(of: surface)
         var result: [AyuGramIcicle] = []
         var x = radius * 0.9 + CGFloat.random(in: 0.0 ... 6.0)
         while x < surface.width - radius * 0.9 {
@@ -1052,7 +1106,7 @@ public final class AyuGramEffectsView: UIView {
     }
 
     private static func baseOffset(x: CGFloat, surface: CGRect) -> CGFloat {
-        let radius = min(surface.height, surface.width) / 2.0
+        let radius = AyuGramEffectsView.radius(of: surface)
         let local = x - surface.minX
         let distance: CGFloat
         if local < radius {

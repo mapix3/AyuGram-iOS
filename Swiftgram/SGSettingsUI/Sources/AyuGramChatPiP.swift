@@ -60,6 +60,9 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
     private let strings: PresentationStrings
     private let dateTimeFormat: PresentationDateTimeFormat
     private let nameDisplayOrder: PresentationPersonNameOrder
+    private let wallpaper: TelegramWallpaper
+    private let bubbleCorners: PresentationChatBubbleCorners
+    private var wallpaperImage: UIImage?
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let hostView = UIView()
     private let playback = AyuGramChatPiPPlaybackProxy()
@@ -88,6 +91,9 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         self.strings = presentationData.strings
         self.dateTimeFormat = presentationData.dateTimeFormat
         self.nameDisplayOrder = presentationData.nameDisplayOrder
+        self.wallpaper = presentationData.chatWallpaper
+        self.bubbleCorners = presentationData.chatBubbleCorners
+        self.wallpaperImage = chatControllerBackgroundImage(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, mediaBox: context.account.postbox.mediaBox, knockoutMode: false)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: presentationData.strings.baseLanguageCode)
         formatter.dateFormat = presentationData.dateTimeFormat.timeFormat == .military ? "HH:mm" : "h:mm a"
@@ -326,86 +332,172 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         self.displayLayer.enqueue(sample)
     }
 
-    private func bubbleColor(_ incoming: Bool) -> UIColor {
+    private func bubbleFill(_ incoming: Bool) -> [UIColor] {
         let parted = incoming ? self.theme.chat.message.incoming : self.theme.chat.message.outgoing
-        return parted.bubble.withoutWallpaper.fill.first ?? (incoming ? self.theme.list.itemBlocksBackgroundColor : self.theme.list.itemAccentColor)
+        let fill = parted.bubble.withWallpaper.fill
+        if fill.isEmpty {
+            return [incoming ? self.theme.list.itemBlocksBackgroundColor : self.theme.list.itemAccentColor]
+        }
+        return fill
+    }
+
+    private func bubblePath(_ frame: CGRect, incoming: Bool, tail: Bool) -> UIBezierPath {
+        let main = min(max(self.bubbleCorners.mainRadius, 8.0), frame.height / 2.0, frame.width / 2.0)
+        let aux = min(max(self.bubbleCorners.auxiliaryRadius, 4.0), main)
+        let small = tail && self.bubbleCorners.hasTails ? aux : main
+        let tl = main
+        let tr = main
+        let bl = incoming ? small : main
+        let br = incoming ? main : small
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: frame.minX + tl, y: frame.minY))
+        path.addLine(to: CGPoint(x: frame.maxX - tr, y: frame.minY))
+        path.addArc(withCenter: CGPoint(x: frame.maxX - tr, y: frame.minY + tr), radius: tr, startAngle: -.pi / 2.0, endAngle: 0.0, clockwise: true)
+        path.addLine(to: CGPoint(x: frame.maxX, y: frame.maxY - br))
+        path.addArc(withCenter: CGPoint(x: frame.maxX - br, y: frame.maxY - br), radius: br, startAngle: 0.0, endAngle: .pi / 2.0, clockwise: true)
+        path.addLine(to: CGPoint(x: frame.minX + bl, y: frame.maxY))
+        path.addArc(withCenter: CGPoint(x: frame.minX + bl, y: frame.maxY - bl), radius: bl, startAngle: .pi / 2.0, endAngle: .pi, clockwise: true)
+        path.addLine(to: CGPoint(x: frame.minX, y: frame.minY + tl))
+        path.addArc(withCenter: CGPoint(x: frame.minX + tl, y: frame.minY + tl), radius: tl, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+        path.close()
+        return path
+    }
+
+    private func fill(path: UIBezierPath, colors: [UIColor], frame: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else {
+            return
+        }
+        if colors.count < 2 {
+            colors.first?.setFill()
+            path.fill()
+            return
+        }
+        context.saveGState()
+        path.addClip()
+        let cgColors = colors.map { $0.cgColor } as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cgColors, locations: nil) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: frame.midX, y: frame.minY), end: CGPoint(x: frame.midX, y: frame.maxY), options: [])
+        }
+        context.restoreGState()
+    }
+
+    private func drawBackground(size: CGSize) {
+        let rect = CGRect(origin: .zero, size: size)
+        self.theme.list.plainBackgroundColor.setFill()
+        UIRectFill(rect)
+        guard let image = self.wallpaperImage, image.size.width > 0.0, image.size.height > 0.0 else {
+            return
+        }
+        let ratio = max(size.width / image.size.width, size.height / image.size.height)
+        let drawSize = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
+        image.draw(in: CGRect(x: (size.width - drawSize.width) / 2.0, y: (size.height - drawSize.height) / 2.0, width: drawSize.width, height: drawSize.height))
+    }
+
+    private func drawGlyph(_ name: String, in rect: CGRect, color: UIColor) {
+        let config = UIImage.SymbolConfiguration(pointSize: 11.0, weight: .bold)
+        guard let image = UIImage(systemName: name, withConfiguration: config)?.withTintColor(color, renderingMode: .alwaysOriginal) else {
+            return
+        }
+        image.draw(in: CGRect(x: rect.midX - image.size.width / 2.0, y: rect.midY - image.size.height / 2.0, width: image.size.width, height: image.size.height))
     }
 
     private func draw(size: CGSize) {
         let theme = self.theme
         let dark = theme.overallDarkAppearance
-        let background = theme.list.plainBackgroundColor
-        background.setFill()
-        UIRectFill(CGRect(origin: .zero, size: size))
+        self.drawBackground(size: size)
+        let service = serviceMessageColorComponents(theme: theme, wallpaper: self.wallpaper)
 
-        let barHeight: CGFloat = 40.0
-        let side: CGFloat = 10.0
-        let maxBubble = floor(size.width * 0.78)
+        let barHeight: CGFloat = 30.0
+        let side: CGFloat = 8.0
+        let maxBubble = floor(size.width * 0.8)
         let textFont = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.systemFont(ofSize: 15.0))
-        let nameFont = (AyuGramFontOverride.font(size: 12.5, weight: .semibold) ?? UIFont.systemFont(ofSize: 12.5, weight: .semibold))
-        let timeFont = (AyuGramFontOverride.font(size: 10.5, weight: .regular) ?? UIFont.systemFont(ofSize: 10.5))
-        let serviceFont = (AyuGramFontOverride.font(size: 12.5, weight: .medium) ?? UIFont.systemFont(ofSize: 12.5, weight: .medium))
+        let nameFont = (AyuGramFontOverride.font(size: 13.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 13.0, weight: .semibold))
+        let timeFont = (AyuGramFontOverride.font(size: 11.0, weight: .regular) ?? UIFont.systemFont(ofSize: 11.0))
+        let serviceFont = (AyuGramFontOverride.font(size: 13.0, weight: .medium) ?? UIFont.systemFont(ofSize: 13.0, weight: .medium))
 
-        var y = size.height - 10.0
+        var y = size.height - 8.0
         if !self.following && self.unseen > 0 {
-            y -= 30.0
+            y -= 32.0
         }
         let visible = self.items.count - self.offset
         var index = visible - 1
+        var nextIncoming: Bool?
+        var nextAuthor: String?
         while index >= 0 && y > barHeight {
             let item = self.items[index]
             index -= 1
             if item.service {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
-                let text = NSAttributedString(string: item.text, attributes: [.font: serviceFont, .foregroundColor: UIColor.white, .paragraphStyle: paragraph])
+                let text = NSAttributedString(string: item.text, attributes: [.font: serviceFont, .foregroundColor: service.primaryText, .paragraphStyle: paragraph])
                 let bounds = text.boundingRect(with: CGSize(width: size.width - 60.0, height: 60.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-                let pill = CGRect(x: floor((size.width - bounds.width) / 2.0) - 10.0, y: y - ceil(bounds.height) - 8.0, width: ceil(bounds.width) + 20.0, height: ceil(bounds.height) + 8.0)
-                UIColor(white: 0.0, alpha: dark ? 0.35 : 0.22).setFill()
-                UIBezierPath(roundedRect: pill, cornerRadius: min(12.0, pill.height / 2.0)).fill()
-                text.draw(with: pill.insetBy(dx: 10.0, dy: 4.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                let pill = CGRect(x: floor((size.width - bounds.width) / 2.0) - 10.0, y: y - ceil(bounds.height) - 6.0, width: ceil(bounds.width) + 20.0, height: ceil(bounds.height) + 6.0)
+                service.fill.setFill()
+                UIBezierPath(roundedRect: pill, cornerRadius: min(11.0, pill.height / 2.0)).fill()
+                text.draw(with: pill.insetBy(dx: 10.0, dy: 3.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 y = pill.minY - 8.0
+                nextIncoming = nil
+                nextAuthor = nil
                 continue
             }
+            let tail = nextIncoming != item.incoming || nextAuthor != item.author
             let parted = item.incoming ? theme.chat.message.incoming : theme.chat.message.outgoing
             let textColor = parted.primaryTextColor
             let secondary = parted.secondaryTextColor
-            let showName = self.isGroup && item.incoming && !item.author.isEmpty
-            let contentWidth = maxBubble - 24.0
+            let previousSame = index >= 0 && !self.items[index].service && self.items[index].incoming == item.incoming && self.items[index].author == item.author
+            let showName = self.isGroup && item.incoming && !item.author.isEmpty && !previousSame
+            let contentWidth = maxBubble - 22.0
             let body = NSAttributedString(string: item.text.isEmpty ? " " : item.text, attributes: [.font: textFont, .foregroundColor: textColor])
-            let bodyBounds = body.boundingRect(with: CGSize(width: contentWidth, height: 18.0 * 10.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            let bodyBounds = body.boundingRect(with: CGSize(width: contentWidth, height: 19.0 * 10.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             let name = NSAttributedString(string: item.author, attributes: [.font: nameFont, .foregroundColor: parted.accentTextColor])
-            let nameBounds = showName ? name.boundingRect(with: CGSize(width: contentWidth, height: 16.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil) : .zero
+            let nameBounds = showName ? name.boundingRect(with: CGSize(width: contentWidth, height: 17.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil) : .zero
             let time = NSAttributedString(string: item.time, attributes: [.font: timeFont, .foregroundColor: secondary])
             let timeSize = time.size()
             var bubbleWidth = max(ceil(bodyBounds.width), showName ? ceil(nameBounds.width) : 0.0)
             let lastLineFits = bubbleWidth + timeSize.width + 8.0 <= contentWidth
-            var bubbleHeight = ceil(bodyBounds.height) + 14.0 + (showName ? ceil(nameBounds.height) + 2.0 : 0.0)
+            var bubbleHeight = ceil(bodyBounds.height) + 12.0 + (showName ? ceil(nameBounds.height) + 2.0 : 0.0)
             if lastLineFits {
                 bubbleWidth += timeSize.width + 8.0
             } else {
                 bubbleHeight += timeSize.height
             }
-            bubbleWidth = min(maxBubble, max(bubbleWidth + 24.0, 54.0))
+            bubbleWidth = min(maxBubble, max(bubbleWidth + 22.0, 52.0))
             let x = item.incoming ? side : size.width - side - bubbleWidth
             let frame = CGRect(x: x, y: y - bubbleHeight, width: bubbleWidth, height: bubbleHeight)
-            self.bubbleColor(item.incoming).setFill()
-            UIBezierPath(roundedRect: frame, cornerRadius: 16.0).fill()
-            var textY = frame.minY + 7.0
+            let path = self.bubblePath(frame, incoming: item.incoming, tail: tail)
+            if let context = UIGraphicsGetCurrentContext() {
+                context.saveGState()
+                context.setShadow(offset: CGSize(width: 0.0, height: 0.5), blur: 1.0, color: UIColor(white: 0.0, alpha: dark ? 0.0 : 0.12).cgColor)
+                self.fill(path: path, colors: self.bubbleFill(item.incoming), frame: frame)
+                context.restoreGState()
+            }
+            let stroke = parted.bubble.withWallpaper.stroke
+            if stroke.alpha > 0.01 {
+                stroke.setStroke()
+                path.lineWidth = 0.5
+                path.stroke()
+            }
+            var textY = frame.minY + 6.0
             if showName {
-                name.draw(with: CGRect(x: frame.minX + 12.0, y: textY, width: contentWidth, height: ceil(nameBounds.height)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                name.draw(with: CGRect(x: frame.minX + 11.0, y: textY, width: contentWidth, height: ceil(nameBounds.height)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 textY += ceil(nameBounds.height) + 2.0
             }
-            body.draw(with: CGRect(x: frame.minX + 12.0, y: textY, width: contentWidth, height: ceil(bodyBounds.height)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            time.draw(at: CGPoint(x: frame.maxX - 10.0 - timeSize.width, y: frame.maxY - 5.0 - timeSize.height))
-            y = frame.minY - 6.0
+            body.draw(with: CGRect(x: frame.minX + 11.0, y: textY, width: contentWidth, height: ceil(bodyBounds.height)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            time.draw(at: CGPoint(x: frame.maxX - 9.0 - timeSize.width, y: frame.maxY - 4.0 - timeSize.height))
+            y = frame.minY - (previousSame ? 2.0 : 6.0)
+            nextIncoming = item.incoming
+            nextAuthor = item.author
         }
 
         if self.items.isEmpty {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
-            let text = NSAttributedString(string: i18n("Ayu.PiP.Empty", self.strings.baseLanguageCode), attributes: [.font: (AyuGramFontOverride.font(size: 14.0, weight: .regular) ?? UIFont.systemFont(ofSize: 14.0)), .foregroundColor: theme.list.itemSecondaryTextColor, .paragraphStyle: paragraph])
-            text.draw(with: CGRect(x: 20.0, y: size.height / 2.0 - 10.0, width: size.width - 40.0, height: 40.0), options: [.usesLineFragmentOrigin], context: nil)
+            let text = NSAttributedString(string: i18n("Ayu.PiP.Empty", self.strings.baseLanguageCode), attributes: [.font: (AyuGramFontOverride.font(size: 13.0, weight: .medium) ?? UIFont.systemFont(ofSize: 13.0, weight: .medium)), .foregroundColor: service.primaryText, .paragraphStyle: paragraph])
+            let bounds = text.boundingRect(with: CGSize(width: size.width - 60.0, height: 60.0), options: [.usesLineFragmentOrigin], context: nil)
+            let pill = CGRect(x: floor((size.width - bounds.width) / 2.0) - 12.0, y: floor(size.height / 2.0 - bounds.height / 2.0) - 4.0, width: ceil(bounds.width) + 24.0, height: ceil(bounds.height) + 8.0)
+            service.fill.setFill()
+            UIBezierPath(roundedRect: pill, cornerRadius: min(12.0, pill.height / 2.0)).fill()
+            text.draw(with: pill.insetBy(dx: 12.0, dy: 4.0), options: [.usesLineFragmentOrigin], context: nil)
         }
 
         if !self.following && self.unseen > 0 {
@@ -420,17 +512,21 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         }
 
         let barRect = CGRect(x: 0.0, y: 0.0, width: size.width, height: barHeight)
-        (dark ? UIColor(white: 0.12, alpha: 0.96) : UIColor(white: 0.97, alpha: 0.96)).setFill()
+        (dark ? UIColor(white: 0.11, alpha: 0.94) : UIColor(white: 0.97, alpha: 0.94)).setFill()
         UIRectFill(barRect)
-        UIColor(white: dark ? 1.0 : 0.0, alpha: 0.1).setFill()
+        UIColor(white: dark ? 1.0 : 0.0, alpha: 0.12).setFill()
         UIRectFill(CGRect(x: 0.0, y: barHeight - 0.5, width: size.width, height: 0.5))
-        theme.list.itemSecondaryTextColor.withAlphaComponent(0.5).setFill()
-        UIBezierPath(roundedRect: CGRect(x: size.width / 2.0 - 18.0, y: 6.0, width: 36.0, height: 4.0), cornerRadius: 2.0).fill()
+        let secondaryText = theme.list.itemSecondaryTextColor
+        secondaryText.withAlphaComponent(0.5).setFill()
+        UIBezierPath(roundedRect: CGRect(x: (size.width - 36.0) / 2.0, y: 4.0, width: 36.0, height: 4.0), cornerRadius: 2.0).fill()
+        self.drawGlyph("xmark", in: CGRect(x: 8.0, y: 6.0, width: 22.0, height: 22.0), color: secondaryText)
+        self.drawGlyph("minus", in: CGRect(x: 34.0, y: 6.0, width: 22.0, height: 22.0), color: secondaryText)
+        self.drawGlyph("arrow.up.left.and.arrow.down.right", in: CGRect(x: size.width - 30.0, y: 6.0, width: 22.0, height: 22.0), color: secondaryText)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
-        let titleText = NSAttributedString(string: self.title, attributes: [.font: (AyuGramFontOverride.font(size: 13.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 13.0, weight: .semibold)), .foregroundColor: theme.list.itemPrimaryTextColor, .paragraphStyle: paragraph])
-        titleText.draw(with: CGRect(x: 16.0, y: 15.0, width: size.width - 32.0, height: 18.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        let titleText = NSAttributedString(string: self.title, attributes: [.font: (AyuGramFontOverride.font(size: 12.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 12.0, weight: .semibold)), .foregroundColor: theme.list.itemPrimaryTextColor, .paragraphStyle: paragraph])
+        titleText.draw(with: CGRect(x: 62.0, y: 11.0, width: max(0.0, size.width - 124.0), height: 16.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
     }
 }
 
