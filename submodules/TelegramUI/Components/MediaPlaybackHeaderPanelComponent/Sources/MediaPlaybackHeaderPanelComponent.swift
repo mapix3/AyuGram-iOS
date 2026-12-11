@@ -213,13 +213,6 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                 self.setExpanded(false, animated: false)
                 GlobalControlPanelsContext.ayuDismissMediaPanel(key: String(describing: component.data.item.stableId))
             }
-            island.onStop = { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.setExpanded(false, animated: false)
-                self.panel?.close?()
-            }
             self.islandStatusDisposable?.dispose()
             self.islandStatusDisposable = (component.context.sharedContext.mediaManager.globalMediaPlayerState
             |> deliverOnMainQueue).start(next: { [weak self] value in
