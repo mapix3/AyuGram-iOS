@@ -133,10 +133,13 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
             if let center = self.handleCenter(), hypot(point.x - center.x, point.y - center.y) <= 30.0, let selected = designer.selected {
                 self.panMode = .resize
                 target = selected
-            } else if let selected = designer.selected, let frame = self.frames[selected], frame.insetBy(dx: -12.0, dy: -12.0).contains(point) {
+            } else if let selected = designer.selected, let frame = self.frames[selected], frame.insetBy(dx: -24.0, dy: -24.0).contains(point) {
                 self.panMode = .move
                 target = selected
-            } else if let hit = self.hit(point) {
+            } else if let pinchKey = self.pinchStartKey {
+                self.panMode = .move
+                target = pinchKey
+            } else if designer.selected == nil, let hit = self.hit(point) {
                 self.panMode = .move
                 target = hit
                 designer.selected = hit
@@ -198,7 +201,7 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
         let designer = AyuGramProfileDesigner.shared
         switch recognizer.state {
         case .began:
-            var target = designer.selected
+            var target = self.panStartKey ?? designer.selected
             if target == nil {
                 target = self.hit(recognizer.location(in: view))
                 designer.selected = target
@@ -223,6 +226,12 @@ final class AyuProfileDesignerContext: NSObject, UIGestureRecognizerDelegate {
     }
 
     func hit(_ point: CGPoint) -> String? {
+        if let selected = AyuGramProfileDesigner.shared.selected, let frame = self.frames[selected] {
+            let inset: CGFloat = AyuProfileDesignerContext.cardKeys.contains(selected) ? 0.0 : -12.0
+            if frame.insetBy(dx: inset, dy: inset).contains(point) {
+                return selected
+            }
+        }
         for key in AyuProfileDesignerContext.hitOrder {
             guard let frame = self.frames[key] else {
                 continue

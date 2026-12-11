@@ -171,7 +171,6 @@ public final class AyuGramProfileDesigner {
         self.uploadingStickers.remove(slot)
         if success {
             self.uploadedStickers.insert(slot)
-            self.stickerPreviews.removeValue(forKey: slot)
         } else {
             self.stickerPreviews.removeValue(forKey: slot)
             self.draft.removeValue(forKey: slot)
