@@ -2034,10 +2034,14 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             if backgroundTintView.image == nil {
                 backgroundTintView.image = AyuLegacyUI.isEnabled ? generateStretchableFilledCircleImage(diameter: 2.0, color: .white)?.withRenderingMode(.alwaysTemplate) : generateStretchableFilledCircleImage(diameter: keyboardCornerRadius * 2.0, color: .white)?.withRenderingMode(.alwaysTemplate)
             }
-            backgroundTintView.tintColor = interfaceState.theme.chat.inputMediaPanel.backgroundColor
+            backgroundTintView.tintColor = AyuLegacyUI.isEnabled ? interfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper.withAlphaComponent(1.0) : interfaceState.theme.chat.inputMediaPanel.backgroundColor
 
             transition.updateFrame(view: backgroundView, frame: backgroundFrame)
-            backgroundView.updateColor(color: .clear, forceKeepBlur: true, transition: .immediate)
+            if AyuLegacyUI.isEnabled {
+                backgroundView.updateColor(color: interfaceState.theme.chat.inputPanel.panelBackgroundColorNoWallpaper.withAlphaComponent(1.0), enableBlur: false, transition: .immediate)
+            } else {
+                backgroundView.updateColor(color: .clear, forceKeepBlur: true, transition: .immediate)
+            }
             backgroundView.update(size: backgroundFrame.size, cornerRadius: keyboardCornerRadius, maskedCorners: [.layerMinXMinYCorner, .layerMaxXMinYCorner], transition: transition)
 
             transition.updateFrame(view: backgroundChromeView, frame: backgroundFrame.insetBy(dx: -1.0, dy: 0.0))
