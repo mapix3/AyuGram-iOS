@@ -6665,6 +6665,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         })
     }
 
+    override public var ayuSupportsTabBarSearch: Bool {
+        if case .chatList(.root) = self.location, !self.previewing, !self.isSideList {
+            return true
+        }
+        return false
+    }
+
     override public func tabBarActivateSearch() {
         self.activateSearch(filter: .chats, query: nil)
     }

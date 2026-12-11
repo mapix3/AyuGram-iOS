@@ -6,6 +6,7 @@ public struct AyuGramTabBarLayoutSettings: Codable, Equatable {
     public var titles: [String: String] = [:]
     public var heightOffset: Double = 0.0
     public var lift: Double = 0.0
+    public var hideNews: Bool = false
 
     public init() {}
 
@@ -22,10 +23,11 @@ public struct AyuGramTabBarLayoutSettings: Codable, Equatable {
         self.titles = titles
         self.heightOffset = AyuGramTabBarLayout.clampHeight(try container.decodeIfPresent(Double.self, forKey: .heightOffset) ?? 0.0)
         self.lift = AyuGramTabBarLayout.clampLift(try container.decodeIfPresent(Double.self, forKey: .lift) ?? 0.0)
+        self.hideNews = try container.decodeIfPresent(Bool.self, forKey: .hideNews) ?? false
     }
 
     public var isDefault: Bool {
-        return self.order == AyuGramTabBarLayout.defaultOrder && self.titles.isEmpty && self.heightOffset == 0.0 && self.lift == 0.0
+        return self.order == AyuGramTabBarLayout.defaultOrder && self.titles.isEmpty && self.heightOffset == 0.0 && self.lift == 0.0 && !self.hideNews
     }
 }
 
@@ -34,9 +36,11 @@ public enum AyuGramTabBarLayout {
     public static let contacts = "contacts"
     public static let calls = "calls"
     public static let chats = "chats"
+    public static let news = "news"
     public static let settingsTab = "settings"
-    public static let allIds: [String] = [contacts, calls, chats, settingsTab]
-    public static let defaultOrder: [String] = [contacts, calls, chats, settingsTab]
+    public static let allIds: [String] = [contacts, calls, news, chats, settingsTab]
+    public static let defaultOrder: [String] = [contacts, calls, news, chats, settingsTab]
+    public static var newsAvailable: Bool = false
     public static let heightRange: ClosedRange<Double> = 0.0 ... 24.0
     public static let liftRange: ClosedRange<Double> = 0.0 ... 40.0
     public static let titleLimit = 16

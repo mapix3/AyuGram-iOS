@@ -245,14 +245,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         contactsController.switchToChatsController = {  [weak self] in
             self?.openChatsController(activateSearch: false)
         }
-        if showContactsTab && !showNewsTab {
+        AyuGramTabBarLayout.newsAvailable = showNewsTab
+        let ayuShowNews = showNewsTab && !AyuGramTabBarLayout.settings.hideNews
+        if showContactsTab && !ayuShowNews {
             controllers.append(contactsController)
         }
         
         if showCallsTab {
             controllers.append(callListController)
         }
-        if showNewsTab {
+        if ayuShowNews {
             controllers.append(newsController)
         }
         controllers.append(chatListController)
@@ -289,6 +291,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         AyuGramTabBarLayout.tag(callListController.tabBarItem, id: AyuGramTabBarLayout.calls)
         AyuGramTabBarLayout.tag(chatListController.tabBarItem, id: AyuGramTabBarLayout.chats)
         AyuGramTabBarLayout.tag(accountSettingsController.tabBarItem, id: AyuGramTabBarLayout.settingsTab)
+        AyuGramTabBarLayout.tag(newsController.tabBarItem, id: AyuGramTabBarLayout.news)
         controllers = self.ayuOrderedTabs(controllers, contacts: contactsController, calls: callListController, news: newsController, chats: chatListController, settings: accountSettingsController)
                 
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
@@ -431,7 +434,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         let order = AyuGramTabBarLayout.settings.order
         func rank(_ controller: ViewController, _ fallback: Int) -> Double {
             let id: String?
-            var shift = 0.0
             if controller === contacts {
                 id = AyuGramTabBarLayout.contacts
             } else if controller === calls {
@@ -441,13 +443,12 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             } else if controller === settings {
                 id = AyuGramTabBarLayout.settingsTab
             } else if controller === news {
-                id = AyuGramTabBarLayout.chats
-                shift = -0.5
+                id = AyuGramTabBarLayout.news
             } else {
                 id = nil
             }
             if let id, let index = order.firstIndex(of: id) {
-                return Double(index) + shift
+                return Double(index)
             }
             return Double(order.count + fallback)
         }
@@ -477,13 +478,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
-        if showContactsTab && !showNewsTab {
+        AyuGramTabBarLayout.newsAvailable = showNewsTab
+        let ayuShowNews = showNewsTab && !AyuGramTabBarLayout.settings.hideNews
+        if showContactsTab && !ayuShowNews {
             controllers.append(self.contactsController!)
         }
         if showCallsTab {
             controllers.append(self.callListController!)
         }
-        if showNewsTab, let newsController = self.newsController {
+        if ayuShowNews, let newsController = self.newsController {
             controllers.append(newsController)
         }
         controllers.append(self.chatListController!)

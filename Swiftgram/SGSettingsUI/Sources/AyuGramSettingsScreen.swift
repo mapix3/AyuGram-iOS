@@ -15,7 +15,7 @@ import SGStrings
 import AyuSpotify
 
 private enum AyuScreenSection: Int32 {
-    case hero, ghost, hide, behavior, content, chats, sending, history, transfer, video, client, power, powerRules, update, security, support, assistant, donate, pages, other
+    case hero, ghost, hide, behavior, content, chats, sending, history, transfer, video, readAll, client, power, powerRules, update, security, support, assistant, donate, pages, other
 }
 
 private enum AyuScreenPage: Equatable {
@@ -31,7 +31,7 @@ private enum AyuScreenPage: Equatable {
         case .privacy:
             return [.ghost, .hide, .behavior, .content]
         case .chats:
-            return [.chats, .sending, .history, .transfer, .video]
+            return [.chats, .sending, .history, .transfer, .video, .readAll]
         case .ai:
             return [.assistant]
         case .client:
@@ -80,7 +80,7 @@ private enum AyuScreenToggle: Equatable {
 }
 
 private enum AyuScreenLink: Equatable {
-    case history, appearance, effects, update, checkUpdates, channel, developer, importChat, silentSending, sessionLog, buildInfo, reportScam, searchEngine, assistant, aiProvider, aiKey, aiModel, donate, aiLanguage, aiPersona, aiStyle, aiChatPrefix, aiTypingSpeed, larpStars, larpTon, plugins, supporter, video, profileExtras, deepLinks, hiddenChats, exportSettings, importSettings, ghostExceptions, sendingSettings, swiftgram, swiftgramPro, panels
+    case history, appearance, effects, update, checkUpdates, channel, developer, importChat, silentSending, sessionLog, buildInfo, reportScam, searchEngine, assistant, aiProvider, aiKey, aiModel, donate, aiLanguage, aiPersona, aiStyle, aiChatPrefix, aiTypingSpeed, larpStars, larpTon, plugins, supporter, video, profileExtras, deepLinks, hiddenChats, exportSettings, importSettings, ghostExceptions, sendingSettings, swiftgram, swiftgramPro, panels, readAllMessages
     case page(AyuScreenPage)
     case profileDesigner
     case spotify
@@ -167,10 +167,21 @@ private enum AyuScreenEntry: ItemListNodeEntry {
         case let .header(_, _, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .toggle(_, _, key, symbol, tint, title, subtitle, value, enabled):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon(symbol, color: tint.color), title: title, text: subtitle, value: value, enabled: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
+            let toggleIcon: UIImage
+            if case .premium = key, let real = ayuGramFittedRowImage(PresentationResourcesSettings.premium) {
+                toggleIcon = real
+            } else {
+                toggleIcon = ayuGramRowIcon(symbol, color: tint.color)
+            }
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, icon: toggleIcon, title: title, text: subtitle, value: value, enabled: enabled, maximumNumberOfLines: 0, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.toggle(key, value)
             })
         case let .link(_, _, link, symbol, tint, title, label):
+            if case .readAllMessages = link {
+                return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                    arguments.open(link)
+                })
+            }
             let special: UIImage?
             switch link {
             case .channel:
@@ -179,6 +190,10 @@ private enum AyuScreenEntry: ItemListNodeEntry {
                 special = PresentationResourcesSettings.swiftgram
             case .swiftgramPro:
                 special = PresentationResourcesSettings.swiftgramPro
+            case .larpStars:
+                special = ayuGramFittedRowImage(PresentationResourcesSettings.stars)
+            case .larpTon:
+                special = ayuGramFittedRowImage(PresentationResourcesSettings.ton)
             default:
                 special = nil
             }
@@ -333,6 +348,8 @@ private func ayuScreenAllEntries(data: PresentationData, privacy: AyuGramPrivacy
     entries.append(.header(id: 580, section: .video, text: s("Ayu.Video.Section")))
     entries.append(.link(id: 585, section: .video, link: .video, symbol: "video.fill", tint: .orange, title: s("Ayu.Video.Title"), label: ""))
     entries.append(.footer(id: 590, section: .video, text: s("Ayu.Video.SectionFooter")))
+    entries.append(.link(id: 595, section: .readAll, link: .readAllMessages, symbol: "envelope.open.fill", tint: .red, title: s("Ayu.ReadAll.Title"), label: ""))
+    entries.append(.footer(id: 596, section: .readAll, text: s("Ayu.ReadAll.Footer")))
 
     entries.append(.header(id: 600, section: .client, text: s("Ayu.ClientSection")))
     entries.append(.link(id: 605, section: .client, link: .supporter, symbol: "heart.circle.fill", tint: .red, title: s("Ayu.SupporterBadge"), label: ""))
@@ -815,6 +832,19 @@ private func ayuScreenOpenLink(context: AccountContext, link: AyuScreenLink, pus
         push(ayuGramSupporterController(context: context))
     case .video:
         push(ayuGramVideoSettingsController(context: context))
+    case .readAllMessages:
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        let locale = data.strings.baseLanguageCode
+        present(textAlertController(context: context, title: i18n("Ayu.ReadAll.ConfirmTitle", locale), text: i18n("Ayu.ReadAll.ConfirmText", locale), actions: [
+            TextAlertAction(type: .genericAction, title: data.strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .destructiveAction, title: i18n("Ayu.ReadAll.Confirm", locale), action: {
+                ayuHiddenSettingsToast(context: context, text: i18n("Ayu.ReadAll.Progress", locale), present: present)
+                let _ = (context.engine.messages.ayuGramReadAllMessagesOnServer()
+                |> deliverOnMainQueue).startStandalone(next: { count in
+                    ayuHiddenSettingsToast(context: context, text: i18n("Ayu.ReadAll.Done", locale, "\(count)"), present: present)
+                })
+            })
+        ]))
     case .aiModel:
         let data = context.sharedContext.currentPresentationData.with { $0 }
         let config = AyuGramAssistantConfig.current
@@ -956,6 +986,7 @@ private let ayuDeepTargets: [(String, AyuDeepTarget, String, Bool)] = [
     ("ghostexceptions", .link(.ghostExceptions), "Ayu.GhostExceptions.Title", false),
     ("sendingsettings", .link(.sendingSettings), "Ayu.Sending.Title", false),
     ("panels", .link(.panels), "Ayu.Panels.Title", false),
+    ("readall", .link(.readAllMessages), "Ayu.ReadAll.Title", false),
     ("importsettings", .link(.importSettings), "Ayu.Settings.Import", false),
     ("checkupdates", .link(.checkUpdates), "Ayu.CheckUpdates", false),
     ("donate", .link(.donate), "Ayu.Donate", false),

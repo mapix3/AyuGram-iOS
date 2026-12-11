@@ -211,7 +211,7 @@ public final class MediaPlaybackHeaderPanelComponent: Component {
                     return
                 }
                 self.setExpanded(false, animated: false)
-                GlobalControlPanelsContext.ayuDismissMediaPanel(key: String(describing: component.data.item.stableId))
+                component.context.sharedContext.mediaManager.setPlaylist(nil, type: component.data.kind, control: SharedMediaPlayerControlAction.playback(.pause))
             }
             self.islandStatusDisposable?.dispose()
             self.islandStatusDisposable = (component.context.sharedContext.mediaManager.globalMediaPlayerState

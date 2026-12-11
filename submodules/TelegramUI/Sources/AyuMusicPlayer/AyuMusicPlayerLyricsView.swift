@@ -437,13 +437,13 @@ final class AyuLyricLineView: UIView {
         var height = lead.height
         var all: [(AyuLyricWord, CGRect, CGImage, Int)] = lead.placed.map { ($0.0, $0.1, $0.2, 0) }
         if AyuGramSettings.shared.extra.lyricsRomanization, let roman = ayuLyricsRomanize(self.line.text) {
-            let romanFont = UIFont.systemFont(ofSize: floor(font.pointSize * 0.55), weight: .semibold)
+            let romanFont = (AyuGramFontOverride.font(size: floor(font.pointSize * 0.55), weight: .semibold) ?? UIFont.systemFont(ofSize: floor(font.pointSize * 0.55), weight: .semibold))
             let romanPlaced = self.place(words: ayuLyricsRomanWords(roman, line: self.line), font: romanFont, width: width, originY: height + 2.0, scale: scale, alignRight: self.line.isOpposite)
             all.append(contentsOf: romanPlaced.placed.map { ($0.0, $0.1, $0.2, 2) })
             height += 2.0 + romanPlaced.height
         }
         if !self.line.background.isEmpty {
-            let backgroundFont = UIFont.systemFont(ofSize: floor(font.pointSize * 0.68), weight: .bold)
+            let backgroundFont = (AyuGramFontOverride.font(size: floor(font.pointSize * 0.68), weight: .bold) ?? UIFont.systemFont(ofSize: floor(font.pointSize * 0.68), weight: .bold))
             let background = self.place(words: self.line.background, font: backgroundFont, width: width, originY: height + 4.0, scale: scale, alignRight: self.line.isOpposite)
             all.append(contentsOf: background.placed.map { ($0.0, $0.1, $0.2, 1) })
             height += 4.0 + background.height
@@ -717,7 +717,7 @@ private final class AyuLyricsFooterView: UIView {
         for item in items {
             let label = UILabel()
             label.numberOfLines = 0
-            label.font = UIFont.systemFont(ofSize: item.isPrimary ? 14.0 : 13.0, weight: item.isPrimary ? .bold : .semibold)
+            label.font = (AyuGramFontOverride.font(size: item.isPrimary ? 14.0 : 13.0, weight: item.isPrimary ? .bold : .semibold) ?? UIFont.systemFont(ofSize: item.isPrimary ? 14.0 : 13.0, weight: item.isPrimary ? .bold : .semibold))
             label.textColor = UIColor(white: 1.0, alpha: item.url != nil ? 0.62 : 0.45)
             if item.url != nil {
                 label.attributedText = NSAttributedString(string: item.text, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue, .font: label.font as Any, .foregroundColor: label.textColor as Any])
@@ -770,7 +770,7 @@ final class AyuMusicPlayerLyricsView: UIView, UIScrollViewDelegate {
     private var isUserScrolling = false
     private var resumeTime: Double = 0.0
     private var layoutSize = CGSize()
-    private let font = UIFont.systemFont(ofSize: 31.0, weight: .bold)
+    private let font = (AyuGramFontOverride.font(size: 31.0, weight: .bold) ?? UIFont.systemFont(ofSize: 31.0, weight: .bold))
 
     var topInset: CGFloat = 0.0 {
         didSet {
@@ -814,7 +814,7 @@ final class AyuMusicPlayerLyricsView: UIView, UIScrollViewDelegate {
 
         self.messageLabel.numberOfLines = 0
         self.messageLabel.textAlignment = .left
-        self.messageLabel.font = UIFont.systemFont(ofSize: 31.0, weight: .bold)
+        self.messageLabel.font = (AyuGramFontOverride.font(size: 31.0, weight: .bold) ?? UIFont.systemFont(ofSize: 31.0, weight: .bold))
         self.messageLabel.textColor = UIColor(white: 1.0, alpha: 0.42)
         self.messageLabel.isHidden = true
         self.addSubview(self.messageLabel)

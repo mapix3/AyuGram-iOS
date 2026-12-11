@@ -341,10 +341,10 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         let barHeight: CGFloat = 40.0
         let side: CGFloat = 10.0
         let maxBubble = floor(size.width * 0.78)
-        let textFont = UIFont.systemFont(ofSize: 15.0)
-        let nameFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
-        let timeFont = UIFont.systemFont(ofSize: 10.5)
-        let serviceFont = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+        let textFont = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.systemFont(ofSize: 15.0))
+        let nameFont = (AyuGramFontOverride.font(size: 12.5, weight: .semibold) ?? UIFont.systemFont(ofSize: 12.5, weight: .semibold))
+        let timeFont = (AyuGramFontOverride.font(size: 10.5, weight: .regular) ?? UIFont.systemFont(ofSize: 10.5))
+        let serviceFont = (AyuGramFontOverride.font(size: 12.5, weight: .medium) ?? UIFont.systemFont(ofSize: 12.5, weight: .medium))
 
         var y = size.height - 10.0
         if !self.following && self.unseen > 0 {
@@ -404,14 +404,14 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         if self.items.isEmpty {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
-            let text = NSAttributedString(string: i18n("Ayu.PiP.Empty", self.strings.baseLanguageCode), attributes: [.font: UIFont.systemFont(ofSize: 14.0), .foregroundColor: theme.list.itemSecondaryTextColor, .paragraphStyle: paragraph])
+            let text = NSAttributedString(string: i18n("Ayu.PiP.Empty", self.strings.baseLanguageCode), attributes: [.font: (AyuGramFontOverride.font(size: 14.0, weight: .regular) ?? UIFont.systemFont(ofSize: 14.0)), .foregroundColor: theme.list.itemSecondaryTextColor, .paragraphStyle: paragraph])
             text.draw(with: CGRect(x: 20.0, y: size.height / 2.0 - 10.0, width: size.width - 40.0, height: 40.0), options: [.usesLineFragmentOrigin], context: nil)
         }
 
         if !self.following && self.unseen > 0 {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
-            let text = NSAttributedString(string: "↓ " + i18n("Ayu.PiP.New", self.strings.baseLanguageCode, "\(self.unseen)"), attributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: UIColor.white, .paragraphStyle: paragraph])
+            let text = NSAttributedString(string: "↓ " + i18n("Ayu.PiP.New", self.strings.baseLanguageCode, "\(self.unseen)"), attributes: [.font: (AyuGramFontOverride.font(size: 12.5, weight: .semibold) ?? UIFont.systemFont(ofSize: 12.5, weight: .semibold)), .foregroundColor: UIColor.white, .paragraphStyle: paragraph])
             let textSize = text.size()
             let pill = CGRect(x: floor((size.width - textSize.width) / 2.0) - 12.0, y: size.height - 34.0, width: ceil(textSize.width) + 24.0, height: 24.0)
             theme.list.itemAccentColor.setFill()
@@ -429,7 +429,7 @@ final class AyuGramChatPiP: NSObject, AVPictureInPictureControllerDelegate {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
-        let titleText = NSAttributedString(string: self.title, attributes: [.font: UIFont.systemFont(ofSize: 13.0, weight: .semibold), .foregroundColor: theme.list.itemPrimaryTextColor, .paragraphStyle: paragraph])
+        let titleText = NSAttributedString(string: self.title, attributes: [.font: (AyuGramFontOverride.font(size: 13.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 13.0, weight: .semibold)), .foregroundColor: theme.list.itemPrimaryTextColor, .paragraphStyle: paragraph])
         titleText.draw(with: CGRect(x: 16.0, y: 15.0, width: size.width - 32.0, height: 18.0), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
     }
 }

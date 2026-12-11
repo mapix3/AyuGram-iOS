@@ -120,10 +120,10 @@ private final class AyuQueueCell: UITableViewCell {
         self.artworkView.layer.cornerRadius = 5.0
         self.artworkView.backgroundColor = UIColor(white: 1.0, alpha: 0.1)
         self.contentView.addSubview(self.artworkView)
-        self.titleLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .regular)
+        self.titleLabel.font = (AyuGramFontOverride.font(size: 16.0, weight: .regular) ?? UIFont.systemFont(ofSize: 16.0, weight: .regular))
         self.titleLabel.textColor = .white
         self.contentView.addSubview(self.titleLabel)
-        self.artistLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        self.artistLabel.font = (AyuGramFontOverride.font(size: 14.0, weight: .regular) ?? UIFont.systemFont(ofSize: 14.0, weight: .regular))
         self.artistLabel.textColor = UIColor(white: 1.0, alpha: 0.55)
         self.contentView.addSubview(self.artistLabel)
         self.separator.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
@@ -176,12 +176,12 @@ private final class AyuSpotifyStatusPanel: UIView {
         self.iconView.contentMode = .center
         self.iconView.tintColor = UIColor(white: 1.0, alpha: 0.85)
         self.addSubview(self.iconView)
-        self.titleLabel.font = UIFont.systemFont(ofSize: 20.0, weight: .semibold)
+        self.titleLabel.font = (AyuGramFontOverride.font(size: 20.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 20.0, weight: .semibold))
         self.titleLabel.textColor = .white
         self.titleLabel.textAlignment = .center
         self.titleLabel.numberOfLines = 2
         self.addSubview(self.titleLabel)
-        self.textLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .regular)
+        self.textLabel.font = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.systemFont(ofSize: 15.0, weight: .regular))
         self.textLabel.textColor = UIColor(white: 1.0, alpha: 0.62)
         self.textLabel.textAlignment = .center
         self.textLabel.numberOfLines = 0
@@ -189,7 +189,7 @@ private final class AyuSpotifyStatusPanel: UIView {
         self.button.backgroundColor = UIColor(white: 1.0, alpha: 0.2)
         self.button.layer.cornerRadius = 22.0
         self.button.layer.cornerCurve = .continuous
-        self.button.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.button.titleLabel?.font = (AyuGramFontOverride.font(size: 16.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 16.0, weight: .semibold))
         self.button.setTitleColor(.white, for: .normal)
         self.button.setTitleColor(UIColor(white: 1.0, alpha: 0.5), for: .highlighted)
         self.button.addTarget(self, action: #selector(self.buttonPressed), for: .touchUpInside)
@@ -444,13 +444,13 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         self.grabber.layer.cornerRadius = 2.5
         self.rootView.addSubview(self.grabber)
 
-        self.contextCaptionLabel.font = UIFont.systemFont(ofSize: 11.0, weight: .semibold)
+        self.contextCaptionLabel.font = (AyuGramFontOverride.font(size: 11.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 11.0, weight: .semibold))
         self.contextCaptionLabel.textColor = UIColor(white: 1.0, alpha: 0.6)
         self.contextCaptionLabel.textAlignment = .center
         self.contextCaptionLabel.alpha = 0.0
         self.contextCaptionLabel.text = i18n("Ayu.Spotify.PlayingFrom", self.locale).uppercased()
         self.rootView.addSubview(self.contextCaptionLabel)
-        self.contextTitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .semibold)
+        self.contextTitleLabel.font = (AyuGramFontOverride.font(size: 14.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 14.0, weight: .semibold))
         self.contextTitleLabel.textColor = .white
         self.contextTitleLabel.textAlignment = .center
         self.contextTitleLabel.lineBreakMode = .byTruncatingTail
@@ -497,11 +497,11 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
             self?.toggleReverse()
         }
         self.queueTitleLabel.text = i18n("Ayu.Player.UpNext", self.locale)
-        self.queueTitleLabel.font = UIFont.systemFont(ofSize: 17.0, weight: .bold)
+        self.queueTitleLabel.font = (AyuGramFontOverride.font(size: 17.0, weight: .bold) ?? UIFont.systemFont(ofSize: 17.0, weight: .bold))
         self.queueTitleLabel.textColor = .white
         self.queueContainer.addSubview(self.queueTitleLabel)
         self.queueEmptyLabel.text = i18n("Ayu.Player.QueueEmpty", self.locale)
-        self.queueEmptyLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .regular)
+        self.queueEmptyLabel.font = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.systemFont(ofSize: 15.0, weight: .regular))
         self.queueEmptyLabel.textColor = UIColor(white: 1.0, alpha: 0.5)
         self.queueEmptyLabel.textAlignment = .center
         self.queueContainer.addSubview(self.queueEmptyLabel)
@@ -532,10 +532,10 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         self.spotifyPanel.alpha = 0.0
         self.rootView.addSubview(self.spotifyPanel)
 
-        self.titleLabel.font = UIFont.systemFont(ofSize: 21.0, weight: .semibold)
+        self.titleLabel.font = (AyuGramFontOverride.font(size: 21.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 21.0, weight: .semibold))
         self.titleLabel.textColor = .white
         self.rootView.addSubview(self.titleLabel)
-        self.artistButton.titleLabel?.font = UIFont.systemFont(ofSize: 21.0, weight: .regular)
+        self.artistButton.titleLabel?.font = (AyuGramFontOverride.font(size: 21.0, weight: .regular) ?? UIFont.systemFont(ofSize: 21.0, weight: .regular))
         self.artistButton.setTitleColor(UIColor(white: 1.0, alpha: 0.6), for: .normal)
         self.artistButton.setTitleColor(UIColor(white: 1.0, alpha: 0.35), for: .highlighted)
         self.artistButton.contentHorizontalAlignment = .left
@@ -545,7 +545,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
 
         for badge in [self.explicitBadge, self.headerExplicitBadge] {
             badge.text = "E"
-            badge.font = UIFont.systemFont(ofSize: 10.0, weight: .bold)
+            badge.font = (AyuGramFontOverride.font(size: 10.0, weight: .bold) ?? UIFont.systemFont(ofSize: 10.0, weight: .bold))
             badge.textAlignment = .center
             badge.textColor = UIColor(white: 0.0, alpha: 0.75)
             badge.backgroundColor = UIColor(white: 1.0, alpha: 0.55)
@@ -555,11 +555,11 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
             self.rootView.addSubview(badge)
         }
 
-        self.headerTitleLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.headerTitleLabel.font = (AyuGramFontOverride.font(size: 16.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 16.0, weight: .semibold))
         self.headerTitleLabel.textColor = .white
         self.headerTitleLabel.alpha = 0.0
         self.rootView.addSubview(self.headerTitleLabel)
-        self.headerArtistLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .regular)
+        self.headerArtistLabel.font = (AyuGramFontOverride.font(size: 16.0, weight: .regular) ?? UIFont.systemFont(ofSize: 16.0, weight: .regular))
         self.headerArtistLabel.textColor = UIColor(white: 1.0, alpha: 0.6)
         self.headerArtistLabel.alpha = 0.0
         self.rootView.addSubview(self.headerArtistLabel)
@@ -629,7 +629,7 @@ final class AyuMusicPlayerController: ViewController, OverlayAudioPlayerControll
         self.routePicker.activeTintColor = .white
         self.routePicker.prioritizesVideoDevices = false
         self.routeContainer.addSubview(self.routePicker)
-        self.routeLabel.font = UIFont.systemFont(ofSize: 11.0, weight: .semibold)
+        self.routeLabel.font = (AyuGramFontOverride.font(size: 11.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 11.0, weight: .semibold))
         self.routeLabel.textColor = UIColor(white: 1.0, alpha: 0.6)
         self.routeLabel.textAlignment = .center
         self.routeLabel.isUserInteractionEnabled = false

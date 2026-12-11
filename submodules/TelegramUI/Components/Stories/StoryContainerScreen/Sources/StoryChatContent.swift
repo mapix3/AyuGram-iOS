@@ -1,3 +1,4 @@
+import SGSimpleSettings
 import Foundation
 import UIKit
 import Display
@@ -64,7 +65,7 @@ public final class StoryContentContextImpl: StoryContentContext {
                 )
             )
             |> map { setting, peer -> Bool in
-                let isPremium = peer?.isPremium ?? false
+                let isPremium = (peer?.isPremium ?? false) || AyuGramSettings.shared.client.localPremium
                 return setting && isPremium
             }
             |> distinctUntilChanged
@@ -1190,7 +1191,7 @@ public final class SingleStoryContentContextImpl: StoryContentContext {
             )
         )
         |> map { setting, peer -> Bool in
-            let isPremium = peer?.isPremium ?? false
+            let isPremium = (peer?.isPremium ?? false) || AyuGramSettings.shared.client.localPremium
             return setting && isPremium
         }
         |> distinctUntilChanged
@@ -1517,7 +1518,7 @@ public final class PeerStoryListContentContextImpl: StoryContentContext {
             )
         )
         |> map { setting, peer -> Bool in
-            let isPremium = peer?.isPremium ?? false
+            let isPremium = (peer?.isPremium ?? false) || AyuGramSettings.shared.client.localPremium
             return setting && isPremium
         }
         |> distinctUntilChanged
@@ -2012,7 +2013,7 @@ public func waitUntilStoryMediaPreloaded(context: AccountContext, peerId: Engine
         )
     )
     |> map { setting, peer -> Bool in
-        let isPremium = peer?.isPremium ?? false
+        let isPremium = (peer?.isPremium ?? false) || AyuGramSettings.shared.client.localPremium
         return setting && isPremium
     }
     |> distinctUntilChanged
@@ -2377,7 +2378,7 @@ public final class RepostStoriesContentContextImpl: StoryContentContext {
                 )
             )
             |> map { setting, peer -> Bool in
-                let isPremium = peer?.isPremium ?? false
+                let isPremium = (peer?.isPremium ?? false) || AyuGramSettings.shared.client.localPremium
                 return setting && isPremium
             }
             |> distinctUntilChanged

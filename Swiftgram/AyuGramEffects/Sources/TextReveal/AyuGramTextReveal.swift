@@ -135,9 +135,21 @@ public enum AyuGramTextReveal {
 
         let total = self.totalDuration(characters: text.count)
         let count = bands.count
-        let lineDuration = count == 1 ? total : min(0.62, max(0.34, total * 0.5))
-        let stagger = count > 1 ? max(0.0, (total - lineDuration) / Double(count - 1)) : 0.0
-        let edge: CGFloat = 0.45
+        let widths: [CGFloat] = (0 ..< count).map { index in
+            index < lines.count ? max(24.0, lines[index].width) : max(24.0, bounds.width)
+        }
+        let totalWidth = max(1.0, widths.reduce(0.0, +))
+        var starts: [Double] = []
+        var durations: [Double] = []
+        var cursor = 0.0
+        for index in 0 ..< count {
+            let share = Double(widths[index] / totalWidth)
+            let duration = max(0.12, total * share)
+            starts.append(cursor)
+            durations.append(duration)
+            cursor += duration * 0.9
+        }
+        let finishTime = (starts.last ?? 0.0) + (durations.last ?? total)
 
         let container = CALayer()
         container.bounds = bounds
@@ -148,8 +160,10 @@ public enum AyuGramTextReveal {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let now = CACurrentMediaTime()
+        let now = host.convertTime(CACurrentMediaTime(), from: nil)
         for (index, band) in bands.enumerated() {
+            let lineDuration = durations[index]
+            let edge: CGFloat = min(0.35, 28.0 / max(1.0, band.width))
             let slice = CALayer()
             slice.frame = band
             slice.contents = image
@@ -166,13 +180,13 @@ public enum AyuGramTextReveal {
             sweep.locations = finalLocations
             slice.mask = sweep
 
-            let begin = now + Double(index) * stagger
-            let rise = min(11.0, max(5.0, band.height * 0.5))
+            let begin = now + starts[index]
+            let rise = min(6.0, max(3.0, band.height * 0.25))
 
             let position = CABasicAnimation(keyPath: "position.y")
             position.fromValue = NSNumber(value: Double(band.midY + rise))
             position.toValue = NSNumber(value: Double(band.midY))
-            position.duration = lineDuration
+            position.duration = min(0.32, lineDuration)
             position.beginTime = begin
             position.fillMode = .backwards
             position.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
@@ -181,7 +195,7 @@ public enum AyuGramTextReveal {
             let opacity = CABasicAnimation(keyPath: "opacity")
             opacity.fromValue = 0.0 as NSNumber
             opacity.toValue = 1.0 as NSNumber
-            opacity.duration = lineDuration * 0.8
+            opacity.duration = min(0.18, lineDuration * 0.5)
             opacity.beginTime = begin
             opacity.fillMode = .backwards
             opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -190,10 +204,10 @@ public enum AyuGramTextReveal {
             let locations = CABasicAnimation(keyPath: "locations")
             locations.fromValue = [NSNumber(value: Double(-edge)), 0.0 as NSNumber]
             locations.toValue = finalLocations
-            locations.duration = lineDuration * 0.92
+            locations.duration = lineDuration
             locations.beginTime = begin
             locations.fillMode = .backwards
-            locations.timingFunction = CAMediaTimingFunction(controlPoints: 0.35, 0.1, 0.4, 1.0)
+            locations.timingFunction = CAMediaTimingFunction(name: .linear)
             sweep.add(locations, forKey: "ayuRevealSweep")
 
             container.addSublayer(slice)
@@ -210,7 +224,7 @@ public enum AyuGramTextReveal {
             container?.removeFromSuperlayer()
             CATransaction.commit()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + total + 0.12, execute: finish)
+        DispatchQueue.main.asyncAfter(deadline: .now() + finishTime + 0.12, execute: finish)
         return true
     }
 }

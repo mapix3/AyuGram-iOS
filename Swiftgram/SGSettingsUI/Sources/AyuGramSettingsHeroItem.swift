@@ -6,6 +6,19 @@ import ItemListUI
 import AppBundle
 
 /// Rounded, Settings-style icon with a white SF Symbol (iOS 13+).
+func ayuGramFittedRowImage(_ image: UIImage?) -> UIImage? {
+    guard let image, image.size.width > 0.0, image.size.height > 0.0 else {
+        return nil
+    }
+    let size = CGSize(width: 29.0, height: 29.0)
+    if image.size == size {
+        return image
+    }
+    return UIGraphicsImageRenderer(size: size).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: size))
+    }
+}
+
 func ayuGramRowIcon(_ symbol: String, color: UIColor) -> UIImage {
     let color = AyuGramAdaptiveIcons.resolve(color)
     let size = CGSize(width: 29.0, height: 29.0)

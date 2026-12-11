@@ -915,15 +915,12 @@ extension ChatControllerImpl {
                 ayuGhostSchedule = false
             }
             if ayuGhostSchedule {
-                let token = self.ayuSendActionToken
-                Queue.mainQueue().after(0.3, { [weak self] in
-                    guard let self, self.ayuSendActionToken == token, self.layoutActionOnViewTransitionAction != nil else {
-                        return
-                    }
-                    self.layoutActionOnViewTransitionAction = nil
-                    self.chatDisplayNode.historyNode.layoutActionOnViewTransition = nil
+                self.layoutActionOnViewTransitionAction = nil
+                self.chatDisplayNode.historyNode.layoutActionOnViewTransition = nil
+                DispatchQueue.main.async {
                     f()
-                })
+                }
+                return
             }
             
             if !enableSendAnimationV2 {

@@ -467,7 +467,7 @@ final class TabBarControllerNode: ASDisplayNode {
                         }
                     )
                 },
-                search: (sidePlacement != nil || !SGSimpleSettings.shared.tabBarSearchEnabled) ? nil : self.currentController?.tabBarSearchState.flatMap { tabBarSearchState in
+                search: (sidePlacement != nil || !SGSimpleSettings.shared.tabBarSearchEnabled) ? nil : (self.currentController?.tabBarSearchState ?? ((self.currentController?.ayuSupportsTabBarSearch ?? false) ? ViewController.TabBarSearchState(isActive: false) : nil)).flatMap { tabBarSearchState in
                     return TabBarComponent.Search(
                         isActive: tabBarSearchState.isActive,
                         activate: { [weak self] in

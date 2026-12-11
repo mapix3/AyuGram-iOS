@@ -1644,7 +1644,8 @@ final class ProfileScreenComponent: Component {
                 let bandMinY = layout.buttonFrames.map(\.minY).min() ?? layout.contentBottom
                 let bandMaxY = max(layout.buttonFrames.map(\.maxY).max() ?? bandMinY, layout.buttonLabelCenterY + ProfileActionButtonsView.labelHeight / 2.0)
                 let buttonsBand = CGRect(x: 0.0, y: bandMinY, width: availableSize.width, height: layout.buttonFrames.isEmpty ? 0.0 : bandMaxY - bandMinY)
-                transition.setFrame(view: self.buttonsView, frame: buttonsBand)
+                transition.setBounds(view: self.buttonsView, bounds: CGRect(origin: CGPoint(), size: buttonsBand.size))
+                transition.setPosition(view: self.buttonsView, position: CGPoint(x: buttonsBand.midX, y: buttonsBand.midY))
                 let buttonInk = ayuAccentColor ?? ink
                 let buttonPlateTint: UIColor? = ayuStyle?.plate.map { UIColor(rgb: $0).withAlphaComponent(CGFloat(max(0.08, ayuStyle?.opacity ?? 0.55))) }
                 self.buttonsView.update(kinds: snapshot.buttons, frames: layout.buttonFrames.map { $0.offsetBy(dx: 0.0, dy: -bandMinY) }, columnWidth: layout.buttonColumnWidth, labelCenterY: layout.buttonLabelCenterY - bandMinY, ink: buttonInk, tint: { frame in

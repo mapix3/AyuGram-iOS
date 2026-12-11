@@ -808,6 +808,10 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
     open func tabBarDisabledAction() {
     }
 
+    open var ayuSupportsTabBarSearch: Bool {
+        return false
+    }
+
     open func tabBarActivateSearch() {
     }
 

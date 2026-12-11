@@ -695,7 +695,7 @@
 "Ayu.Effects.Send.Sparkles" = "Sparkles";
 "Ayu.Effects.Send.Warp" = "Warp";
 "Ayu.Effects.TextReveal" = "Text Reveal";
-"Ayu.Effects.TextRevealInfo" = "New incoming messages rise in line by line, like synced lyrics; longer messages take a little longer";
+"Ayu.Effects.TextRevealInfo" = "New incoming messages are typed in letter by letter, line after line; longer messages take a little longer";
 "Ayu.Effects.AnimationsFooter" = "While Reduce Motion is on, Telegram's standard animations are used.";
 "Ayu.Effects.InterfaceSection" = "Interface";
 "Ayu.Effects.AvatarRings" = "Online Rings";
@@ -1665,7 +1665,7 @@
 "Ayu.Panels.Hint" = "Tap a tab to rename, move or hide it";
 "Ayu.Panels.HiddenBar" = "Tab bar is hidden";
 "Ayu.Panels.TabsHeader" = "TABS";
-"Ayu.Panels.TabsFooter" = "Tap a tab to rename it, move it left or right, or hide Contacts and Calls. Chats and Settings always stay.";
+"Ayu.Panels.TabsFooter" = "Tap a tab to rename it, move it left or right, or hide Contacts, Calls and News. Chats and Settings always stay. Telegram puts News in place of Contacts: hide News to get Contacts back.";
 "Ayu.Panels.Hidden" = "Hidden";
 "Ayu.Panels.Rename" = "Rename";
 "Ayu.Panels.RenamePrompt" = "Tab name";
@@ -1695,3 +1695,11 @@
 "Ayu.BadgeStudio.PresetsMore" = "More presets";
 "Ayu.BadgeStudio.PresetsClassic" = "Classic badges";
 "Ayu.BadgeStudio.PresetsFooter" = "Tapping a preset loads it into the editor, where you can change it and save it as your badge. Classic and Swiftgram badges turn on right away and replace the studio badge.";
+"Ayu.ReadAll.Title" = "Read all messages";
+"Ayu.ReadAll.Footer" = "Marks every unread chat, topic, mention and reaction as read on Telegram servers, including the archive. Senders will see that you read their messages, even with Ghost Mode on.";
+"Ayu.ReadAll.ConfirmTitle" = "Read all messages?";
+"Ayu.ReadAll.ConfirmText" = "Every unread message in all chats and the archive will be marked as read on the server. This can't be undone and ignores Ghost Mode.";
+"Ayu.ReadAll.Confirm" = "Read all";
+"Ayu.ReadAll.Progress" = "Reading all chats…";
+"Ayu.ReadAll.Done" = "Done. Chats read: %@";
+"Ayu.Panels.ReplacedByNews" = "Replaced by News";

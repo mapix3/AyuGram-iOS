@@ -693,6 +693,10 @@ public class ContactsController: ViewController {
         self.context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
     }
     
+    override public var ayuSupportsTabBarSearch: Bool {
+        return self.isTab
+    }
+
     override public func tabBarActivateSearch() {
         self.activateSearch()
     }

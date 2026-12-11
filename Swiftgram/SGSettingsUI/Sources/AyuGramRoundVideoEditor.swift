@@ -108,7 +108,7 @@ final class AyuGramRoundVideoEditorView: UIView {
             self.addSubview(label)
         }
         for label in [self.startValue, self.lengthValue] {
-            label.font = UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular)
+            label.font = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular))
             label.textColor = UIColor(white: 1.0, alpha: 0.7)
             label.textAlignment = .right
             self.addSubview(label)

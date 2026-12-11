@@ -407,7 +407,7 @@ private final class AyuGramHistoryCardNode: AyuGramHistoryBaseNode {
         pillText.font = ayuUIFont(12, .semibold)
         pill.addSubview(pillIcon)
         pill.addSubview(pillText)
-        time.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        time.font = (AyuGramFontOverride.font(size: 12, weight: .regular) ?? UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular))
         time.textAlignment = .right
         preview.contentMode = .scaleAspectFill
         preview.clipsToBounds = true

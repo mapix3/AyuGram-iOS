@@ -1128,7 +1128,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         let row = UIView()
         let titleLabel = self.makeLabel(title)
         let valueLabel = self.makeLabel(format(value), size: 15.0, color: self.theme.list.itemSecondaryTextColor)
-        valueLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular)
+        valueLabel.font = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular))
         valueLabel.textAlignment = .right
         let slider = UISlider()
         slider.translatesAutoresizingMaskIntoConstraints = false

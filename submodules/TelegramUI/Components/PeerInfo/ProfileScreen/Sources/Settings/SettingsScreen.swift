@@ -566,6 +566,10 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.search?.activate()
     }
 
+    override public var ayuSupportsTabBarSearch: Bool {
+        return true
+    }
+
     override public func tabBarActivateSearch() {
         self.activateSearch()
     }

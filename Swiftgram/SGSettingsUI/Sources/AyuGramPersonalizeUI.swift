@@ -220,7 +220,7 @@ private final class AyuGramFontTweakController: UIViewController {
     }
 
     private func sliderRow(_ title: String, slider: UISlider, value: UILabel) -> UIView {
-        value.font = UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular)
+        value.font = (AyuGramFontOverride.font(size: 15.0, weight: .regular) ?? UIFont.monospacedDigitSystemFont(ofSize: 15.0, weight: .regular))
         value.textColor = self.theme.list.itemSecondaryTextColor
         value.textAlignment = .right
         let top = UIStackView(arrangedSubviews: [self.titleLabel(title), value])

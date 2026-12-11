@@ -777,7 +777,7 @@
 "Ayu.Effects.Send.Sparkles" = "Іскри";
 "Ayu.Effects.Send.Warp" = "Варп";
 "Ayu.Effects.TextReveal" = "Проявлення тексту";
-"Ayu.Effects.TextRevealInfo" = "Нові вхідні повідомлення випливають знизу рядок за рядком, як текст пісні; довгі — трохи довше";
+"Ayu.Effects.TextRevealInfo" = "Нові вхідні повідомлення проявляються по літерах, рядок за рядком; довгі — трохи довше";
 "Ayu.Effects.AnimationsFooter" = "Коли увімкнено «Зменшення руху», використовуються стандартні анімації Telegram.";
 "Ayu.Effects.InterfaceSection" = "Інтерфейс";
 "Ayu.Effects.AvatarRings" = "Кільця «в мережі»";

@@ -481,6 +481,10 @@ public extension TelegramEngine {
             return _internal_requestStartBotInGroup(account: self.account, botPeerId: botPeerId, groupPeerId: groupPeerId, payload: payload)
         }
 
+        public func ayuGramReadAllMessagesOnServer() -> Signal<Int, NoError> {
+            return _internal_ayuGramReadAllMessagesOnServer(postbox: self.account.postbox, network: self.account.network, accountPeerId: self.account.peerId)
+        }
+
         public func markAllChatsAsRead() -> Signal<Void, NoError> {
             return _internal_markAllChatsAsRead(postbox: self.account.postbox, network: self.account.network, stateManager: self.account.stateManager)
         }

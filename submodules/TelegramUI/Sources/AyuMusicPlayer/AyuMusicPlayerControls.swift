@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Display
 import AVFoundation
 import MediaPlayer
 
@@ -204,7 +205,7 @@ final class AyuPlayerScrubber: UIView {
     init(losslessText: String) {
         super.init(frame: CGRect())
         for label in [self.elapsedLabel, self.remainingLabel] {
-            label.font = UIFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .semibold)
+            label.font = (AyuGramFontOverride.font(size: 12.0, weight: .semibold) ?? UIFont.monospacedDigitSystemFont(ofSize: 12.0, weight: .semibold))
             label.textColor = UIColor(white: 1.0, alpha: 0.5)
             self.addSubview(label)
         }
@@ -217,7 +218,7 @@ final class AyuPlayerScrubber: UIView {
         self.badgeIcon.image = UIImage(systemName: "waveform", withConfiguration: config)
         self.badgeIcon.tintColor = UIColor(white: 1.0, alpha: 0.72)
         self.badgeLabel.text = losslessText
-        self.badgeLabel.font = UIFont.systemFont(ofSize: 10.0, weight: .bold)
+        self.badgeLabel.font = (AyuGramFontOverride.font(size: 10.0, weight: .bold) ?? UIFont.systemFont(ofSize: 10.0, weight: .bold))
         self.badgeLabel.textColor = UIColor(white: 1.0, alpha: 0.72)
         self.badge.addSubview(self.badgeIcon)
         self.badge.addSubview(self.badgeLabel)
@@ -583,7 +584,7 @@ final class AyuPlayerPillButton: UIControl {
         self.imageView.contentMode = .center
         self.imageView.isUserInteractionEnabled = false
         self.addSubview(self.imageView)
-        self.label.font = UIFont.systemFont(ofSize: 13.0, weight: .semibold)
+        self.label.font = (AyuGramFontOverride.font(size: 13.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 13.0, weight: .semibold))
         self.label.text = title
         self.addSubview(self.label)
         self.setSymbol(symbol)

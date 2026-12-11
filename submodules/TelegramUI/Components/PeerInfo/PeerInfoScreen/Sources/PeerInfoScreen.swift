@@ -7548,6 +7548,10 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         self.controllerNode.performNavigationButtonAction?(.edit, nil, nil)
     }
     
+    override public var ayuSupportsTabBarSearch: Bool {
+        return self.isSettings
+    }
+
     override public func tabBarActivateSearch() {
         self.controllerNode.activateSearch()
     }

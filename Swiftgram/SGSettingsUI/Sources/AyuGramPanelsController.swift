@@ -149,6 +149,8 @@ private func ayuPanelsSymbol(_ id: String) -> String {
         return "phone.fill"
     case AyuGramTabBarLayout.chats:
         return "bubble.left.and.bubble.right.fill"
+    case AyuGramTabBarLayout.news:
+        return "newspaper.fill"
     default:
         return "gearshape.fill"
     }
@@ -162,6 +164,8 @@ private func ayuPanelsColor(_ id: String) -> UIColor {
         return AyuGramRowColor.green
     case AyuGramTabBarLayout.chats:
         return AyuGramRowColor.blue
+    case AyuGramTabBarLayout.news:
+        return AyuGramRowColor.pink
     default:
         return AyuGramRowColor.gray
     }
@@ -175,15 +179,23 @@ private func ayuPanelsDefaultTitle(_ id: String, strings: PresentationStrings) -
         return strings.Calls_TabTitle
     case AyuGramTabBarLayout.chats:
         return strings.DialogList_Title
+    case AyuGramTabBarLayout.news:
+        return strings.News_Title
     default:
         return strings.Settings_Title
     }
 }
 
+private func ayuPanelsNewsShown() -> Bool {
+    return AyuGramTabBarLayout.newsAvailable && !AyuGramTabBarLayout.settings.hideNews
+}
+
 private func ayuPanelsIsVisible(_ id: String, calls: CallListSettings) -> Bool {
     switch id {
     case AyuGramTabBarLayout.contacts:
-        return calls.showContactsTab
+        return calls.showContactsTab && !ayuPanelsNewsShown()
+    case AyuGramTabBarLayout.news:
+        return ayuPanelsNewsShown()
     case AyuGramTabBarLayout.calls:
         return calls.showTab
     default:
@@ -206,8 +218,13 @@ private func ayuPanelsEntries(data: PresentationData, calls: CallListSettings) -
 
     entries.append(.header(id: 10, section: .tabs, text: s("Ayu.Panels.TabsHeader")))
     for (index, id) in layout.order.enumerated() {
+        if id == AyuGramTabBarLayout.news && !AyuGramTabBarLayout.newsAvailable {
+            continue
+        }
         var label = ""
-        if !ayuPanelsIsVisible(id, calls: calls) {
+        if id == AyuGramTabBarLayout.contacts && calls.showContactsTab && ayuPanelsNewsShown() {
+            label = s("Ayu.Panels.ReplacedByNews")
+        } else if !ayuPanelsIsVisible(id, calls: calls) {
             label = s("Ayu.Panels.Hidden")
         } else if layout.titles[id] != nil {
             label = ayuPanelsDefaultTitle(id, strings: data.strings)
@@ -227,7 +244,7 @@ private func ayuPanelsEntries(data: PresentationData, calls: CallListSettings) -
     entries.append(.slider(id: 32, key: .lift, title: s("Ayu.Panels.Lift"), value: layout.lift, range: AyuGramTabBarLayout.liftRange, unit: s("Ayu.Panels.Unit")))
     entries.append(.footer(id: 33, section: .size, text: s("Ayu.Panels.SizeFooter")))
 
-    if !layout.isDefault || simple.hideTabBar || simple.wideTabBar || !simple.showTabNames || !calls.showContactsTab {
+    if !layout.isDefault || simple.hideTabBar || simple.wideTabBar || !simple.showTabNames || !calls.showContactsTab || layout.hideNews {
         entries.append(.action(id: 40, title: s("Ayu.Panels.Reset")))
     }
     return entries
@@ -318,8 +335,17 @@ public func ayuGramPanelsController(context: AccountContext) -> ViewController {
                 }
             }))
         }
+        if id == AyuGramTabBarLayout.news {
+            let hidden = AyuGramTabBarLayout.settings.hideNews
+            items.append(ActionSheetButtonItem(title: i18n(hidden ? "Ayu.Panels.ShowTab" : "Ayu.Panels.HideTab", locale), color: hidden ? .accent : .destructive, action: { [weak sheet] in
+                sheet?.dismissAnimated()
+                AyuGramTabBarLayout.update { settings in
+                    settings.hideNews = !hidden
+                }
+            }))
+        }
         if id == AyuGramTabBarLayout.contacts || id == AyuGramTabBarLayout.calls {
-            let visible = ayuPanelsIsVisible(id, calls: currentCalls)
+            let visible = id == AyuGramTabBarLayout.contacts ? currentCalls.showContactsTab : ayuPanelsIsVisible(id, calls: currentCalls)
             items.append(ActionSheetButtonItem(title: i18n(visible ? "Ayu.Panels.HideTab" : "Ayu.Panels.ShowTab", locale), color: visible ? .destructive : .accent, action: { [weak sheet] in
                 sheet?.dismissAnimated()
                 setVisible(id, !visible)

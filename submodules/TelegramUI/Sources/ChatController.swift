@@ -9469,6 +9469,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 if !animateTransition {
                     skipAddingTransitions = true
                 }
+                if AyuGramSettings.shared.extra.scheduleInGhost && AyuGramSettings.shared.snapshot.ghostMode {
+                    if case .scheduledMessages = strongSelf.presentationInterfaceState.subject {
+                    } else {
+                        skipAddingTransitions = true
+                    }
+                }
                 
                 for item in items {
                     var message = item.message

@@ -373,7 +373,16 @@ public struct PresentationResourcesSettings {
         }
     }
         
-    public static let premium = generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
+    public static var premium: UIImage? {
+        if AyuGramAdaptiveIcons.isEnabled {
+            return AyuGramAdaptiveIcons.cached("settings.premium.adaptive") {
+                renderSettingsIcon(name: "Item List/Icons/Premium", backgroundColors: [UIColor(rgb: 0x8d77ff)])
+            }
+        }
+        return premiumOriginal
+    }
+
+    private static let premiumOriginal = generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
         let bounds = CGRect(origin: CGPoint(), size: size)
         context.clear(bounds)
                 
@@ -429,9 +438,27 @@ public struct PresentationResourcesSettings {
         }
     }
     
-    public static let money = UIImage(bundleImageName: "Settings/Gram")
- 
-    public static let stars = generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
+    public static var money: UIImage? {
+        if AyuGramAdaptiveIcons.isEnabled {
+            return AyuGramAdaptiveIcons.cached("settings.money.adaptive") {
+                renderSettingsIcon(name: "Item List/Icons/Gram", backgroundColors: [colorBlue])
+            }
+        }
+        return moneyOriginal
+    }
+
+    private static let moneyOriginal = UIImage(bundleImageName: "Settings/Gram")
+
+    public static var stars: UIImage? {
+        if AyuGramAdaptiveIcons.isEnabled {
+            return AyuGramAdaptiveIcons.cached("settings.stars.adaptive") {
+                renderSettingsIcon(name: "Item List/Icons/Stars", backgroundColors: [UIColor(rgb: 0xdd6f12)])
+            }
+        }
+        return starsOriginal
+    }
+
+    private static let starsOriginal = generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
         let bounds = CGRect(origin: CGPoint(), size: size)
         context.clear(bounds)
         

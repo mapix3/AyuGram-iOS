@@ -80,7 +80,7 @@ func ayuInlineMakeFallbackArtwork(title: String, isVoiceOrVideo: Bool, isDark: B
             }
             if !initials.isEmpty {
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 28.0, weight: .semibold),
+                    .font: (AyuGramFontOverride.font(size: 28.0, weight: .semibold) ?? UIFont.systemFont(ofSize: 28.0, weight: .semibold)),
                     .foregroundColor: fgColor
                 ]
                 let textSize = (initials as NSString).size(withAttributes: attrs)
@@ -313,7 +313,7 @@ private final class AyuInlineScrubberView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
 
-        let font = UIFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium)
+        let font = (AyuGramFontOverride.font(size: 11.0, weight: .medium) ?? UIFont.monospacedDigitSystemFont(ofSize: 11.0, weight: .medium))
         self.elapsedLabel.font = font
         self.elapsedLabel.textAlignment = .left
         self.elapsedLabel.text = "0:00"
