@@ -58,12 +58,12 @@ public final class AyuNSFWStore {
         NotificationCenter.default.post(name: AyuNSFWStore.didChange, object: nil, userInfo: ["key": key])
     }
 
-    public func classify(key: String, image: UIImage) {
+    public func classify(key: String, image: UIImage, refine: Bool = false) {
         guard self.isEnabled, let cgImage = image.cgImage, min(cgImage.width, cgImage.height) >= 96 else {
             return
         }
         self.lock.lock()
-        if self.verdicts[key] != nil || self.pending.contains(key) {
+        if (refine ? self.verdicts[key] == true : self.verdicts[key] != nil) || self.pending.contains(key) {
             self.lock.unlock()
             return
         }
@@ -77,8 +77,10 @@ public final class AyuNSFWStore {
             self.lock.lock()
             self.pending.remove(key)
             if let score {
+                if self.verdicts[key] == nil {
+                    self.order.append(key)
+                }
                 self.verdicts[key] = score >= AyuNSFWStore.threshold
-                self.order.append(key)
                 if self.order.count > 4000 {
                     let drop = self.order.prefix(1000)
                     for item in drop {

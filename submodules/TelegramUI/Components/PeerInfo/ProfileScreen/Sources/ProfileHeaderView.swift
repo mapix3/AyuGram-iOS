@@ -43,6 +43,7 @@ final class ProfileHeaderView: UIView {
     static let badgeGap: CGFloat = 6.0
     static let largeBadgeSize: CGFloat = 30.0
     static let emojiStatusBadgeSize: CGFloat = 24.0
+    static let ayuBadgeSide: CGFloat = 22.0
 
     struct AyuDesignPose: Equatable {
         var offset = CGPoint()
@@ -201,6 +202,8 @@ final class ProfileHeaderView: UIView {
     /// three slots.
     private let statusMark = ComponentView<Empty>()
     private let verificationMark = ComponentView<Empty>()
+    private let ayuBadgeView = UIImageView()
+    private var ayuBadgeKey = ""
     let statusLabel = ProfileTintText()
     private let level = ComponentView<Empty>()
     /// The colours last applied: a change under an animated transition is a theme update (a coloured profile's look
@@ -260,7 +263,7 @@ final class ProfileHeaderView: UIView {
 
     /// The views beside the name and the status that move with them (the badge, the level).
     var nameFollowers: [UIView] {
-        return [self.verificationMark.view, self.statusMark.view, self.badge.view].compactMap { view in
+        return [self.verificationMark.view, self.statusMark.view, self.badge.view, self.ayuBadgeView].compactMap { view in
             guard let view, !view.isHidden else {
                 return nil
             }
@@ -280,6 +283,9 @@ final class ProfileHeaderView: UIView {
         let credibilitySize = ProfileHeaderView.badgeSize(snapshot.badge)
         if credibilitySize > 0.0 {
             right += (right > 0.0 ? 4.0 : ProfileHeaderView.badgeGap) + credibilitySize
+        }
+        if snapshot.ayuBadgeKind != nil {
+            right += (right > 0.0 ? 4.0 : ProfileHeaderView.badgeGap) + ProfileHeaderView.ayuBadgeSide
         }
         return (left, right)
     }
@@ -797,9 +803,32 @@ final class ProfileHeaderView: UIView {
                 let badgeFrame = CGRect(x: credibilityMinX, y: lastLineCenterY - size.height / 2.0, width: size.width, height: size.height)
                 transition.setFrame(view: badgeView, frame: badgeFrame)
                 self.rest.markCenters[ObjectIdentifier(badgeView)] = CGPoint(x: badgeFrame.midX, y: badgeFrame.midY)
+                credibilityMinX = badgeFrame.maxX + 4.0
             }
         } else {
             self.badge.view?.isHidden = true
+        }
+
+        if let ayuKind = snapshot.ayuBadgeKind {
+            let key = "\(ayuKind)|\(snapshot.ayuBadgePeerId)"
+            if key != self.ayuBadgeKey || self.ayuBadgeView.image == nil {
+                self.ayuBadgeKey = key
+                self.ayuBadgeView.image = ayuGramBadgeImage(kind: ayuKind, peerId: snapshot.ayuBadgePeerId)
+            }
+            if self.ayuBadgeView.superview == nil {
+                self.ayuBadgeView.contentMode = .scaleAspectFit
+                self.addSubview(self.ayuBadgeView)
+            }
+            self.ayuBadgeView.isHidden = false
+            self.ayuBadgeView.transform = .identity
+            self.ayuBadgeView.alpha = 1.0
+            let side = ProfileHeaderView.ayuBadgeSide
+            let ayuFrame = CGRect(x: credibilityMinX, y: lastLineCenterY - side / 2.0, width: side, height: side)
+            transition.setFrame(view: self.ayuBadgeView, frame: ayuFrame)
+            self.rest.markCenters[ObjectIdentifier(self.ayuBadgeView)] = CGPoint(x: ayuFrame.midX, y: ayuFrame.midY)
+        } else {
+            self.ayuBadgeView.isHidden = true
+            self.rest.markCenters[ObjectIdentifier(self.ayuBadgeView)] = nil
         }
 
         // Status, shifted right of the band centre when a level badge sits left of it (and left when "when?" follows it).
@@ -1115,7 +1144,7 @@ final class ProfileHeaderView: UIView {
         writer.center(self.titleLineLabel, CGPoint(x: rest.bandMidX + titles.titleShift - nameCenter.x + nameSize.width / 2.0, y: nameSize.height / 2.0))
         writer.transform(self.titleLineLabel, CGAffineTransform(scaleX: titleLineScale, y: titleLineScale))
         writer.alpha(self.titleLineLabel, titles.titleLineAlpha)
-        for view in [self.verificationMark.view, self.statusMark.view, self.badge.view] {
+        for view in [self.verificationMark.view, self.statusMark.view, self.badge.view, self.ayuBadgeView] {
             guard let view, let markRest = rest.markCenters[ObjectIdentifier(view)] else {
                 continue
             }
@@ -1219,7 +1248,7 @@ final class ProfileHeaderView: UIView {
         self.nameContainer.alpha = searchAlpha * titleDesign.alpha
         self.nameContent.center = CGPoint(x: nameSize.width / 2.0, y: nameSize.height / 2.0)
         self.nameContent.transform = CGAffineTransform(scaleX: nameScale, y: nameScale)
-        for view in [self.verificationMark.view, self.statusMark.view, self.badge.view] {
+        for view in [self.verificationMark.view, self.statusMark.view, self.badge.view, self.ayuBadgeView] {
             guard let view, let markRest = rest.markCenters[ObjectIdentifier(view)] else {
                 continue
             }

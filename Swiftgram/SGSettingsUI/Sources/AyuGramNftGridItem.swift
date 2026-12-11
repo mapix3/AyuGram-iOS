@@ -37,17 +37,21 @@ final class AyuGramNftGridItem: ListViewItem, ItemListItem {
     let presentationData: ItemListPresentationData
     let cells: [AyuGramNftGridCell]
     let enabled: Bool
+    let isReordering: Bool
     let sectionId: ItemListSectionId
     let action: (Int) -> Void
+    let move: ((Int, Int) -> Void)?
     let selectable: Bool = false
 
-    init(context: AccountContext, presentationData: ItemListPresentationData, cells: [AyuGramNftGridCell], enabled: Bool = true, sectionId: ItemListSectionId, action: @escaping (Int) -> Void) {
+    init(context: AccountContext, presentationData: ItemListPresentationData, cells: [AyuGramNftGridCell], enabled: Bool = true, isReordering: Bool = false, sectionId: ItemListSectionId, action: @escaping (Int) -> Void, move: ((Int, Int) -> Void)? = nil) {
         self.context = context
         self.presentationData = presentationData
         self.cells = cells
         self.enabled = enabled
+        self.isReordering = isReordering
         self.sectionId = sectionId
         self.action = action
+        self.move = move
     }
 
     func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -114,9 +118,183 @@ private final class AyuGramNftGridNode: ListViewItemNode {
     private var placeholderViews: [String: AyuGramNftPlaceholderView] = [:]
     private var checkViews: [String: UIImageView] = [:]
     private var badgeViews: [String: UILabel] = [:]
+    private var cellFrames: [CGRect] = []
+    private var orderedIds: [String] = []
+    private var dragId: String?
+    private var dragFrom = 0
+    private var dragTo = 0
+    private var dragOffset = CGPoint()
+    private var dragRecognizer: UILongPressGestureRecognizer?
+    private let reorderHaptic = UISelectionFeedbackGenerator()
 
     init() {
         super.init(layerBacked: false)
+    }
+
+    override func didLoad() {
+        super.didLoad()
+        let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(self.dragGesture(_:)))
+        recognizer.minimumPressDuration = 0.12
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.isEnabled = false
+        self.view.addGestureRecognizer(recognizer)
+        self.dragRecognizer = recognizer
+    }
+
+    private func cellView(_ id: String) -> UIView? {
+        if let view = self.giftViews[id]?.view {
+            return view
+        }
+        return self.placeholderViews[id]
+    }
+
+    private func attachedViews(_ id: String) -> [UIView] {
+        var result: [UIView] = []
+        if let view = self.checkViews[id] {
+            result.append(view)
+        }
+        if let view = self.badgeViews[id] {
+            result.append(view)
+        }
+        return result
+    }
+
+    private func setWiggle(_ view: UIView, on: Bool, index: Int) {
+        if on {
+            if view.layer.animation(forKey: "ayuWiggle") == nil {
+                let animation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+                animation.values = [-0.022, 0.022, -0.022]
+                animation.keyTimes = [0.0, 0.5, 1.0]
+                animation.duration = 0.28 + Double(index % 3) * 0.02
+                animation.repeatCount = .infinity
+                animation.timeOffset = Double(index) * 0.07
+                animation.isRemovedOnCompletion = false
+                view.layer.add(animation, forKey: "ayuWiggle")
+            }
+        } else {
+            view.layer.removeAnimation(forKey: "ayuWiggle")
+        }
+    }
+
+    private func layoutOrder(_ order: [String], animated: Bool) {
+        let apply = {
+            for (index, id) in order.enumerated() where index < self.cellFrames.count && id != self.dragId {
+                let frame = self.cellFrames[index]
+                guard let view = self.cellView(id) else {
+                    continue
+                }
+                let delta = CGPoint(x: frame.midX - view.center.x, y: frame.midY - view.center.y)
+                view.center = CGPoint(x: frame.midX, y: frame.midY)
+                for attached in self.attachedViews(id) {
+                    attached.center = CGPoint(x: attached.center.x + delta.x, y: attached.center.y + delta.y)
+                }
+            }
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0.0, options: [.curveEaseInOut, .beginFromCurrentState], animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    private func index(at point: CGPoint) -> Int? {
+        var best: Int?
+        var distance = CGFloat.greatestFiniteMagnitude
+        for (index, frame) in self.cellFrames.enumerated() {
+            let d = hypot(frame.midX - point.x, frame.midY - point.y)
+            if d < distance {
+                distance = d
+                best = index
+            }
+        }
+        return best
+    }
+
+    @objc private func dragGesture(_ recognizer: UILongPressGestureRecognizer) {
+        guard let item = self.item, item.isReordering else {
+            return
+        }
+        let point = recognizer.location(in: self.view)
+        switch recognizer.state {
+        case .began:
+            guard let index = self.cellFrames.firstIndex(where: { $0.contains(point) }), index < self.orderedIds.count else {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+                return
+            }
+            let id = self.orderedIds[index]
+            guard let view = self.cellView(id) else {
+                return
+            }
+            self.dragId = id
+            self.dragFrom = index
+            self.dragTo = index
+            self.dragOffset = CGPoint(x: view.center.x - point.x, y: view.center.y - point.y)
+            self.setWiggle(view, on: false, index: index)
+            self.view.bringSubviewToFront(view)
+            for attached in self.attachedViews(id) {
+                self.view.bringSubviewToFront(attached)
+            }
+            self.reorderHaptic.prepare()
+            self.reorderHaptic.selectionChanged()
+            UIView.animate(withDuration: 0.18, animations: {
+                view.transform = CGAffineTransform(scaleX: 1.08, y: 1.08)
+                view.alpha = 0.92
+            })
+        case .changed:
+            guard let id = self.dragId, let view = self.cellView(id) else {
+                return
+            }
+            let center = CGPoint(x: point.x + self.dragOffset.x, y: point.y + self.dragOffset.y)
+            let delta = CGPoint(x: center.x - view.center.x, y: center.y - view.center.y)
+            view.center = center
+            for attached in self.attachedViews(id) {
+                attached.center = CGPoint(x: attached.center.x + delta.x, y: attached.center.y + delta.y)
+            }
+            if let target = self.index(at: center), target != self.dragTo {
+                self.dragTo = target
+                var order = self.orderedIds
+                order.remove(at: self.dragFrom)
+                order.insert(id, at: target)
+                self.reorderHaptic.selectionChanged()
+                self.layoutOrder(order, animated: true)
+            }
+        case .ended, .cancelled, .failed:
+            guard let id = self.dragId, let view = self.cellView(id) else {
+                return
+            }
+            let from = self.dragFrom
+            let to = self.dragTo
+            self.dragId = nil
+            if to < self.cellFrames.count {
+                let frame = self.cellFrames[to]
+                let delta = CGPoint(x: frame.midX - view.center.x, y: frame.midY - view.center.y)
+                UIView.animate(withDuration: 0.2, animations: {
+                    view.transform = .identity
+                    view.alpha = 1.0
+                    view.center = CGPoint(x: frame.midX, y: frame.midY)
+                    for attached in self.attachedViews(id) {
+                        attached.center = CGPoint(x: attached.center.x + delta.x, y: attached.center.y + delta.y)
+                    }
+                }, completion: { [weak self] _ in
+                    guard let self, let item = self.item, item.isReordering else {
+                        return
+                    }
+                    self.setWiggle(view, on: true, index: to)
+                })
+            }
+            if from != to && recognizer.state == .ended {
+                var order = self.orderedIds
+                order.remove(at: from)
+                order.insert(id, at: to)
+                self.orderedIds = order
+                item.move?(from, to)
+            } else {
+                self.layoutOrder(self.orderedIds, animated: true)
+            }
+        default:
+            break
+        }
     }
 
     private static func checkImage(color: UIColor) -> UIImage? {
@@ -150,6 +328,11 @@ private final class AyuGramNftGridNode: ListViewItemNode {
 
     func update(item: AyuGramNftGridItem, params: ListViewItemLayoutParams, neighbors: ItemListNeighbors, animated: Bool) -> ListViewItemNodeLayout {
         self.item = item
+        self.cellFrames = []
+        self.orderedIds = item.cells.map { $0.id }
+        let reordering = item.isReordering && item.move != nil && item.enabled
+        self.dragRecognizer?.isEnabled = reordering
+        self.view.disablesInteractiveTransitionGestureRecognizer = reordering
         let theme = item.presentationData.theme
         let strings = item.presentationData.strings
         let sideInset = params.leftInset + 16.0
@@ -180,6 +363,7 @@ private final class AyuGramNftGridNode: ListViewItemNode {
             let column = index % 3
             let row = index / 3
             let frame = CGRect(x: sideInset + CGFloat(column) * (cellWidth + spacing), y: CGFloat(row) * (cellHeight + spacing), width: cellWidth, height: cellHeight)
+            self.cellFrames.append(frame)
             let action: () -> Void = { [weak self] in
                 guard let self, let item = self.item, item.enabled else {
                     return
@@ -205,6 +389,12 @@ private final class AyuGramNftGridNode: ListViewItemNode {
                 placeholder.frame = frame
                 placeholder.alpha = item.enabled ? 1.0 : 0.5
                 placeholder.update(title: title, theme: theme, size: frame.size)
+                if self.dragId == nil {
+                    placeholder.transform = .identity
+                    placeholder.frame = frame
+                }
+                placeholder.isUserInteractionEnabled = !reordering
+                self.setWiggle(placeholder, on: reordering, index: index)
             case .collection, .unique:
                 if let placeholder = self.placeholderViews.removeValue(forKey: cell.id) {
                     placeholder.removeFromSuperview()
@@ -253,8 +443,13 @@ private final class AyuGramNftGridNode: ListViewItemNode {
                     if view.superview == nil {
                         self.view.addSubview(view)
                     }
-                    giftTransition.setFrame(view: view, frame: frame)
+                    if self.dragId == nil {
+                        view.transform = .identity
+                        giftTransition.setFrame(view: view, frame: frame)
+                    }
                     view.alpha = item.enabled ? 1.0 : 0.5
+                    view.isUserInteractionEnabled = !reordering
+                    self.setWiggle(view, on: reordering, index: index)
                 }
             }
 

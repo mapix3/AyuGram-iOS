@@ -68,7 +68,7 @@ private final class AyuProfileDesignerPanel: UIView {
         self.layer.shadowOffset = CGSize(width: 0.0, height: 6.0)
 
         let primary = theme.list.itemPrimaryTextColor
-        self.titleLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        self.titleLabel.font = ayuUIFont(15.0, .semibold)
         self.titleLabel.textColor = primary
         self.titleLabel.adjustsFontSizeToFitWidth = true
         self.titleLabel.minimumScaleFactor = 0.7
@@ -94,18 +94,18 @@ private final class AyuProfileDesignerPanel: UIView {
 
         self.resetAllButton.setTitle(i18n("Ayu.Designer.ResetAll", locale), for: .normal)
         self.resetAllButton.tintColor = theme.list.itemDestructiveColor
-        self.resetAllButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .medium)
+        self.resetAllButton.titleLabel?.font = ayuUIFont(15.0, .medium)
         self.resetAllButton.addTarget(self, action: #selector(self.resetAllPressed), for: .touchUpInside)
 
         self.cancelButton.setTitle(i18n("Ayu.Designer.Cancel", locale), for: .normal)
         self.cancelButton.tintColor = primary
-        self.cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .medium)
+        self.cancelButton.titleLabel?.font = ayuUIFont(16.0, .medium)
         self.cancelButton.addTarget(self, action: #selector(self.cancelPressed), for: .touchUpInside)
 
         self.saveButton.setTitle(i18n("Ayu.Designer.Save", locale), for: .normal)
         self.saveButton.setTitleColor(.white, for: .normal)
         self.saveButton.backgroundColor = self.accent
-        self.saveButton.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.saveButton.titleLabel?.font = ayuUIFont(16.0, .semibold)
         self.saveButton.layer.cornerRadius = 14.0
         self.saveButton.layer.cornerCurve = .continuous
         self.saveButton.addTarget(self, action: #selector(self.savePressed), for: .touchUpInside)

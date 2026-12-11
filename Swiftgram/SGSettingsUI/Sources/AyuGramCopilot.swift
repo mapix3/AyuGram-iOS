@@ -293,7 +293,7 @@ private final class AyuGramCopilotSuggestion: UIControl {
         self.layer.cornerRadius = 14.0
         self.layer.cornerCurve = .continuous
         self.label.numberOfLines = 4
-        self.label.font = UIFont.systemFont(ofSize: 15.0)
+        self.label.font = ayuUIFont(15.0)
         self.label.isUserInteractionEnabled = false
         self.addSubview(self.label)
     }
@@ -406,12 +406,12 @@ public final class AyuGramCopilotView: UIView, UITextFieldDelegate {
         self.scroll.alwaysBounceVertical = false
         self.scroll.showsVerticalScrollIndicator = false
 
-        self.titleLabel.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.titleLabel.font = ayuUIFont(16.0, .semibold)
         self.refreshButton.setImage(UIImage(systemName: "arrow.clockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15.0, weight: .semibold)), for: .normal)
         self.refreshButton.addTarget(self, action: #selector(self.refreshPressed), for: .touchUpInside)
         self.closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)), for: .normal)
         self.closeButton.addTarget(self, action: #selector(self.collapsePressed), for: .touchUpInside)
-        self.summaryLabel.font = UIFont.systemFont(ofSize: 13.0)
+        self.summaryLabel.font = ayuUIFont(13.0)
         self.summaryLabel.numberOfLines = 0
         self.answerLabel.numberOfLines = 0
         for _ in 0 ..< 3 {
@@ -435,7 +435,7 @@ public final class AyuGramCopilotView: UIView, UITextFieldDelegate {
         self.fieldBackground.layer.cornerRadius = 18.0
         self.fieldBackground.layer.cornerCurve = .continuous
         self.scroll.addSubview(self.fieldBackground)
-        self.field.font = UIFont.systemFont(ofSize: 15.0)
+        self.field.font = ayuUIFont(15.0)
         self.field.returnKeyType = .send
         self.field.delegate = self
         self.scroll.addSubview(self.field)

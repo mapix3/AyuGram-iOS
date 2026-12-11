@@ -29,6 +29,7 @@ private enum AyuSendingLink: Equatable {
 }
 
 private final class AyuSendingArguments {
+    var context: AccountContext?
     let toggle: (AyuSendingToggle, Bool) -> Void
     let open: (AyuSendingLink) -> Void
 
@@ -77,7 +78,7 @@ private enum AyuSendingEntry: ItemListNodeEntry {
         let arguments = arguments as! AyuSendingArguments
         switch self {
         case let .preview(_, before, after, beforeTitle, afterTitle, unchangedTitle, mention):
-            return AyuGramSendingPreviewItem(data: presentationData, before: before, after: after, beforeTitle: beforeTitle, afterTitle: afterTitle, unchangedTitle: unchangedTitle, mentionTitle: mention, sectionId: self.section)
+            return AyuGramSendingPreviewItem(context: arguments.context, data: presentationData, before: before, after: after, beforeTitle: beforeTitle, afterTitle: afterTitle, unchangedTitle: unchangedTitle, mentionTitle: mention, sectionId: self.section)
         case let .header(_, _, text):
             return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
         case let .toggle(_, _, key, symbol, color, title, subtitle, value):
@@ -225,6 +226,7 @@ public func ayuGramSendingSettingsController(context: AccountContext) -> ViewCon
             ayuSendingEditHyperlinkTarget(context: context, present: { presentImpl?($0) })
         }
     })
+    arguments.context = context
 
     let signal = combineLatest(context.sharedContext.presentationData, ayuSendingChangesSignal())
     |> deliverOnMainQueue
@@ -557,7 +559,7 @@ private enum AyuSendingRuleEditorEntry: ItemListNodeEntry {
                 arguments.updateOption(option, value)
             })
         case let .test(_, before, after, beforeTitle, afterTitle, unchangedTitle):
-            return AyuGramSendingPreviewItem(data: presentationData, before: before, after: after, beforeTitle: beforeTitle, afterTitle: afterTitle, unchangedTitle: unchangedTitle, mentionTitle: nil, sectionId: self.section)
+            return AyuGramSendingPreviewItem(context: arguments.context, data: presentationData, before: before, after: after, beforeTitle: beforeTitle, afterTitle: afterTitle, unchangedTitle: unchangedTitle, mentionTitle: nil, sectionId: self.section)
         case let .footer(_, _, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
         case let .delete(_, title):
@@ -569,6 +571,7 @@ private enum AyuSendingRuleEditorEntry: ItemListNodeEntry {
 }
 
 private final class AyuSendingRuleEditorArguments {
+    var context: AccountContext?
     let updateField: (AyuSendingRuleEditorField, String) -> Void
     let updateOption: (AyuSendingRuleEditorOption, Bool) -> Void
     let delete: () -> Void
@@ -634,6 +637,7 @@ func ayuGramSendingRuleEditorController(context: AccountContext, ruleId: String?
         }
         dismissImpl?()
     })
+    arguments.context = context
 
     let signal = combineLatest(context.sharedContext.presentationData, draft.get())
     |> deliverOnMainQueue

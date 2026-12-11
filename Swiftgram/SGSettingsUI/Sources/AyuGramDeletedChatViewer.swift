@@ -121,7 +121,7 @@ private final class AyuGramDeletedChatNode: ASDisplayNode, UITextFieldDelegate {
     override func didLoad() {
         super.didLoad()
 
-        self.field.font = UIFont.systemFont(ofSize: 16.0)
+        self.field.font = ayuUIFont(16.0)
         self.field.returnKeyType = .search
         self.field.autocorrectionType = .no
         self.field.autocapitalizationType = .none
@@ -139,7 +139,7 @@ private final class AyuGramDeletedChatNode: ASDisplayNode, UITextFieldDelegate {
         self.field.textColor = theme.list.itemPrimaryTextColor
         self.field.tintColor = theme.list.itemAccentColor
         self.field.keyboardAppearance = theme.rootController.keyboardColor.keyboardAppearance
-        self.field.attributedPlaceholder = NSAttributedString(string: self.placeholder, attributes: [.foregroundColor: theme.list.itemPlaceholderTextColor, .font: UIFont.systemFont(ofSize: 16.0)])
+        self.field.attributedPlaceholder = NSAttributedString(string: self.placeholder, attributes: [.foregroundColor: theme.list.itemPlaceholderTextColor, .font: ayuUIFont(16.0)])
     }
 
     @objc private func textChanged() {

@@ -351,6 +351,74 @@ public enum AyuBadgeRenderer {
         }
     }
 
+    private struct LayerMotion {
+        var dx: CGFloat = 0.0
+        var dy: CGFloat = 0.0
+        var rotation: CGFloat = 0.0
+        var scale: CGFloat = 1.0
+        var alpha: CGFloat = 1.0
+        var hue: CGFloat?
+    }
+
+    private static func shiftHue(_ color: UIColor, by amount: CGFloat) -> UIColor {
+        var h: CGFloat = 0.0
+        var s: CGFloat = 0.0
+        var b: CGFloat = 0.0
+        var a: CGFloat = 0.0
+        guard color.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else {
+            return color
+        }
+        let saturation = s < 0.15 ? 0.75 : s
+        let brightness = b < 0.25 ? 0.95 : b
+        var hue = (h + amount).truncatingRemainder(dividingBy: 1.0)
+        if hue < 0.0 {
+            hue += 1.0
+        }
+        return UIColor(hue: hue, saturation: saturation, brightness: brightness, alpha: a)
+    }
+
+    private static func motion(_ document: AyuBadgeDocument, _ layer: AyuBadgeLayer, phase: CGFloat?) -> LayerMotion {
+        var result = LayerMotion()
+        guard layer.motion != 0, let phase else {
+            return result
+        }
+        let amount = CGFloat(max(0.2, min(2.0, layer.motionAmount)))
+        var p = (phase + CGFloat(layer.motionDelay)).truncatingRemainder(dividingBy: 1.0)
+        if p < 0.0 {
+            p += 1.0
+        }
+        let wave = sin(p * .pi * 2.0)
+        let height = CGFloat(document.height)
+        switch layer.motion {
+        case 1:
+            result.dy = wave * height * 0.08 * amount
+        case 2:
+            let bounce = abs(sin(p * .pi * 2.0))
+            result.dy = -bounce * height * 0.16 * amount
+            result.scale = 1.0 + (1.0 - bounce) * 0.04 * amount
+        case 3:
+            result.rotation = wave * 0.22 * amount
+        case 4:
+            result.rotation = p * .pi * 2.0
+        case 5:
+            result.scale = 1.0 + (0.5 + 0.5 * wave) * 0.14 * amount
+        case 6:
+            result.alpha = max(0.0, min(1.0, 0.55 + 0.45 * cos(p * .pi * 2.0) * min(1.0, amount)))
+        case 7:
+            let span = CGFloat(document.width) * 0.5 + CGFloat(layer.size) * 3.0
+            result.dx = (1.0 - p * 2.0) * span * min(1.5, amount)
+        case 8:
+            result.hue = p
+        case 9:
+            let shake = sin(p * .pi * 12.0) * max(0.0, sin(p * .pi * 2.0))
+            result.dx = shake * height * 0.06 * amount
+            result.rotation = shake * 0.06 * amount
+        default:
+            break
+        }
+        return result
+    }
+
     public static func draw(_ document: AyuBadgeDocument, context: CGContext, scale: CGFloat, phase: CGFloat?) {
         let rect = CGRect(x: 0.0, y: 0.0, width: CGFloat(document.width), height: CGFloat(document.height))
         let path = self.shape(document)
@@ -363,18 +431,26 @@ public enum AyuBadgeRenderer {
         if document.gloss, let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [UIColor(white: 1.0, alpha: 0.34).cgColor, UIColor(white: 1.0, alpha: 0.0).cgColor] as CFArray, locations: [0.0, 1.0]) {
             context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: 0.0, y: rect.height * 0.58), options: [])
         }
-        for layer in document.layers where !layer.hidden && layer.opacity > 0.0 {
+        for sourceLayer in document.layers where !sourceLayer.hidden && sourceLayer.opacity > 0.0 {
+            let motion = self.motion(document, sourceLayer, phase: phase)
+            var layer = sourceLayer
+            if let hue = motion.hue, layer.kind != .image {
+                layer.color = ayuBadgeHex(self.shiftHue(ayuBadgeColor(hex: layer.color), by: hue))
+                if !layer.color2.isEmpty {
+                    layer.color2 = ayuBadgeHex(self.shiftHue(ayuBadgeColor(hex: layer.color2), by: hue))
+                }
+            }
             let layerScale = CGFloat(max(0.05, min(8.0, layer.scale)))
-            guard let content = self.contentImage(document, layer, scale: scale * layerScale) else {
+            guard let content = self.contentImage(document, layer, scale: scale * layerScale * max(1.0, motion.scale)) else {
                 continue
             }
             let image = content.0
             let size = image.size
             context.saveGState()
-            context.translateBy(x: CGFloat(document.width / 2.0 + layer.x), y: CGFloat(document.height / 2.0 + layer.y))
-            context.rotate(by: CGFloat(layer.rotation) * .pi / 180.0)
-            context.scaleBy(x: layerScale, y: layerScale)
-            context.setAlpha(CGFloat(max(0.0, min(1.0, layer.opacity))))
+            context.translateBy(x: CGFloat(document.width / 2.0 + layer.x) + motion.dx, y: CGFloat(document.height / 2.0 + layer.y) + motion.dy)
+            context.rotate(by: CGFloat(layer.rotation) * .pi / 180.0 + motion.rotation)
+            context.scaleBy(x: layerScale * motion.scale, y: layerScale * motion.scale)
+            context.setAlpha(CGFloat(max(0.0, min(1.0, layer.opacity))) * motion.alpha)
             let deviceScale = scale * layerScale
             let shadow = CGFloat(max(0.0, min(10.0, layer.shadow)))
             var glow = CGFloat(max(0.0, min(12.0, layer.glow)))
@@ -457,7 +533,7 @@ public enum AyuBadgeRenderer {
     }
 
     public static func windowImage(_ document: AyuBadgeDocument) -> UIImage {
-        let animated = document.effect != 0 && self.animationAllowed
+        let animated = document.isAnimated && self.animationAllowed
         let key = "\(document.id)|\(document.updated)|\(animated)|\(UIScreen.main.scale)"
         if let cached = self.windowCache, cached.key == key {
             return cached.image
@@ -471,7 +547,7 @@ public enum AyuBadgeRenderer {
             }
             image = UIImage.animatedImage(with: frames, duration: self.duration(document)) ?? frames[0]
         } else {
-            image = self.image(document, scale: 0.0, phase: document.effect == 1 ? nil : 0.25)
+            image = self.image(document, scale: 0.0, phase: document.effect == 0 || document.effect == 1 ? nil : 0.25)
         }
         self.windowCache = (key, image)
         return image

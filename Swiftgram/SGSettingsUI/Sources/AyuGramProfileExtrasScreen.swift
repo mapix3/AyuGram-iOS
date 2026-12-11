@@ -35,7 +35,7 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
     case action(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, symbol: String, title: String, enabled: Bool)
     case destructive(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, title: String, enabled: Bool)
     case nft(id: Int, sortIndex: Int, index: Int, title: String, label: String, color: UInt32, isReordering: Bool, enabled: Bool)
-    case nftGrid(id: Int, cells: [AyuGramNftGridCell], enabled: Bool)
+    case nftGrid(id: Int, cells: [AyuGramNftGridCell], enabled: Bool, reordering: Bool)
     case username(id: Int, index: Int, title: String, enabled: Bool)
     case slider(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasSlider, value: Int32, enabled: Bool)
     case choice(id: Int, section: AyuProfileExtrasSection, key: AyuProfileExtrasAction, symbol: String, title: String, selected: Bool, enabled: Bool)
@@ -84,7 +84,7 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
             return id
         case let .nft(id, _, _, _, _, _, _, _):
             return id
-        case let .nftGrid(id, _, _):
+        case let .nftGrid(id, _, _, _):
             return id
         case let .username(id, _, _, _):
             return id
@@ -145,9 +145,13 @@ private enum AyuProfileExtrasEntry: ItemListNodeEntry {
             return AyuGramFakeNftRowItem(presentationData: presentationData, title: title, subtitle: label, color: color == 0 ? AyuGramRowColor.purple : UIColor(rgb: color), symbol: "gift.fill", isReordering: isReordering, enabled: enabled, sectionId: self.section, action: {
                 arguments.openNft(index)
             })
-        case let .nftGrid(_, cells, enabled):
-            return AyuGramNftGridItem(context: arguments.context, presentationData: presentationData, cells: cells, enabled: enabled, sectionId: self.section, action: { index in
-                arguments.openNft(index)
+        case let .nftGrid(_, cells, enabled, reordering):
+            return AyuGramNftGridItem(context: arguments.context, presentationData: presentationData, cells: cells, enabled: enabled, isReordering: reordering, sectionId: self.section, action: { index in
+                if !reordering {
+                    arguments.openNft(index)
+                }
+            }, move: { from, to in
+                arguments.moveNft?(from, to)
             })
         case let .username(_, index, title, enabled):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: ayuGramRowIcon("at", color: AyuGramRowColor.teal), title: title, enabled: enabled, label: "", sectionId: self.section, style: .blocks, action: {
@@ -225,6 +229,7 @@ private final class AyuProfileExtrasArguments {
     let openNft: (Int) -> Void
     let openUsername: (Int) -> Void
     let updateSlider: (AyuProfileExtrasSlider, Int32) -> Void
+    var moveNft: ((Int, Int) -> Void)?
 
     init(context: AccountContext, toggle: @escaping (AyuProfileExtrasToggle, Bool) -> Void, updateBrightness: @escaping (Int32) -> Void, perform: @escaping (AyuProfileExtrasAction) -> Void, openNft: @escaping (Int) -> Void, openUsername: @escaping (Int) -> Void, updateSlider: @escaping (AyuProfileExtrasSlider, Int32) -> Void) {
         self.context = context
@@ -927,24 +932,7 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
 
     let reordering = model.reordering && model.nfts.count > 1
     entries.append(.header(id: 100, section: model.nfts.isEmpty ? .nftActions : .nfts, text: s("Ayu.ProfileExtras.NftsSection") + " · \(model.nfts.count)/\(model.limits.nfts)"))
-    if reordering {
-        for (index, nft) in model.nfts.enumerated() {
-            var title = nft.title
-            var gift: StarGift.UniqueGift?
-            if let slug = nft.slug, let resolved = model.gifts[slug.lowercased()] {
-                title = "\(resolved.title) #\(resolved.number)"
-                gift = resolved
-            }
-            var marks: [String] = []
-            if let slug = nft.slug, slug.lowercased() == model.statusSlug?.lowercased() {
-                marks.append(s("Ayu.ProfileExtras.Status"))
-            }
-            if nft.pinned {
-                marks.append(s("Ayu.ProfileExtras.Pinned"))
-            }
-            entries.append(.nft(id: 100000 + model.nftStableId(nft), sortIndex: 200 + index, index: index, title: title, label: marks.joined(separator: " · "), color: ayuProfileNftColor(gift), isReordering: true, enabled: editable))
-        }
-    } else if !model.nfts.isEmpty {
+    if !model.nfts.isEmpty {
         let cells = model.nfts.map { nft -> AyuGramNftGridCell in
             let isStatus = nft.slug.map { $0.lowercased() == model.statusSlug?.lowercased() } ?? false
             let badge: String? = isStatus ? s("Ayu.ProfileExtras.Status") : nil
@@ -954,7 +942,7 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
             }
             return AyuGramNftGridCell(id: id, content: .placeholder(nft.title), isPinned: nft.pinned, badge: badge)
         }
-        entries.append(.nftGrid(id: 102, cells: cells, enabled: editable))
+        entries.append(.nftGrid(id: 102, cells: cells, enabled: editable, reordering: reordering))
     }
     if !reordering {
         entries.append(.action(id: 270, section: .nftActions, key: .addNft, symbol: "plus.circle.fill", title: s("Ayu.ProfileExtras.AddNft"), enabled: editable && model.nfts.count < model.limits.nfts))
@@ -1934,6 +1922,14 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
     }
     pushControllerImpl = { [weak controller] next in
         (controller?.navigationController as? NavigationController)?.pushViewController(next)
+    }
+    arguments.moveNft = { from, to in
+        guard from >= 0, from < model.nfts.count, to >= 0, to < model.nfts.count, from != to else {
+            return
+        }
+        let item = model.nfts.remove(at: from)
+        model.nfts.insert(item, at: to)
+        changed()
     }
     controller.setReorderEntry({ (fromIndex: Int, toIndex: Int, entries: [AyuProfileExtrasEntry]) -> Signal<Bool, NoError> in
         guard fromIndex >= 0, fromIndex < entries.count, case let .nft(_, _, fromNft, _, _, _, _, _) = entries[fromIndex] else {

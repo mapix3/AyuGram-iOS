@@ -38,13 +38,13 @@ private final class AyuArrowIconPickerController: UIViewController {
 
         let title = UILabel()
         title.text = i18n("Ayu.ArrowIcon.Title", locale)
-        title.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        title.font = ayuUIFont(17.0, .semibold)
         title.textColor = theme.list.itemPrimaryTextColor
         title.textAlignment = .center
 
         let subtitle = UILabel()
         subtitle.text = i18n("Ayu.ArrowIcon.Subtitle", locale)
-        subtitle.font = UIFont.systemFont(ofSize: 13.0)
+        subtitle.font = ayuUIFont(13.0)
         subtitle.textColor = theme.list.freeTextColor
         subtitle.textAlignment = .center
         subtitle.numberOfLines = 0
@@ -132,7 +132,7 @@ private final class AyuArrowIconPickerController: UIViewController {
         label.isUserInteractionEnabled = false
         label.translatesAutoresizingMaskIntoConstraints = false
         label.text = AyuGramIconSettings.title(for: name) ?? name
-        label.font = selected ? UIFont.systemFont(ofSize: 12.0, weight: .semibold) : UIFont.systemFont(ofSize: 12.0)
+        label.font = selected ? ayuUIFont(12.0, .semibold) : ayuUIFont(12.0)
         label.textColor = selected ? theme.list.itemAccentColor : theme.list.itemPrimaryTextColor
         label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true

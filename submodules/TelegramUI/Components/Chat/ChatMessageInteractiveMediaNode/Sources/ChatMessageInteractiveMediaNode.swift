@@ -1,6 +1,7 @@
 import SGSimpleSettings
 import Foundation
 import UIKit
+import AVFoundation
 import AsyncDisplayKit
 import SwiftSignalKit
 import Display
@@ -437,6 +438,8 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
     private let pinchContainerNode: PinchSourceContainerNode
     private let imageNode: TransformImageNode
     private var ayuNSFWGuard: AyuNSFWGuard?
+    private let ayuNSFWFrameDisposable = MetaDisposable()
+    private var ayuNSFWFrameKey: String?
     private var currentImageArguments: TransformImageArguments?
     /// Over a forwarded story's media area while the story is being fetched (the area already has its final size).
     private var storySkeletonNode: ShimmerEffectNode?
@@ -657,7 +660,48 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
         }
     }
     
+    private func ayuNSFWClassifyVideoFrame(context: AccountContext, file: TelegramMediaFile?, key: String) {
+        guard AyuNSFWStore.shared.isEnabled, AyuNSFWStore.shared.verdict(key) != true, let file, file.isVideo || file.isAnimated else {
+            return
+        }
+        if self.ayuNSFWFrameKey == key {
+            return
+        }
+        self.ayuNSFWFrameKey = key
+        let signal = context.account.postbox.mediaBox.resourceData(file.resource, pathExtension: "mp4", option: .complete(waitUntilFetchStatus: false))
+        |> filter { $0.complete }
+        |> take(1)
+        |> mapToSignal { data -> Signal<UIImage?, NoError> in
+            return Signal { subscriber in
+                let asset = AVURLAsset(url: URL(fileURLWithPath: data.path), options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 512.0, height: 512.0)
+                generator.requestedTimeToleranceBefore = .positiveInfinity
+                generator.requestedTimeToleranceAfter = .positiveInfinity
+                let duration = CMTimeGetSeconds(asset.duration)
+                let seconds = duration.isFinite && duration > 0.0 ? min(duration * 0.4, 3.0) : 0.0
+                var image: UIImage?
+                if let cgImage = try? generator.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil) {
+                    image = UIImage(cgImage: cgImage)
+                }
+                subscriber.putNext(image)
+                subscriber.putCompletion()
+                return EmptyDisposable
+            }
+            |> runOn(Queue.concurrentDefaultQueue())
+        }
+        |> deliverOnMainQueue
+        self.ayuNSFWFrameDisposable.set(signal.start(next: { [weak self] image in
+            guard let self, let image, self.ayuNSFWFrameKey == key else {
+                return
+            }
+            AyuNSFWStore.shared.classify(key: key, image: image, refine: true)
+        }))
+    }
+
     deinit {
+        self.ayuNSFWFrameDisposable.dispose()
         self.statusDisposable.dispose()
         self.videoNodeReadyDisposable.dispose()
         self.playerStatusDisposable.dispose()
@@ -1931,6 +1975,7 @@ public final class ChatMessageInteractiveMediaNode: ASDisplayNode, GalleryItemTr
                             if let mediaId = engineMedia._asMedia().id {
                                 strongSelf.ayuNSFWGuard?.setKey("m\(mediaId.namespace)_\(mediaId.id)")
                                 strongSelf.ayuNSFWGuard?.consider(image: strongSelf.imageNode.image)
+                                strongSelf.ayuNSFWClassifyVideoFrame(context: context, file: engineMedia._asMedia() as? TelegramMediaFile, key: "m\(mediaId.namespace)_\(mediaId.id)")
                             } else {
                                 strongSelf.ayuNSFWGuard?.setKey(nil)
                             }

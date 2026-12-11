@@ -964,7 +964,7 @@ private func ayuGramAssistantPrepare(image: UIImage) -> (UIImage, String)? {
 private func ayuGramAssistantInline(_ line: String, font: UIFont, color: UIColor) -> NSAttributedString {
     let result = NSMutableAttributedString()
     let chars = Array(line)
-    let bold = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+    let bold = ayuUIFont(font.pointSize, .semibold)
     let italic = UIFont.italicSystemFont(ofSize: font.pointSize)
     let mono = UIFont.monospacedSystemFont(ofSize: font.pointSize - 1.0, weight: .regular)
     var plain = ""
@@ -1041,7 +1041,7 @@ private func ayuGramAssistantInline(_ line: String, font: UIFont, color: UIColor
 
 func ayuGramAssistantFormatted(_ text: String, color: UIColor) -> NSAttributedString {
     let result = NSMutableAttributedString()
-    let base = UIFont.systemFont(ofSize: 16.0)
+    let base = ayuUIFont(16.0)
     let mono = UIFont.monospacedSystemFont(ofSize: 14.0, weight: .regular)
     var inCode = false
     var first = true
@@ -1066,11 +1066,11 @@ func ayuGramAssistantFormatted(_ text: String, color: UIColor) -> NSAttributedSt
             }
             first = false
             result.append(NSAttributedString(string: "•  ", attributes: [.font: base, .foregroundColor: color]))
-            result.append(ayuGramAssistantInline(cells.first ?? "", font: UIFont.systemFont(ofSize: 16.0, weight: .semibold), color: color))
+            result.append(ayuGramAssistantInline(cells.first ?? "", font: ayuUIFont(16.0, .semibold), color: color))
             for (index, cell) in cells.enumerated() where index > 0 && !cell.isEmpty {
                 let header = index < headers.count ? headers[index].replacingOccurrences(of: "**", with: "") : ""
-                result.append(NSAttributedString(string: "\n     " + (header.isEmpty ? "" : header + ": "), attributes: [.font: UIFont.systemFont(ofSize: 14.0), .foregroundColor: color.withAlphaComponent(0.55)]))
-                result.append(ayuGramAssistantInline(cell, font: UIFont.systemFont(ofSize: 15.0), color: color))
+                result.append(NSAttributedString(string: "\n     " + (header.isEmpty ? "" : header + ": "), attributes: [.font: ayuUIFont(14.0), .foregroundColor: color.withAlphaComponent(0.55)]))
+                result.append(ayuGramAssistantInline(cell, font: ayuUIFont(15.0), color: color))
             }
             continue
         }
@@ -1094,7 +1094,7 @@ func ayuGramAssistantFormatted(_ text: String, color: UIColor) -> NSAttributedSt
         if level > 0 && level <= 6 && trimmed.count > level && Array(trimmed)[level] == " " {
             let size: CGFloat = level == 1 ? 20.0 : (level == 2 ? 18.0 : 17.0)
             let content = String(trimmed.dropFirst(level + 1)).replacingOccurrences(of: "**", with: "")
-            result.append(ayuGramAssistantInline(content, font: UIFont.systemFont(ofSize: size, weight: .bold), color: color))
+            result.append(ayuGramAssistantInline(content, font: ayuUIFont(size, .bold), color: color))
             continue
         }
         if trimmed == "---" || trimmed == "***" || trimmed == "___" {
@@ -1186,7 +1186,7 @@ private final class AyuGramAssistantCell: UITableViewCell {
         self.picture.clipsToBounds = true
         self.picture.layer.cornerRadius = 12.0
         self.label.numberOfLines = 0
-        self.label.font = UIFont.systemFont(ofSize: 16.0)
+        self.label.font = ayuUIFont(16.0)
         self.contentView.addSubview(self.bubble)
         self.bubble.addSubview(self.stack)
         self.canvas.layer.cornerRadius = 14.0
@@ -1197,7 +1197,7 @@ private final class AyuGramAssistantCell: UITableViewCell {
         self.canvasShimmer.endPoint = CGPoint(x: 1.0, y: 0.7)
         self.canvasShimmer.locations = [0.0, 0.5, 1.0]
         self.canvas.layer.addSublayer(self.canvasShimmer)
-        self.metaLabel.font = UIFont.systemFont(ofSize: 11.0)
+        self.metaLabel.font = ayuUIFont(11.0)
         self.metaLabel.isHidden = true
         self.stack.addArrangedSubview(self.picture)
         self.stack.addArrangedSubview(self.canvas)
@@ -1386,7 +1386,7 @@ private final class AyuGramAssistantCell: UITableViewCell {
             dot.removeAllAnimations()
         }
         self.label.attributedText = nil
-        self.label.font = UIFont.systemFont(ofSize: 16.0)
+        self.label.font = ayuUIFont(16.0)
         self.label.text = message.text
         self.label.isHidden = message.text.isEmpty
         self.picture.image = message.image
@@ -1434,7 +1434,7 @@ private final class AyuGramAssistantCell: UITableViewCell {
                 self.label.attributedText = ayuGramAssistantFormatted(message.text, color: theme.list.itemPrimaryTextColor)
             }
             if message.failed && !message.text.isEmpty {
-                let failedText = NSMutableAttributedString(string: message.text, attributes: [.font: UIFont.systemFont(ofSize: 16.0), .foregroundColor: theme.list.itemDestructiveColor])
+                let failedText = NSMutableAttributedString(string: message.text, attributes: [.font: ayuUIFont(16.0), .foregroundColor: theme.list.itemDestructiveColor])
                 ayuGramAssistantMarkLinks(failedText)
                 self.label.attributedText = failedText
             }
@@ -1459,9 +1459,9 @@ private final class AyuGramAssistantChatCell: UITableViewCell {
         self.iconPlate.layer.cornerRadius = 17.0
         self.iconPlate.layer.cornerCurve = .continuous
         self.icon.contentMode = .center
-        self.title.font = UIFont.systemFont(ofSize: 15.5, weight: .semibold)
+        self.title.font = ayuUIFont(15.5, .semibold)
         self.title.lineBreakMode = .byTruncatingTail
-        self.subtitle.font = UIFont.systemFont(ofSize: 13.0)
+        self.subtitle.font = ayuUIFont(13.0)
         self.subtitle.lineBreakMode = .byTruncatingTail
         self.contentView.addSubview(self.plate)
         self.contentView.addSubview(self.iconPlate)
@@ -1563,8 +1563,8 @@ private final class AyuGramAssistantDrawer: UIView, UITableViewDataSource, UITab
         self.edge.isUserInteractionEnabled = false
         self.panel.addSubview(self.edge)
 
-        self.heading.font = UIFont.systemFont(ofSize: 30.0, weight: .bold)
-        self.counter.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.heading.font = ayuUIFont(30.0, .bold)
+        self.counter.font = ayuUIFont(13.0, .medium)
 
         self.newButton.layer.cornerRadius = 16.0
         self.newButton.layer.cornerCurve = .continuous
@@ -1573,7 +1573,7 @@ private final class AyuGramAssistantDrawer: UIView, UITableViewDataSource, UITab
         self.newButton.addTarget(self, action: #selector(self.newUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         self.newIcon.contentMode = .center
         self.newIcon.isUserInteractionEnabled = false
-        self.newTitle.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.newTitle.font = ayuUIFont(16.0, .semibold)
         self.newTitle.isUserInteractionEnabled = false
         self.newButton.addSubview(self.newIcon)
         self.newButton.addSubview(self.newTitle)
@@ -1759,7 +1759,7 @@ private final class AyuGramAssistantDrawer: UIView, UITableViewDataSource, UITab
         let view = UIView()
         view.backgroundColor = .clear
         let label = UILabel(frame: CGRect(x: 22.0, y: 10.0, width: tableView.bounds.width - 44.0, height: 18.0))
-        label.font = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+        label.font = ayuUIFont(12.5, .semibold)
         label.textColor = self.theme.list.itemSecondaryTextColor
         label.text = section < self.sections.count ? self.sections[section].0.uppercased() : ""
         view.addSubview(label)
@@ -1892,7 +1892,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.emptyIcon.contentMode = .center
         self.emptyLabel.textAlignment = .center
         self.emptyLabel.numberOfLines = 0
-        self.emptyLabel.font = UIFont.systemFont(ofSize: 15.0)
+        self.emptyLabel.font = ayuUIFont(15.0)
         self.emptyView.addSubview(self.emptyIcon)
         self.emptyIcon.isHidden = true
         self.emptyView.addSubview(self.emptyGhost)
@@ -1902,7 +1902,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         for index in 0 ..< 3 {
             let button = UIButton(type: .system)
             button.tag = index
-            button.titleLabel?.font = UIFont.systemFont(ofSize: 15.0)
+            button.titleLabel?.font = ayuUIFont(15.0)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.layer.cornerRadius = 18.0
             button.layer.cornerCurve = .continuous
@@ -1912,7 +1912,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         }
         self.view.addSubview(self.emptyView)
 
-        self.field.font = UIFont.systemFont(ofSize: 16.0)
+        self.field.font = ayuUIFont(16.0)
         self.field.returnKeyType = .send
         self.field.delegate = self
         self.field.layer.cornerRadius = 18.0
@@ -1937,7 +1937,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.targetChatBar.layer.cornerRadius = 14.0
         self.targetChatBar.layer.cornerCurve = .continuous
         self.targetChatBar.isHidden = true
-        self.targetChatLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.targetChatLabel.font = ayuUIFont(13.0, .medium)
         self.targetChatLabel.lineBreakMode = .byTruncatingTail
         self.targetChatClear.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16.0)), for: .normal)
         self.targetChatClear.addTarget(self, action: #selector(self.clearTargetChatPressed), for: .touchUpInside)
@@ -1972,7 +1972,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         self.inputBar.addSubview(self.stopButton)
         self.inputBar.addSubview(self.indicator)
         self.view.addSubview(self.inputBar)
-        self.modelPillLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.modelPillLabel.font = ayuUIFont(13.0, .medium)
         self.modelPillLabel.numberOfLines = 2
         self.modelPillLabel.textAlignment = .center
         self.modelPill.addSubview(self.modelPillLabel)
@@ -2325,7 +2325,7 @@ private final class AyuGramAssistantNode: ASDisplayNode, UITableViewDataSource, 
         }
         let result = NSMutableAttributedString(attributedString: full.attributedSubstring(from: NSRange(location: 0, length: min(self.writingShown, full.length))))
         if self.writingShown < full.length {
-            result.append(NSAttributedString(string: " ●", attributes: [.font: UIFont.systemFont(ofSize: 11.0), .foregroundColor: self.presentationData.theme.list.itemAccentColor]))
+            result.append(NSAttributedString(string: " ●", attributes: [.font: ayuUIFont(11.0), .foregroundColor: self.presentationData.theme.list.itemAccentColor]))
         }
         return result
     }

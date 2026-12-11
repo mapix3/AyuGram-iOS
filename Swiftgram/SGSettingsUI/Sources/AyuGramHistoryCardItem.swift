@@ -135,9 +135,9 @@ private final class AyuGramHistoryHeroNode: AyuGramHistoryBaseNode {
         icon.contentMode = .center
         icon.tintColor = .white
         icon.image = ayuGramSymbol("clock.arrow.circlepath", size: 26)
-        title.font = UIFont.systemFont(ofSize: 21, weight: .bold)
+        title.font = ayuUIFont(21, .bold)
         title.textAlignment = .center
-        subtitle.font = UIFont.systemFont(ofSize: 14)
+        subtitle.font = ayuUIFont(14)
         subtitle.textAlignment = .center
         subtitle.numberOfLines = 0
         for view in [icon, title, subtitle] { card.addSubview(view) }
@@ -148,10 +148,10 @@ private final class AyuGramHistoryHeroNode: AyuGramHistoryBaseNode {
             button.tag = index
             button.addTarget(self, action: #selector(tileTapped(_:)), for: .touchUpInside)
             let count = UILabel()
-            count.font = UIFont.systemFont(ofSize: 22, weight: .bold)
+            count.font = ayuUIFont(22, .bold)
             count.textAlignment = .center
             let label = UILabel()
-            label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+            label.font = ayuUIFont(12, .semibold)
             label.textAlignment = .center
             label.adjustsFontSizeToFitWidth = true
             label.minimumScaleFactor = 0.7
@@ -245,14 +245,14 @@ private final class AyuGramHistoryEmptyNode: AyuGramHistoryBaseNode {
         super.init()
         icon.contentMode = .center
         icon.image = ayuGramSymbol("tray", size: 40, weight: .regular)
-        title.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        title.font = ayuUIFont(17, .semibold)
         title.textAlignment = .center
-        text.font = UIFont.systemFont(ofSize: 14)
+        text.font = ayuUIFont(14)
         text.textAlignment = .center
         text.numberOfLines = 0
         button.layer.cornerRadius = 12
         button.layer.cornerCurve = .continuous
-        button.titleLabel?.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        button.titleLabel?.font = ayuUIFont(16, .semibold)
         button.addTarget(self, action: #selector(emptyButtonTapped), for: .touchUpInside)
         for child in [icon, title, text, button] { view.addSubview(child) }
     }
@@ -320,8 +320,8 @@ private final class AyuGramQuoteView: UIView {
     private let bar = UIView()
     private let caption = UILabel()
     private let text = UILabel()
-    static let textFont = UIFont.systemFont(ofSize: 15)
-    static let captionFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
+    static let textFont = ayuUIFont(15)
+    static let captionFont = ayuUIFont(12, .semibold)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -395,16 +395,16 @@ private final class AyuGramHistoryCardNode: AyuGramHistoryBaseNode {
         avatar.startPoint = CGPoint(x: 0.5, y: 0)
         avatar.endPoint = CGPoint(x: 0.5, y: 1)
         avatar.cornerRadius = 20
-        initials.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        initials.font = ayuUIFont(15, .semibold)
         initials.textColor = .white
         initials.textAlignment = .center
-        author.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        author.font = ayuUIFont(16, .semibold)
         author.lineBreakMode = .byTruncatingTail
-        chatTitle.font = UIFont.systemFont(ofSize: 13)
+        chatTitle.font = ayuUIFont(13)
         chatTitle.lineBreakMode = .byTruncatingTail
         pill.layer.cornerRadius = 11
         pillIcon.contentMode = .center
-        pillText.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        pillText.font = ayuUIFont(12, .semibold)
         pill.addSubview(pillIcon)
         pill.addSubview(pillText)
         time.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -421,7 +421,7 @@ private final class AyuGramHistoryCardNode: AyuGramHistoryBaseNode {
         playBadge.contentView.addSubview(playIcon)
         preview.addSubview(playBadge)
         gifBadge.text = "GIF"
-        gifBadge.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+        gifBadge.font = ayuUIFont(11, .bold)
         gifBadge.textColor = .white
         gifBadge.textAlignment = .center
         gifBadge.backgroundColor = UIColor(white: 0, alpha: 0.5)
@@ -432,11 +432,11 @@ private final class AyuGramHistoryCardNode: AyuGramHistoryBaseNode {
         fileIcon.layer.cornerRadius = 10
         fileIcon.layer.cornerCurve = .continuous
         fileIcon.image = ayuGramSymbol("doc.fill", size: 18)
-        fileTitle.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        fileTitle.font = ayuUIFont(15, .medium)
         fileTitle.lineBreakMode = .byTruncatingMiddle
         openIcon.contentMode = .center
         openIcon.image = ayuGramSymbol("arrow.turn.up.right", size: 14)
-        openTitle.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        openTitle.font = ayuUIFont(15, .medium)
         openButton.addSubview(openIcon)
         openButton.addSubview(openTitle)
         for child in [initials, author, chatTitle, authorButton, pill, time, before, after, preview, fileIcon, fileTitle, mediaButton, separator, openButton] {

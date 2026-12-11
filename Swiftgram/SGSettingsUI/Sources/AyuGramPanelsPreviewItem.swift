@@ -71,7 +71,7 @@ private final class AyuGramPanelsTabButton: UIControl {
         self.id = id
         super.init(frame: .zero)
         self.icon.contentMode = .center
-        self.label.font = .systemFont(ofSize: 10, weight: .medium)
+        self.label.font = ayuUIFont(10, .medium)
         self.label.textAlignment = .center
         self.label.adjustsFontSizeToFitWidth = true
         self.label.minimumScaleFactor = 0.7
@@ -136,10 +136,10 @@ private final class AyuGramPanelsPreviewNode: ListViewItemNode {
         self.searchIcon.contentMode = .center
         self.searchButton.addSubview(self.searchIcon)
         self.screen.addSubview(self.searchButton)
-        self.hiddenLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        self.hiddenLabel.font = ayuUIFont(12, .semibold)
         self.hiddenLabel.textAlignment = .center
         self.screen.addSubview(self.hiddenLabel)
-        self.hintLabel.font = .systemFont(ofSize: 12)
+        self.hintLabel.font = ayuUIFont(12)
         self.hintLabel.textAlignment = .center
         self.hintLabel.numberOfLines = 2
         self.card.addSubview(self.hintLabel)
@@ -322,7 +322,7 @@ private final class AyuGramPanelsSliderNode: ListViewItemNode {
     init() {
         super.init(layerBacked: false)
         self.view.addSubview(self.background)
-        self.titleLabel.font = .systemFont(ofSize: 17)
+        self.titleLabel.font = ayuUIFont(17)
         self.valueLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular)
         self.valueLabel.textAlignment = .right
         self.background.addSubview(self.titleLabel)

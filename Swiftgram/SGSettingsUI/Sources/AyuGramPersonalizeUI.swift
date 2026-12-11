@@ -73,7 +73,7 @@ private final class AyuGramFontTweakController: UIViewController {
 
         let header = UILabel()
         header.text = self.fontTitle
-        header.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        header.font = ayuUIFont(17.0, .semibold)
         header.textColor = self.theme.list.itemPrimaryTextColor
         header.textAlignment = .center
 
@@ -84,7 +84,7 @@ private final class AyuGramFontTweakController: UIViewController {
 
         let done = UIButton(type: .system)
         done.setTitle(self.presentationDone, for: .normal)
-        done.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        done.titleLabel?.font = ayuUIFont(17.0, .semibold)
         done.tintColor = self.theme.list.itemAccentColor
         done.addTarget(self, action: #selector(self.donePressed), for: .touchUpInside)
 
@@ -147,6 +147,7 @@ private final class AyuGramFontTweakController: UIViewController {
         self.widthControl.insertSegment(withTitle: i18n("Ayu.FontWidthNarrow", self.locale), at: 0, animated: false)
         self.widthControl.insertSegment(withTitle: i18n("Ayu.FontWidthNormal", self.locale), at: 1, animated: false)
         self.widthControl.insertSegment(withTitle: i18n("Ayu.FontWidthWide", self.locale), at: 2, animated: false)
+        ayuStyleSegmented(self.widthControl)
         self.widthControl.addTarget(self, action: #selector(self.widthChanged), for: .valueChanged)
 
         var rows: [UIView] = [bar, self.previewCard]
@@ -160,7 +161,7 @@ private final class AyuGramFontTweakController: UIViewController {
         }
         let note = UILabel()
         note.numberOfLines = 0
-        note.font = UIFont.systemFont(ofSize: 13.0)
+        note.font = ayuUIFont(13.0)
         note.textColor = self.theme.list.freeTextColor
         var noteText = i18n("Ayu.FontTweakInfo", self.locale)
         if !self.weightSlider.isEnabled {
@@ -213,7 +214,7 @@ private final class AyuGramFontTweakController: UIViewController {
     private func titleLabel(_ text: String) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = UIFont.systemFont(ofSize: 17.0)
+        label.font = ayuUIFont(17.0)
         label.textColor = self.theme.list.itemPrimaryTextColor
         return label
     }
@@ -430,7 +431,7 @@ private final class AyuGramFontView: UIView, UITableViewDataSource, UITableViewD
         cell.accessoryView = nil
         if option.id == "import" || option.id == "licenses" {
             cell.imageView?.image = nil
-            cell.textLabel?.font = UIFont.systemFont(ofSize: 17.0)
+            cell.textLabel?.font = ayuUIFont(17.0)
             cell.detailTextLabel?.text = nil
         } else {
             let settings = AyuGramPersonalization.shared.settings
@@ -629,7 +630,7 @@ private final class AyuGramAppBadgeView: UIView, UITextFieldDelegate, PHPickerVi
 
         for (button, key) in [(self.pickButton, "Ayu.AppBadgePick"), (self.removeButton, "Ayu.AppBadgeRemove")] {
             button.setTitle(i18n(key, locale), for: .normal)
-            button.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .medium)
+            button.titleLabel?.font = ayuUIFont(16.0, .medium)
             button.backgroundColor = theme.list.itemBlocksBackgroundColor
             button.layer.cornerRadius = 12.0
             button.layer.cornerCurve = .continuous
@@ -640,7 +641,7 @@ private final class AyuGramAppBadgeView: UIView, UITextFieldDelegate, PHPickerVi
         self.pickButton.addTarget(self, action: #selector(self.pickPressed), for: .touchUpInside)
         self.removeButton.addTarget(self, action: #selector(self.removePressed), for: .touchUpInside)
 
-        self.colorsTitle.font = UIFont.systemFont(ofSize: 13.0, weight: .semibold)
+        self.colorsTitle.font = ayuUIFont(13.0, .semibold)
         self.colorsTitle.textColor = theme.list.sectionHeaderTextColor
         self.colorsTitle.text = i18n("Ayu.BadgeColor", locale).uppercased()
         self.scroll.addSubview(self.colorsTitle)
@@ -660,7 +661,7 @@ private final class AyuGramAppBadgeView: UIView, UITextFieldDelegate, PHPickerVi
             self.scroll.addSubview(button)
         }
         self.hint.text = i18n("Ayu.AppBadgeHint", locale)
-        self.hint.font = UIFont.systemFont(ofSize: 13.0)
+        self.hint.font = ayuUIFont(13.0)
         self.hint.textColor = theme.list.freeTextColor
         self.hint.numberOfLines = 0
         self.scroll.addSubview(self.hint)

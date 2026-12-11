@@ -187,7 +187,7 @@ final class AyuGramFloatingPanel: UIView, UIGestureRecognizerDelegate {
         self.card.addSubview(self.bar)
         self.grabber.layer.cornerRadius = 2.0
         self.bar.contentView.addSubview(self.grabber)
-        self.titleLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        self.titleLabel.font = ayuUIFont(12.0, .semibold)
         self.titleLabel.text = title
         self.titleLabel.textAlignment = .center
         self.bar.contentView.addSubview(self.titleLabel)
@@ -231,7 +231,7 @@ final class AyuGramFloatingPanel: UIView, UIGestureRecognizerDelegate {
         self.bubbleBlur.clipsToBounds = true
         self.bubbleBlur.layer.cornerRadius = self.bubbleSize / 2.0
         self.bubble.addSubview(self.bubbleBlur)
-        self.bubbleLabel.font = UIFont.systemFont(ofSize: 22.0, weight: .bold)
+        self.bubbleLabel.font = ayuUIFont(22.0, .bold)
         self.bubbleLabel.textAlignment = .center
         self.bubbleLabel.text = String(title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
         self.bubble.addSubview(self.bubbleLabel)

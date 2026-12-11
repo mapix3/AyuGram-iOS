@@ -60,14 +60,14 @@ private final class AyuGramPreviewBubble: UIView {
         quote.clipsToBounds = true
         stripe.layer.cornerRadius = 1.5
         for label in [text, time] { addSubview(label) }
-        text.font = .systemFont(ofSize: 15)
+        text.font = ayuUIFont(15)
         text.numberOfLines = 0
         text.textAlignment = .natural
-        author.font = .systemFont(ofSize: 13, weight: .semibold)
-        reply.font = .systemFont(ofSize: 13)
+        author.font = ayuUIFont(13, .semibold)
+        reply.font = ayuUIFont(13)
         author.lineBreakMode = .byTruncatingTail
         reply.lineBreakMode = .byTruncatingTail
-        time.font = .systemFont(ofSize: 11)
+        time.font = ayuUIFont(11)
         time.text = "21:20"
         layer.addSublayer(checks)
         checks.fillColor = nil
@@ -153,17 +153,17 @@ private final class AyuGramPreviewChatRow: UIView {
         for child in [avatar, name, message, tagLabel, date, pin, separator] { addSubview(child) }
         avatar.text = "🦆"
         avatar.textAlignment = .center
-        avatar.font = .systemFont(ofSize: 30)
+        avatar.font = ayuUIFont(30)
         avatar.layer.cornerRadius = 27
         avatar.clipsToBounds = true
-        name.font = .systemFont(ofSize: 16, weight: .medium)
-        message.font = .systemFont(ofSize: 14)
+        name.font = ayuUIFont(16, .medium)
+        message.font = ayuUIFont(14)
         message.lineBreakMode = .byTruncatingTail
-        tagLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        tagLabel.font = ayuUIFont(10, .medium)
         tagLabel.layer.cornerRadius = 4
         tagLabel.clipsToBounds = true
         tagLabel.textAlignment = .center
-        date.font = .systemFont(ofSize: 11)
+        date.font = ayuUIFont(11)
         date.textAlignment = .right
         pin.image = UIImage(systemName: index == 0 ? "pin.fill" : "checkmark")
         pin.contentMode = .scaleAspectFit

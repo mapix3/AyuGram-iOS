@@ -711,7 +711,7 @@
 "Ayu.ProfileExtras.BubblesInfoStandard" = "Бульбашки на чужих профілях AyuGram видно і тобі. Увімкнути їх у себе та поставити фото чи відео на фон можна у збірці AyuGram Custom.";
 "Ayu.ProfileExtras.Reorder" = "Змінити порядок";
 "Ayu.ProfileExtras.ReorderDone" = "Готово";
-"Ayu.ProfileExtras.ReorderInfo" = "Перетягуй за ручки, щоб змінити порядок, потім натисни «Зберегти».";
+"Ayu.ProfileExtras.ReorderInfo" = "Затисни подарунок і перетягни на нове місце, потім натисни «Зберегти».";
 "Ayu.ProfileExtras.Error.NftLimit" = "Можна додати не більше %@ NFT.";
 "Ayu.ProfileExtras.EnterNumber" = "Ввести номер";
 "Ayu.ProfileExtras.RandomNumber" = "Випадковий номер";

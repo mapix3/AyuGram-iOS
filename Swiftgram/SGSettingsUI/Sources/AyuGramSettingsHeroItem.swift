@@ -121,9 +121,9 @@ private final class AyuGramSettingsHeroNode: ListViewItemNode {
         card.addSubview(iconBackground)
         iconBackground.addSubview(iconView)
 
-        titleLabel.font = .systemFont(ofSize: 24.0, weight: .bold)
+        titleLabel.font = ayuUIFont(24.0, .bold)
         titleLabel.textColor = .white
-        statusLabel.font = .systemFont(ofSize: 15.0, weight: .medium)
+        statusLabel.font = ayuUIFont(15.0, .medium)
         statusLabel.textColor = UIColor.white.withAlphaComponent(0.88)
         statusLabel.numberOfLines = 2
         card.addSubview(titleLabel)
@@ -133,7 +133,7 @@ private final class AyuGramSettingsHeroNode: ListViewItemNode {
         detailBackground.layer.cornerRadius = 13.0
         detailIcon.tintColor = .white
         detailIcon.contentMode = .scaleAspectFit
-        detailLabel.font = .systemFont(ofSize: 13.0, weight: .semibold)
+        detailLabel.font = ayuUIFont(13.0, .semibold)
         detailLabel.textColor = .white
         card.addSubview(detailBackground)
         detailBackground.addSubview(detailIcon)

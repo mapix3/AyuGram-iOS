@@ -761,7 +761,7 @@ private final class AyuRoundChip: AyuRoundPaddedButton {
         self.text = text
         super.init(frame: .zero)
         self.setTitle(title, for: .normal)
-        self.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        self.titleLabel?.font = ayuUIFont(15.0, .semibold)
         self.padding = UIEdgeInsets(top: 9.0, left: 14.0, bottom: 9.0, right: 14.0)
         self.layer.cornerRadius = 17.0
         self.layer.cornerCurve = .continuous
@@ -840,7 +840,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
     private func header(_ key: String) -> UILabel {
         let label = UILabel()
         label.text = self.s(key)
-        label.font = UIFont.systemFont(ofSize: 13.0, weight: .semibold)
+        label.font = ayuUIFont(13.0, .semibold)
         label.textColor = self.theme.list.itemSecondaryTextColor
         return label
     }
@@ -899,7 +899,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
         let config = UIImage.SymbolConfiguration(pointSize: 18.0, weight: .semibold)
         button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
         button.setTitle(self.s(key), for: .normal)
-        button.titleLabel?.font = UIFont.systemFont(ofSize: 12.0, weight: .semibold)
+        button.titleLabel?.font = ayuUIFont(12.0, .semibold)
         button.titleLabel?.numberOfLines = 2
         button.titleLabel?.textAlignment = .center
         button.tintColor = self.theme.list.itemAccentColor
@@ -919,7 +919,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
 
         let title = UILabel()
         title.text = self.s("Ayu.RoundDesign.Title")
-        title.font = UIFont.systemFont(ofSize: 20.0, weight: .bold)
+        title.font = ayuUIFont(20.0, .bold)
         title.textColor = self.theme.list.itemPrimaryTextColor
         title.textAlignment = .center
 
@@ -933,7 +933,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
         self.preview.backgroundColor = self.theme.list.itemBlocksBackgroundColor
 
         self.previewButton.setTitle(self.s("Ayu.RoundDesign.ShowPreview"), for: .normal)
-        self.previewButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        self.previewButton.titleLabel?.font = ayuUIFont(17.0, .semibold)
         self.previewButton.setTitleColor(.white, for: .normal)
         self.previewButton.backgroundColor = UIColor(white: 0.25, alpha: 0.85)
         self.previewButton.padding = UIEdgeInsets(top: 12.0, left: 20.0, bottom: 12.0, right: 20.0)
@@ -1037,7 +1037,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
         self.rotateSwitch.addTarget(self, action: #selector(self.slidersChanged), for: .valueChanged)
         let rotateLabel = UILabel()
         rotateLabel.text = self.s("Ayu.RoundStudio.Rotate")
-        rotateLabel.font = UIFont.systemFont(ofSize: 16.0)
+        rotateLabel.font = ayuUIFont(16.0)
         rotateLabel.textColor = self.theme.list.itemPrimaryTextColor
         self.rotateRow.addArrangedSubview(rotateLabel)
         self.rotateRow.addArrangedSubview(self.rotateSwitch)
@@ -1046,7 +1046,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
 
         let hint = UILabel()
         hint.text = self.s("Ayu.RoundDesign.Hint")
-        hint.font = UIFont.systemFont(ofSize: 13.0)
+        hint.font = ayuUIFont(13.0)
         hint.numberOfLines = 0
         hint.textColor = self.theme.list.itemSecondaryTextColor
 
@@ -1066,7 +1066,7 @@ final class AyuRoundDesignViewController: UIViewController, UIGestureRecognizerD
         ]
         if case .video = self.mode {
             self.saveButton.setTitle(self.s("Ayu.RoundStudio.Save"), for: .normal)
-            self.saveButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+            self.saveButton.titleLabel?.font = ayuUIFont(17.0, .semibold)
             self.saveButton.backgroundColor = self.theme.list.itemAccentColor
             self.saveButton.setTitleColor(.white, for: .normal)
             self.saveButton.layer.cornerRadius = 14.0

@@ -40,6 +40,11 @@ public struct AyuBadgeLayer: Codable, Equatable {
     public var corner: Double = 0.0
     public var tint: String = ""
     public var symbol: String = ""
+    public var motion: Int = 0
+    public var motionAmount: Double = 1.0
+    public var motionDelay: Double = 0.0
+
+    public static let motionCount = 10
 
     public init(kind: Kind) {
         self.id = UUID().uuidString.lowercased()
@@ -58,7 +63,7 @@ public struct AyuBadgeLayer: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, hidden, x, y, scale, rotation, opacity, text, font, size, weight, italic, color, color2, stroke, strokeColor, tracking, glow, glowColor, shadow, file, fill, corner, tint, symbol
+        case id, kind, hidden, x, y, scale, rotation, opacity, text, font, size, weight, italic, color, color2, stroke, strokeColor, tracking, glow, glowColor, shadow, file, fill, corner, tint, symbol, motion, motionAmount, motionDelay
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,6 +94,9 @@ public struct AyuBadgeLayer: Codable, Equatable {
         self.corner = c.ayuValue(.corner, 0.0)
         self.tint = c.ayuValue(.tint, "")
         self.symbol = c.ayuValue(.symbol, "")
+        self.motion = max(0, min(AyuBadgeLayer.motionCount - 1, c.ayuValue(.motion, 0)))
+        self.motionAmount = max(0.2, min(2.0, c.ayuValue(.motionAmount, 1.0)))
+        self.motionDelay = max(0.0, min(1.0, c.ayuValue(.motionDelay, 0.0)))
     }
 }
 
@@ -115,6 +123,10 @@ public struct AyuBadgeDocument: Codable, Equatable {
     public var speed: Double = 1.0
     public var layers: [AyuBadgeLayer] = []
     public var updated: Double = 0.0
+
+    public var isAnimated: Bool {
+        return self.effect != 0 || self.layers.contains(where: { !$0.hidden && $0.motion != 0 })
+    }
 
     public init(name: String) {
         self.id = "badge-" + UUID().uuidString.lowercased()

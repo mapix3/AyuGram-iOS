@@ -141,7 +141,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         let content = self.card.contentView
 
         self.titleLabel.text = i18n("Ayu.Effects.RingColor", locale)
-        self.titleLabel.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        self.titleLabel.font = ayuUIFont(17.0, .semibold)
         self.titleLabel.textColor = theme.list.itemPrimaryTextColor
         content.addSubview(self.titleLabel)
 

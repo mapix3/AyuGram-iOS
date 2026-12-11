@@ -314,7 +314,7 @@ public final class AyuGramGhostIntroView: UIView {
         self.ghost.alpha = 0.0
         self.stage.addSubview(self.ghost)
 
-        self.status.font = UIFont.systemFont(ofSize: 11.0, weight: .medium)
+        self.status.font = ayuUIFont(11.0, .medium)
         self.status.textColor = UIColor(white: 0.6, alpha: 1.0)
         self.status.alpha = 0.0
         self.stage.addSubview(self.status)
@@ -345,7 +345,7 @@ public final class AyuGramGhostIntroView: UIView {
         for character in word {
             let label = UILabel()
             label.text = String(character)
-            label.font = UIFont.systemFont(ofSize: 34.0, weight: .bold)
+            label.font = ayuUIFont(34.0, .bold)
             label.textColor = white
             label.alpha = 0.0
             label.sizeToFit()
@@ -353,7 +353,7 @@ public final class AyuGramGhostIntroView: UIView {
             self.letters.append(label)
         }
         self.tagline.text = tagline
-        self.tagline.font = UIFont.systemFont(ofSize: 11.0, weight: .medium)
+        self.tagline.font = ayuUIFont(11.0, .medium)
         self.tagline.textColor = UIColor(white: 0.6, alpha: 1.0)
         self.tagline.alpha = 0.0
         self.tagline.sizeToFit()
@@ -653,8 +653,8 @@ public final class AyuGramGhostIntroView: UIView {
             self.caret.opacity = 1.0
             self.caret.position = CGPoint(x: rx + CGFloat(headIndex) * self.rulerWidth / CGFloat(self.tickCount - 1), y: ry + 25.5)
             let value = Int((self.progress * 100.0).rounded())
-            let text = NSMutableAttributedString(string: "\(value)", attributes: [.font: UIFont.systemFont(ofSize: 18.0, weight: .bold), .foregroundColor: UIColor.white])
-            text.append(NSAttributedString(string: " %", attributes: [.font: UIFont.systemFont(ofSize: 11.0, weight: .medium), .foregroundColor: UIColor(white: 0.6, alpha: 1.0)]))
+            let text = NSMutableAttributedString(string: "\(value)", attributes: [.font: ayuUIFont(18.0, .bold), .foregroundColor: UIColor.white])
+            text.append(NSAttributedString(string: " %", attributes: [.font: ayuUIFont(11.0, .medium), .foregroundColor: UIColor(white: 0.6, alpha: 1.0)]))
             self.percent.attributedText = text
             let ghostCenter = self.ghost.center
             let dx = self.caret.position.x - ghostCenter.x

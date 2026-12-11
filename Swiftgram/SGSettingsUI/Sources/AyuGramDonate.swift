@@ -124,11 +124,11 @@ private final class AyuGramDonateCard: UIView {
         self.layer.cornerRadius = 22.0
         self.layer.cornerCurve = .continuous
 
-        self.titleLabel.font = UIFont.systemFont(ofSize: 20.0, weight: .semibold)
+        self.titleLabel.font = ayuUIFont(20.0, .semibold)
         self.titleLabel.textAlignment = .center
         self.titleLabel.text = method.title
 
-        self.subtitleLabel.font = UIFont.systemFont(ofSize: 14.0)
+        self.subtitleLabel.font = ayuUIFont(14.0)
         self.subtitleLabel.textAlignment = .center
         self.subtitleLabel.numberOfLines = 0
         self.subtitleLabel.text = method.subtitle
@@ -148,13 +148,13 @@ private final class AyuGramDonateCard: UIView {
         self.valueLabel.lineBreakMode = .byCharWrapping
         self.valueLabel.text = method.copyText
 
-        self.openButton.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.openButton.titleLabel?.font = ayuUIFont(16.0, .semibold)
         self.openButton.setTitle(i18n("Ayu.DonateOpen", locale), for: .normal)
         self.openButton.layer.cornerRadius = 14.0
         self.openButton.layer.cornerCurve = .continuous
         self.openButton.addTarget(self, action: #selector(self.openPressed), for: .touchUpInside)
 
-        self.copyButton.titleLabel?.font = UIFont.systemFont(ofSize: 16.0, weight: .semibold)
+        self.copyButton.titleLabel?.font = ayuUIFont(16.0, .semibold)
         self.copyButton.setTitle(i18n("Ayu.AICopy", locale), for: .normal)
         self.copyButton.layer.cornerRadius = 14.0
         self.copyButton.layer.cornerCurve = .continuous
@@ -241,7 +241,7 @@ private final class AyuGramDonateNode: ASDisplayNode {
 
         super.init()
 
-        self.introLabel.font = UIFont.systemFont(ofSize: 15.0)
+        self.introLabel.font = ayuUIFont(15.0)
         self.introLabel.textAlignment = .center
         self.introLabel.numberOfLines = 0
         self.introLabel.text = intro ?? i18n("Ayu.DonateIntro", locale)

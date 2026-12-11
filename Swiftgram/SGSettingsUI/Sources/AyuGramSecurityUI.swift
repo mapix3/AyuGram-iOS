@@ -110,7 +110,7 @@ private final class AyuGramPrereleaseController: UIViewController {
         titleLabel.numberOfLines = 0
         titleLabel.textAlignment = .center
         titleLabel.textColor = .white
-        titleLabel.font = UIFont.systemFont(ofSize: 24.0, weight: .semibold)
+        titleLabel.font = ayuUIFont(24.0, .semibold)
         titleLabel.text = i18n("Ayu.Prerelease.Title", self.locale)
 
         let textLabel = UILabel()
@@ -118,7 +118,7 @@ private final class AyuGramPrereleaseController: UIViewController {
         textLabel.numberOfLines = 0
         textLabel.textAlignment = .center
         textLabel.textColor = UIColor(white: 0.62, alpha: 1.0)
-        textLabel.font = UIFont.systemFont(ofSize: 17.0)
+        textLabel.font = ayuUIFont(17.0)
         textLabel.text = i18n("Ayu.Prerelease.Text", self.locale)
 
         let button = UIButton(type: .system)
@@ -127,7 +127,7 @@ private final class AyuGramPrereleaseController: UIViewController {
         button.layer.cornerRadius = 12.0
         button.layer.cornerCurve = .continuous
         button.setTitleColor(.white, for: .normal)
-        button.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        button.titleLabel?.font = ayuUIFont(17.0, .semibold)
         button.setTitle(i18n("Ayu.Prerelease.Open", self.locale), for: .normal)
         button.addTarget(self, action: #selector(self.openPressed), for: .touchUpInside)
 
@@ -210,7 +210,7 @@ private func ayuGramPresentTamperScreen() {
         label.numberOfLines = 0
         label.textAlignment = .center
         label.textColor = .white
-        label.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        label.font = ayuUIFont(17.0, .semibold)
         label.text = message
         controller.view.addSubview(label)
         NSLayoutConstraint.activate([
@@ -396,7 +396,7 @@ private final class AyuGramBlockScreenController: UIViewController {
         titleLabel.numberOfLines = 0
         titleLabel.textAlignment = .center
         titleLabel.textColor = .white
-        titleLabel.font = UIFont.systemFont(ofSize: 24.0, weight: .semibold)
+        titleLabel.font = ayuUIFont(24.0, .semibold)
         titleLabel.text = self.titleText
 
         let textLabel = UILabel()
@@ -404,7 +404,7 @@ private final class AyuGramBlockScreenController: UIViewController {
         textLabel.numberOfLines = 0
         textLabel.textAlignment = .center
         textLabel.textColor = UIColor(white: 0.62, alpha: 1.0)
-        textLabel.font = UIFont.systemFont(ofSize: 17.0)
+        textLabel.font = ayuUIFont(17.0)
         textLabel.adjustsFontSizeToFitWidth = true
         textLabel.minimumScaleFactor = 0.7
         textLabel.text = self.bodyText
@@ -425,7 +425,7 @@ private final class AyuGramBlockScreenController: UIViewController {
             button.layer.cornerRadius = 12.0
             button.layer.cornerCurve = .continuous
             button.setTitleColor(.white, for: .normal)
-            button.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+            button.titleLabel?.font = ayuUIFont(17.0, .semibold)
             button.setTitle(action.title, for: .normal)
             button.addTarget(self, action: #selector(self.buttonPressed(_:)), for: .touchUpInside)
             button.heightAnchor.constraint(equalToConstant: 50.0).isActive = true

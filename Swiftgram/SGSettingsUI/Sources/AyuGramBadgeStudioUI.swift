@@ -37,6 +37,22 @@ private let ayuStudioPalette: [String] = ["FFFFFF", "000000", "8E61F2", "D4C2FF"
 private let ayuStudioSymbols: [String] = ["sparkles", "star.fill", "heart.fill", "flame.fill", "bolt.fill", "crown.fill", "moon.stars.fill", "sun.max.fill", "snowflake", "leaf.fill", "pawprint.fill", "gamecontroller.fill", "music.note", "headphones", "airplane", "paperplane.fill", "eye.fill", "theatermasks.fill", "wand.and.stars", "diamond.fill", "shield.fill", "checkmark.seal.fill", "hare.fill", "tortoise.fill", "ant.fill", "ladybug.fill", "fish.fill", "drop.fill", "cloud.fill", "atom", "infinity", "hand.peace.fill", "gift.fill", "balloon.2.fill", "party.popper.fill", "camera.fill", "lock.fill", "globe", "cpu", "terminal.fill"]
 
 final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate, UIDocumentPickerDelegate, UITextFieldDelegate {
+    private var ayuLastTouchX: CGFloat = 0.0
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        self.ayuLastTouchX = self.convert(point, to: nil).x
+        return super.hitTest(point, with: event)
+    }
+
+    private func ayuInstallEdgeSwipe() {
+        self.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return self.ayuLastTouchX > 28.0
+        }
+    }
+
     private let theme: PresentationTheme
     private let locale: String
 
@@ -99,6 +115,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         self.saved = opened.1
         self.initial = opened.0
         super.init(frame: CGRect())
+        self.ayuInstallEdgeSwipe()
         self.ticker.view = self
         self.backgroundColor = theme.list.blocksBackgroundColor
 
@@ -156,7 +173,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             self.previewCard.addSubview(button)
         }
         self.nameButton.setTitleColor(UIColor(white: 1.0, alpha: 0.7), for: .normal)
-        self.nameButton.titleLabel?.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.nameButton.titleLabel?.font = ayuUIFont(13.0, .medium)
         self.nameButton.titleLabel?.lineBreakMode = .byTruncatingTail
         self.nameButton.addTarget(self, action: #selector(self.renamePressed), for: .touchUpInside)
         self.previewCard.addSubview(self.nameButton)
@@ -370,13 +387,13 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
     }
 
     private var renderPhase: CGFloat? {
-        if self.document.effect == 0 {
+        if !self.document.isAnimated {
             return 0.25
         }
         if self.playing {
             return self.phase
         }
-        return self.document.effect == 1 ? nil : 0.25
+        return self.document.effect == 0 || self.document.effect == 1 ? nil : 0.25
     }
 
     private func render() {
@@ -431,12 +448,12 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         self.redoButton.alpha = self.redoStack.isEmpty ? 0.4 : 1.0
         self.cutoutButton.backgroundColor = self.showCutout ? self.theme.list.itemAccentColor.withAlphaComponent(0.55) : UIColor(white: 1.0, alpha: 0.12)
         self.playButton.setImage(UIImage(systemName: self.playing ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)), for: .normal)
-        self.playButton.isHidden = self.document.effect == 0
+        self.playButton.isHidden = !self.document.isAnimated
         self.nameButton.setTitle(self.document.name + (self.isDirty ? " •" : ""), for: .normal)
     }
 
     private func updateTicker() {
-        let needs = self.window != nil && self.playing && self.document.effect != 0
+        let needs = self.window != nil && self.playing && self.document.isAnimated
         if needs && self.displayLink == nil {
             let link = CADisplayLink(target: self.ticker, selector: #selector(AyuStudioTicker.tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 20.0, maximum: 30.0, preferred: 30.0)
@@ -1055,7 +1072,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
     private func makeLabel(_ text: String, size: CGFloat = 15.0, weight: UIFont.Weight = .regular, color: UIColor? = nil) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = UIFont.systemFont(ofSize: size, weight: weight)
+        label.font = ayuUIFont(size, weight)
         label.textColor = color ?? self.theme.list.itemPrimaryTextColor
         label.translatesAutoresizingMaskIntoConstraints = false
         return label
@@ -1162,6 +1179,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         let control = UISegmentedControl(items: items)
         control.translatesAutoresizingMaskIntoConstraints = false
         control.selectedSegmentIndex = selected
+        ayuStyleSegmented(control)
         control.addTarget(self.action { [weak self, weak control] _ in
             guard let self, let control else {
                 return
@@ -1233,7 +1251,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             configuration.cornerStyle = .medium
             configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
-                outgoing.font = UIFont.systemFont(ofSize: 12.0, weight: .medium)
+                outgoing.font = ayuUIFont(12.0, .medium)
                 return outgoing
             }
             configuration.baseForegroundColor = destructive ? self.theme.list.itemDestructiveColor : self.theme.list.itemAccentColor
@@ -1393,7 +1411,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         for (index, item) in titles.enumerated() {
             let chip = UIButton(type: .custom)
             var configuration = UIButton.Configuration.plain()
-            configuration.attributedTitle = AttributedString(item.0, attributes: AttributeContainer([.font: item.1 ?? UIFont.systemFont(ofSize: 14.0, weight: .medium)]))
+            configuration.attributedTitle = AttributedString(item.0, attributes: AttributeContainer([.font: item.1 ?? ayuUIFont(14.0, .medium)]))
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 4.0, leading: 12.0, bottom: 4.0, trailing: 12.0)
             configuration.titleLineBreakMode = .byClipping
             chip.configuration = configuration
@@ -1432,6 +1450,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         field.translatesAutoresizingMaskIntoConstraints = false
         field.text = text
         field.placeholder = self.L("TextPlaceholder")
+        field.font = ayuUIFont(16.0)
         field.textColor = self.theme.list.itemPrimaryTextColor
         field.backgroundColor = self.theme.list.blocksBackgroundColor
         field.layer.cornerRadius = 10.0
@@ -1703,12 +1722,15 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             }),
             ("chevron.down", index > 0, { [weak self] in
                 self?.moveLayer(layer.id, by: -1)
+            }),
+            ("trash", true, { [weak self] in
+                self?.deleteLayer(layer.id)
             })
         ]
         for (symbol, enabled, handler) in items {
             let button = UIButton(type: .system)
             button.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)), for: .normal)
-            button.tintColor = self.theme.list.itemAccentColor
+            button.tintColor = symbol == "trash" ? self.theme.list.itemDestructiveColor : self.theme.list.itemAccentColor
             button.isEnabled = enabled
             button.alpha = enabled ? 1.0 : 0.3
             button.translatesAutoresizingMaskIntoConstraints = false
@@ -1737,6 +1759,20 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             trailing = button.leadingAnchor
         }
         return row
+    }
+
+    private func deleteLayer(_ id: String) {
+        guard self.document.layers.contains(where: { $0.id == id }) else {
+            return
+        }
+        self.pushUndo()
+        self.document.layers.removeAll { $0.id == id }
+        if self.selectedId == id {
+            self.selectedId = nil
+        }
+        self.selectionHaptic.selectionChanged()
+        self.rebuild()
+        self.changed()
     }
 
     private func moveLayer(_ id: String, by delta: Int) {
@@ -1911,6 +1947,41 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
         rows.append(self.sliderRow(self.L("Opacity"), value: layer.opacity, range: 0.0 ... 1.0, format: { AyuBadgeStudioView.percent($0) }, change: { [weak self] value in
             self?.updateLayer(id) { $0.opacity = value }
         }))
+        let motionHeader = UIView()
+        let motionLabel = self.makeLabel(self.L("Motion"), size: 15.0, weight: .semibold)
+        motionHeader.addSubview(motionLabel)
+        NSLayoutConstraint.activate([
+            motionHeader.heightAnchor.constraint(equalToConstant: 34.0),
+            motionLabel.leadingAnchor.constraint(equalTo: motionHeader.leadingAnchor),
+            motionLabel.bottomAnchor.constraint(equalTo: motionHeader.bottomAnchor, constant: -4.0)
+        ])
+        rows.append(motionHeader)
+        let motionTitles: [(String, UIFont?)] = (0 ..< AyuBadgeLayer.motionCount).map { (self.L("Motion\($0)"), nil) }
+        rows.append(self.chipsRow(motionTitles, selected: { [weak self] in
+            return self?.layer(id)?.motion ?? 0
+        }, change: { [weak self] index in
+            guard let self else {
+                return
+            }
+            let before = self.layer(id)?.motion ?? 0
+            self.updateLayer(id) { $0.motion = index }
+            if index != 0 {
+                self.playing = true
+            }
+            if (before == 0) != (index == 0) {
+                DispatchQueue.main.async {
+                    self.rebuild()
+                }
+            }
+        }))
+        if layer.motion != 0 {
+            rows.append(self.sliderRow(self.L("MotionAmount"), value: layer.motionAmount, range: 0.2 ... 2.0, format: { String(format: "×%.1f", $0) }, change: { [weak self] value in
+                self?.updateLayer(id) { $0.motionAmount = value }
+            }))
+            rows.append(self.sliderRow(self.L("MotionDelay"), value: layer.motionDelay, range: 0.0 ... 1.0, format: { AyuBadgeStudioView.percent($0) }, change: { [weak self] value in
+                self?.updateLayer(id) { $0.motionDelay = value }
+            }))
+        }
         rows.append(self.buttonsRow([
             (self.L("Center"), "align.horizontal.center", false, { [weak self] in
                 guard let self else {
@@ -2149,7 +2220,7 @@ final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerVie
             self.playing = true
             self.phase = 0.0
         })]
-        if self.document.effect != 0 {
+        if self.document.isAnimated {
             animationRows.append(self.sliderRow(self.L("Speed"), value: self.document.speed, range: 0.25 ... 3.0, format: { String(format: "×%.2f", $0) }, change: { [weak self] value in
                 self?.document.speed = value
             }))

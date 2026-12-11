@@ -305,6 +305,22 @@ private final class AyuCustomIconServer {
 }
 
 private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITextFieldDelegate {
+    private var ayuLastTouchX: CGFloat = 0.0
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        self.ayuLastTouchX = self.convert(point, to: nil).x
+        return super.hitTest(point, with: event)
+    }
+
+    private func ayuInstallEdgeSwipe() {
+        self.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
+            guard let self else {
+                return false
+            }
+            return self.ayuLastTouchX > 28.0
+        }
+    }
+
     private let theme: PresentationTheme
     private let locale: String
     private let scroll = UIScrollView()
@@ -349,6 +365,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
             i18n("Ayu.CustomIcon.FillWhite", locale)
         ])
         super.init(frame: .zero)
+        self.ayuInstallEdgeSwipe()
         if let photo = self.photo {
             self.blurred = ayuCustomIconBlurred(photo)
         }
@@ -400,12 +417,12 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
         self.placeholder.text = self.L("Placeholder")
         self.placeholder.numberOfLines = 0
         self.placeholder.textAlignment = .center
-        self.placeholder.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.placeholder.font = ayuUIFont(13.0, .medium)
         self.placeholder.textColor = UIColor(white: 1.0, alpha: 0.9)
         self.previewContainer.addSubview(self.placeholder)
         previewWrap.addSubview(self.previewContainer)
         self.homeLabel.translatesAutoresizingMaskIntoConstraints = false
-        self.homeLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .regular)
+        self.homeLabel.font = ayuUIFont(13.0, .regular)
         self.homeLabel.textColor = list.itemPrimaryTextColor
         self.homeLabel.textAlignment = .center
         previewWrap.addSubview(self.homeLabel)
@@ -456,6 +473,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
             cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12.0)
         ])
         cardStack.addArrangedSubview(self.rowTitle(self.L("Background")))
+        ayuStyleSegmented(self.fillControl)
         self.fillControl.addTarget(self, action: #selector(self.fillChanged), for: .valueChanged)
         cardStack.addArrangedSubview(self.fillControl)
         cardStack.addArrangedSubview(self.rowTitle(self.L("Zoom")))
@@ -479,7 +497,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
         self.labelField.layer.cornerRadius = 10.0
         self.labelField.layer.cornerCurve = .continuous
         self.labelField.textColor = list.itemPrimaryTextColor
-        self.labelField.font = UIFont.systemFont(ofSize: 16.0)
+        self.labelField.font = ayuUIFont(16.0)
         self.labelField.returnKeyType = .done
         self.labelField.clearButtonMode = .whileEditing
         self.labelField.delegate = self
@@ -507,7 +525,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
     private func rowTitle(_ text: String) -> UILabel {
         let label = UILabel()
         label.text = text
-        label.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        label.font = ayuUIFont(15.0, .semibold)
         label.textColor = self.theme.list.itemPrimaryTextColor
         return label
     }
@@ -516,7 +534,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
         let label = UILabel()
         label.text = text
         label.numberOfLines = 0
-        label.font = UIFont.systemFont(ofSize: 13.0)
+        label.font = ayuUIFont(13.0)
         label.textColor = self.theme.list.freeTextColor
         return label
     }
@@ -530,6 +548,7 @@ private final class AyuCustomIconView: UIView, UIGestureRecognizerDelegate, UITe
         configuration.baseBackgroundColor = self.theme.list.itemAccentColor
         configuration.baseForegroundColor = prominent ? .white : self.theme.list.itemAccentColor
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 13.0, leading: 16.0, bottom: 13.0, trailing: 16.0)
+        ayuButtonFont(&configuration, size: 17.0)
         let button = UIButton(configuration: configuration)
         button.addTarget(self, action: action, for: .touchUpInside)
         return button
@@ -778,6 +797,19 @@ final class AyuCustomIconController: ViewController {
         }
         let locale = self.presentationData.strings.baseLanguageCode
         self.server?.stop()
+        self.server = nil
+        if let dataURL = URL(string: "data:application/x-apple-aspen-config;base64," + data.base64EncodedString()) {
+            UIApplication.shared.open(dataURL, options: [:]) { [weak self] opened in
+                if !opened {
+                    self?.installProfileViaServer(data, locale: locale)
+                }
+            }
+        } else {
+            self.installProfileViaServer(data, locale: locale)
+        }
+    }
+
+    private func installProfileViaServer(_ data: Data, locale: String) {
         let server = AyuCustomIconServer(payload: data)
         self.server = server
         server.start { [weak self] port in
