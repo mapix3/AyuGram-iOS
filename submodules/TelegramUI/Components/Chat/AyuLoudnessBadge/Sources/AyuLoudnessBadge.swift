@@ -3,7 +3,6 @@ import UIKit
 import AVFoundation
 import SwiftSignalKit
 import Display
-import Postbox
 import TelegramCore
 import AccountContext
 import OpusBinding
@@ -393,8 +392,8 @@ public final class AyuLoudBadge {
         self.apply(verdict: nil, animated: false)
         let isOpus = AyuLoudBadge.isOpus(file)
         let analyzer = AyuLoudnessAnalyzer.shared
-        let signal = context.account.postbox.mediaBox.resourceData(file.resource, pathExtension: AyuLoudBadge.pathExtension(for: file), option: .complete(waitUntilFetchStatus: false))
-        |> filter { $0.complete }
+        let signal = context.engine.resources.data(resource: EngineMediaResource(file.resource), pathExtension: AyuLoudBadge.pathExtension(for: file))
+        |> filter { $0.isComplete }
         |> take(1)
         |> mapToSignal { data -> Signal<AyuLoudVerdict?, NoError> in
             return Signal { subscriber in
@@ -403,7 +402,7 @@ public final class AyuLoudBadge {
                     subscriber.putCompletion()
                     return EmptyDisposable
                 }
-                let verdict = analyzer.analyze(path: data.path, isOpus: isOpus)
+                let verdict = analyzer.analyze(path: data.storagePath, isOpus: isOpus)
                 if let verdict {
                     analyzer.store(key, verdict)
                 }
