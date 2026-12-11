@@ -27,6 +27,7 @@ public struct ProfileHeaderLayoutInput: Equatable {
     /// The music island's measured width (slice 8b, F §2.7); 0 for none.
     public var musicIslandWidth: CGFloat = 0.0
     public var serverLineHeight: CGFloat = 0.0
+    public var fixedRowSlots: Bool = false
     public var avatarScale: CGFloat = 1.0
     public var titleScale: CGFloat = 1.0
 
@@ -180,20 +181,30 @@ public func profileHeaderLayout(_ input: ProfileHeaderLayoutInput) -> ProfileHea
     let available = max(0.0, bandWidth - 2.0 * M.cardHorizontalInset)
     let rowHeight = ProfileMusicIslandMetrics.height
     var rowInset: CGFloat = 0.0
+    var slotInset: CGFloat = 0.0
+    let fixedSlots = input.fixedRowSlots
     if input.balancePillSize.width > 0.0 {
         let balanceWidth = min(input.balancePillSize.width, available)
-        balancePillFrame = CGRect(x: cx - balanceWidth / 2.0, y: statusCenterY + ProfileMusicIslandMetrics.belowStatus + rowInset, width: balanceWidth, height: rowHeight)
+        balancePillFrame = CGRect(x: cx - balanceWidth / 2.0, y: statusCenterY + ProfileMusicIslandMetrics.belowStatus + slotInset, width: balanceWidth, height: rowHeight)
         rowInset += ProfileMusicIslandMetrics.push
     }
-    if input.serverLineHeight > 0.0 {
-        let gap: CGFloat = balancePillFrame != nil ? 14.0 : 8.0
-        serverLineCenterY = statusCenterY + rowInset + gap + input.serverLineHeight / 2.0
-        serverLineInset = input.serverLineHeight + gap - 4.0
-        rowInset += serverLineInset
+    if fixedSlots || balancePillFrame != nil {
+        slotInset += ProfileMusicIslandMetrics.push
+    }
+    if input.serverLineHeight > 0.0 || fixedSlots {
+        let lineHeight: CGFloat = input.serverLineHeight > 0.0 ? input.serverLineHeight : 20.0
+        let gap: CGFloat = (balancePillFrame != nil || fixedSlots) ? 14.0 : 8.0
+        let inset = lineHeight + gap - 4.0
+        if input.serverLineHeight > 0.0 {
+            serverLineCenterY = statusCenterY + slotInset + gap + lineHeight / 2.0
+            serverLineInset = inset
+            rowInset += inset
+        }
+        slotInset += inset
     }
     if input.musicIslandWidth > 0.0 {
         let islandWidth = min(input.musicIslandWidth, available)
-        musicIslandFrame = CGRect(x: cx - islandWidth / 2.0, y: statusCenterY + ProfileMusicIslandMetrics.belowStatus + rowInset, width: islandWidth, height: rowHeight)
+        musicIslandFrame = CGRect(x: cx - islandWidth / 2.0, y: statusCenterY + ProfileMusicIslandMetrics.belowStatus + slotInset, width: islandWidth, height: rowHeight)
         rowInset += ProfileMusicIslandMetrics.push
     }
 

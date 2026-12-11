@@ -98,6 +98,7 @@ extension ProfilePageCore {
         // My Profile has no buttons' band (today's, slice 7b).
         input.reservesButtonsBand = page.reservesButtonsBand
         if let info = self.ayuDesigner.info {
+            input.fixedRowSlots = info.layout["balance"] != nil || info.layout["music"] != nil || info.layout["server"] != nil
             input.avatarScale = info.avatarScale
             input.titleScale = info.titleScale
         }
