@@ -360,6 +360,7 @@ final class AvatarNode {
 }
 func avatarPlaceholderFont(size: CGFloat) -> UIFont { .systemFont(ofSize: size) }
 func i18n(_ key: String, _ language: String) -> String { key }
+func ayuUIFont(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont { UIFont.systemFont(ofSize: size, weight: weight) }
 '''
     native += re.sub(r'^import \w+\n', '', card, flags=re.M)
     native += declaration(controller, 'private final class AyuArchivePhotoController:')
