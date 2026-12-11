@@ -1667,13 +1667,28 @@ public final class AyuGramProfileRelay {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = data
         }
-        self.session.dataTask(with: request, completionHandler: { _, response, error in
+        self.session.dataTask(with: request, completionHandler: { [weak self] _, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let success = error == nil && code == 200
+            if success, let self {
+                self.applyNowPlaying(rawId: accountId, value: value.map { AyuGramProfileNowPlaying(title: $0.title, artist: $0.artist, cover: $0.cover, source: $0.source, duration: $0.duration, at: Date().timeIntervalSince1970 * 1000.0) })
+            }
             DispatchQueue.main.async {
                 completion(success)
             }
         }).resume()
+    }
+
+    private func applyNowPlaying(rawId: Int64, value: AyuGramProfileNowPlaying?) {
+        self.lock.lock()
+        let existing = self.entries[rawId]
+        self.lock.unlock()
+        if var entry = existing {
+            entry.nowPlaying = value
+            self.apply(entry: entry)
+        } else if let value {
+            self.apply(entry: AyuGramProfileEntry(id: rawId, nfts: [], usernames: [], background: nil, bubbles: false, nowPlaying: value, updatedAt: Date().timeIntervalSince1970 * 1000.0))
+        }
     }
 
     private func invalidateLookups() {
