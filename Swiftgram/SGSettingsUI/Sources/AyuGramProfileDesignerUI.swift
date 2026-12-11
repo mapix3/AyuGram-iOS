@@ -277,6 +277,10 @@ private final class AyuProfileDesignerPanel: UIView {
     }
 }
 
+private final class AyuProfileDesignerHostBox {
+    weak var controller: ViewController?
+}
+
 private final class AyuProfileDesignerSession {
     let picker = AyuProfileMediaPicker()
     var exporter: AyuProfileVideoExporter?
@@ -289,6 +293,15 @@ func ayuGramOpenProfileDesigner(context: AccountContext, push: @escaping (ViewCo
     let accountPeerId = context.account.peerId
     let accountId = accountPeerId.id._internalGetInt64Value()
     let rawId = ayuGramRawPeerId(accountPeerId)
+    let hostBox = AyuProfileDesignerHostBox()
+    let outerPresent = present
+    let present: (ViewController) -> Void = { next in
+        if let host = hostBox.controller, host.view.window != nil {
+            host.present(next, in: .window(.root))
+        } else {
+            outerPresent(next)
+        }
+    }
 
     let showError: (String) -> Void = { key in
         present(textAlertController(context: context, title: nil, text: i18n(key, locale), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
@@ -324,6 +337,7 @@ func ayuGramOpenProfileDesigner(context: AccountContext, push: @escaping (ViewCo
                         return
                     }
                     let session = AyuProfileDesignerSession()
+                    hostBox.controller = controller
                     session.picker.controller = controller
                     push(controller)
                     let panel = AyuProfileDesignerPanel(locale: locale, theme: presentationData.theme, allowsMedia: AyuGramVariant.isCustom)
