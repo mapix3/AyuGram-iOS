@@ -14,6 +14,7 @@ final class AyuGramNowPlayingPublisher {
         let artist: String
         let source: String
         let duration: Int
+        let uri: String
 
         var key: String {
             return self.source + "|" + self.title.lowercased() + "|" + self.artist.lowercased()
@@ -65,7 +66,7 @@ final class AyuGramNowPlayingPublisher {
                 return nil
             }
             let duration = state.status.duration.isFinite ? Int(state.status.duration) : 0
-            return Track(title: cleanTitle, artist: (performer ?? "").trimmingCharacters(in: .whitespacesAndNewlines), source: "telegram", duration: duration)
+            return Track(title: cleanTitle, artist: (performer ?? "").trimmingCharacters(in: .whitespacesAndNewlines), source: "telegram", duration: duration, uri: "")
         }
         let external: Signal<Track?, NoError> = AyuSpotify.shared.stateSignal
         |> map { state -> Track? in
@@ -73,7 +74,7 @@ final class AyuGramNowPlayingPublisher {
                 return nil
             }
             let source = state.track.uri.hasPrefix("applemusic:") ? "applemusic" : "spotify"
-            return Track(title: state.track.name, artist: state.track.artist, source: source, duration: state.track.durationMs / 1000)
+            return Track(title: state.track.name, artist: state.track.artist, source: source, duration: state.track.durationMs / 1000, uri: state.track.uri)
         }
         self.disposable = (combineLatest(telegram, external)
         |> map { telegram, external -> Track? in
@@ -164,6 +165,68 @@ final class AyuGramNowPlayingPublisher {
             completion(cached.isEmpty ? nil : cached)
             return
         }
+        if !track.uri.isEmpty, let direct = AyuSpotify.shared.artworkURLString(uri: track.uri) {
+            self.covers[track.key] = direct
+            completion(direct)
+            return
+        }
+        let finish: (String?) -> Void = { [weak self] cover in
+            self?.covers[track.key] = cover ?? ""
+            completion(cover)
+        }
+        self.resolveSpotifyCover(track: track, completion: { [weak self] cover in
+            guard let self else {
+                completion(cover)
+                return
+            }
+            if let cover {
+                finish(cover)
+                return
+            }
+            self.resolveCatalogCover(track: track, country: nil, completion: { [weak self] cover in
+                guard let self else {
+                    completion(cover)
+                    return
+                }
+                if let cover {
+                    finish(cover)
+                    return
+                }
+                let region = (Locale.current.regionCode ?? "").lowercased()
+                let fallback = region.isEmpty || region == "us" ? "ua" : region
+                self.resolveCatalogCover(track: track, country: fallback, completion: finish)
+            })
+        })
+    }
+
+    private func resolveSpotifyCover(track: Track, completion: @escaping (String?) -> Void) {
+        let prefix = "spotify:track:"
+        guard track.uri.hasPrefix(prefix) else {
+            completion(nil)
+            return
+        }
+        let id = String(track.uri.dropFirst(prefix.count))
+        guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber }), var components = URLComponents(string: "https://open.spotify.com/oembed") else {
+            completion(nil)
+            return
+        }
+        components.queryItems = [URLQueryItem(name: "url", value: "https://open.spotify.com/track/" + id)]
+        guard let url = components.url else {
+            completion(nil)
+            return
+        }
+        self.session.dataTask(with: url, completionHandler: { data, _, _ in
+            var cover: String?
+            if let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let thumbnail = object["thumbnail_url"] as? String, thumbnail.hasPrefix("https://") {
+                cover = thumbnail
+            }
+            DispatchQueue.main.async {
+                completion(cover)
+            }
+        }).resume()
+    }
+
+    private func resolveCatalogCover(track: Track, country: String?, completion: @escaping (String?) -> Void) {
         let term = [track.artist, track.title].filter { !$0.isEmpty }.joined(separator: " ")
         guard var components = URLComponents(string: "https://itunes.apple.com/search") else {
             completion(nil)
@@ -174,17 +237,19 @@ final class AyuGramNowPlayingPublisher {
             URLQueryItem(name: "entity", value: "song"),
             URLQueryItem(name: "limit", value: "1")
         ]
+        if let country {
+            components.queryItems?.append(URLQueryItem(name: "country", value: country))
+        }
         guard let url = components.url else {
             completion(nil)
             return
         }
-        self.session.dataTask(with: url, completionHandler: { [weak self] data, _, _ in
+        self.session.dataTask(with: url, completionHandler: { data, _, _ in
             var cover: String?
             if let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let results = object["results"] as? [[String: Any]], let first = results.first, let artwork = first["artworkUrl100"] as? String, artwork.hasPrefix("https://") {
                 cover = artwork.replacingOccurrences(of: "100x100bb", with: "600x600bb")
             }
             DispatchQueue.main.async {
-                self?.covers[track.key] = cover ?? ""
                 completion(cover)
             }
         }).resume()

@@ -41,7 +41,9 @@ final class AyuProfileNowPlayingView: UIView {
         self.coverView.contentMode = .scaleAspectFill
         self.coverView.layer.cornerRadius = 6.0
         self.coverView.layer.cornerCurve = .continuous
-        self.coverView.backgroundColor = UIColor(white: 0.5, alpha: 0.25)
+        self.coverView.backgroundColor = UIColor(white: 0.12, alpha: 1.0)
+        self.coverView.image = AyuProfileNowPlayingView.placeholderImage
+        self.discLabelView.image = AyuProfileNowPlayingView.placeholderImage
         self.addSubview(self.coverView)
 
         for label in [self.labelLabel, self.titleLabel, self.artistLabel, self.viaLabel] {
@@ -169,8 +171,8 @@ final class AyuProfileNowPlayingView: UIView {
         self.coverURL = cover
         self.task?.cancel()
         self.task = nil
-        self.coverView.image = nil
-        self.discLabelView.image = nil
+        self.coverView.image = AyuProfileNowPlayingView.placeholderImage
+        self.discLabelView.image = AyuProfileNowPlayingView.placeholderImage
         guard let cover, let url = URL(string: cover), url.scheme == "https" else {
             return
         }
@@ -199,6 +201,24 @@ final class AyuProfileNowPlayingView: UIView {
         self.task = task
         task.resume()
     }
+
+    private static let placeholderImage: UIImage? = {
+        let side = AyuProfileNowPlayingView.coverSize
+        let size = CGSize(width: side, height: side)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { rendererContext in
+            let context = rendererContext.cgContext
+            let colors = [UIColor(red: 0.36, green: 0.27, blue: 0.78, alpha: 1.0).cgColor, UIColor(red: 0.12, green: 0.09, blue: 0.24, alpha: 1.0).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+                context.drawLinearGradient(gradient, start: CGPoint(x: 0.0, y: 0.0), end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let configuration = UIImage.SymbolConfiguration(pointSize: side * 0.42, weight: .semibold)
+            if let symbol = UIImage(systemName: "music.note", withConfiguration: configuration)?.withTintColor(UIColor(white: 1.0, alpha: 0.85), renderingMode: .alwaysOriginal) {
+                let symbolSize = symbol.size
+                symbol.draw(in: CGRect(x: (size.width - symbolSize.width) / 2.0, y: (size.height - symbolSize.height) / 2.0, width: symbolSize.width, height: symbolSize.height))
+            }
+        }
+    }()
 
     private static let discImage: UIImage? = {
         let size = CGSize(width: AyuProfileNowPlayingView.discSize, height: AyuProfileNowPlayingView.discSize)

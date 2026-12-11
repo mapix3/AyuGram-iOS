@@ -1298,6 +1298,13 @@ public final class AyuSpotify {
         }).resume()
     }
 
+    public func artworkURLString(uri: String) -> String? {
+        guard let url = self.artworkURLs[uri], url.scheme == "https" else {
+            return nil
+        }
+        return url.absoluteString
+    }
+
     private func storeArtwork(_ image: UIImage, for uri: String) {
         if self.artworkCache.count >= 24 {
             self.artworkCache.removeAll()
