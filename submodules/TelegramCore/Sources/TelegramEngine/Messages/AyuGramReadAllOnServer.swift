@@ -244,8 +244,10 @@ func _internal_ayuGramReadAllMessagesOnServer(postbox: Postbox, network: Network
                 }
                 _internal_readPeerHistoryToTopInteractively(transaction: transaction, peer: peer, principalNamespace: Namespaces.Message.Cloud, synchronize: false)
                 transaction.applyMarkUnread(peerId: dialog.peerId, namespace: Namespaces.Message.Cloud, value: false, interactive: false)
-                transaction.replaceMessageTagSummary(peerId: dialog.peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: dialog.topMessage)
-                transaction.replaceMessageTagSummary(peerId: dialog.peerId, threadId: nil, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: dialog.topMessage)
+                if dialog.peerId.namespace != Namespaces.Peer.SecretChat {
+                    let _ = markAllMentionsSeenInteractively(transaction: transaction, peerId: dialog.peerId, threadId: nil)
+                    let _ = markAllReactionsAndPollVotesSeenInteractively(transaction: transaction, peerId: dialog.peerId, threadId: nil)
+                }
             }
             for groupId in [PeerGroupId.root, Namespaces.PeerGroup.archive] {
                 for peerId in transaction.getUnreadChatListPeerIds(groupId: groupId, filterPredicate: nil, additionalFilter: nil, stopOnFirstMatch: false) {
