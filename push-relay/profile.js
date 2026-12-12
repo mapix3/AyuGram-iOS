@@ -184,8 +184,9 @@ export function cleanBrightness(value) {
   return Math.round(value * 100) / 100 || 0;
 }
 
-const STYLE_LIST = new Set(['none', 'extend', 'media', 'ambient']);
-const STYLE_DEFAULT = { accent: null, plate: null, opacity: 0.55, list: 'none', avatar: 1, title: 1, blur: 0, layout: null };
+const STYLE_LIST = new Set(['none', 'extend', 'media', 'ambient', 'gradient']);
+const STYLE_DEFAULT = { accent: null, plate: null, opacity: 0.55, list: 'none', avatar: 1, title: 1, blur: 0, layout: null, top: null, bottom: null };
+const GRADIENT_MAX_STOPS = 6;
 const STICKER_SLOTS = ['s0', 's1', 's2', 's3', 's4', 's5'];
 const STICKER_SLOT = /^s[0-5]$/;
 const LAYOUT_ELEMENTS = new Set(['avatar', 'title', 'status', 'server', 'balance', 'music', 'bubbles', 'buttons', 'channel', 'info', 'sections', 'nowplaying', ...STICKER_SLOTS]);
@@ -276,6 +277,35 @@ function styleColor(value) {
   return typeof value === 'string' && HEX.test(value) ? value.toLowerCase() : null;
 }
 
+function gradientValid(value) {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((key) => !['c', 's', 'a', 'o'].includes(key))) {
+    return false;
+  }
+  if (!Array.isArray(value.c) || !Array.isArray(value.s) || value.c.length < 2 || value.c.length > GRADIENT_MAX_STOPS || value.c.length !== value.s.length) {
+    return false;
+  }
+  return value.c.every((color) => styleColor(color)) && value.s.every((stop) => typeof stop === 'number' && Number.isFinite(stop));
+}
+
+function gradientOf(value) {
+  if (!value || !gradientValid(value)) {
+    return null;
+  }
+  let angle = typeof value.a === 'number' && Number.isFinite(value.a) ? value.a % 360 : 180;
+  if (angle < 0) {
+    angle += 360;
+  }
+  return {
+    c: value.c.map(styleColor),
+    s: value.s.map((stop) => styleNumber(stop, 0, 1, 0)),
+    a: Math.round(angle * 10) / 10,
+    o: styleNumber(value.o, 0.1, 1, 1),
+  };
+}
+
 export function cleanStyle(value) {
   if (value === null) {
     return { value: null };
@@ -292,6 +322,9 @@ export function cleanStyle(value) {
     return { error: 'bad_style' };
   }
   if (value.list !== undefined && !STYLE_LIST.has(value.list)) {
+    return { error: 'bad_style' };
+  }
+  if (!gradientValid(value.top) || !gradientValid(value.bottom)) {
     return { error: 'bad_style' };
   }
   if (value.layout !== undefined && value.layout !== null) {
@@ -319,7 +352,15 @@ function styleOf(source) {
   if (layout) {
     style.layout = layout;
   }
-  const plain = !style.accent && !style.plate && style.opacity === STYLE_DEFAULT.opacity && style.list === 'none' && style.avatar === 1 && style.title === 1 && style.blur === 0 && !layout;
+  const top = gradientOf(source.top);
+  if (top) {
+    style.top = top;
+  }
+  const bottom = gradientOf(source.bottom);
+  if (bottom) {
+    style.bottom = bottom;
+  }
+  const plain = !style.accent && !style.plate && style.opacity === STYLE_DEFAULT.opacity && style.list === 'none' && style.avatar === 1 && style.title === 1 && style.blur === 0 && !layout && !top && !bottom;
   return plain ? null : style;
 }
 

@@ -92,7 +92,26 @@ func managedAutoremoveMessageOperations(network: Network, postbox: Postbox, isRe
                                     storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
                                 }
                                 var updatedMedia = currentMessage.media
-                                // AyuGram: disappearing media stays viewable on this device.
+                                if currentMessage.id.namespace == Namespaces.Message.Cloud {
+                                    for i in 0 ..< updatedMedia.count {
+                                        if let image = updatedMedia[i] as? TelegramMediaImage {
+                                            let cached = image.representations.filter { postbox.mediaBox.completedResourcePath($0.resource) != nil }
+                                            if cached.isEmpty {
+                                                updatedMedia[i] = TelegramMediaExpiredContent(data: .image)
+                                            } else if cached.count != image.representations.count {
+                                                updatedMedia[i] = TelegramMediaImage(imageId: image.imageId, representations: cached, videoRepresentations: [], immediateThumbnailData: image.immediateThumbnailData, emojiMarkup: image.emojiMarkup, reference: image.reference, partialReference: image.partialReference, flags: image.flags, video: nil)
+                                            }
+                                        } else if let file = updatedMedia[i] as? TelegramMediaFile, postbox.mediaBox.completedResourcePath(file.resource) == nil {
+                                            if file.isInstantVideo {
+                                                updatedMedia[i] = TelegramMediaExpiredContent(data: .videoMessage)
+                                            } else if file.isVoice {
+                                                updatedMedia[i] = TelegramMediaExpiredContent(data: .voiceMessage)
+                                            } else if file.isVideo || file.isAnimated {
+                                                updatedMedia[i] = TelegramMediaExpiredContent(data: .file)
+                                            }
+                                        }
+                                    }
+                                }
                                 for i in 0 ..< (currentMessage.id.namespace == Namespaces.Message.Cloud ? 0 : updatedMedia.count) {
                                     if let _ = updatedMedia[i] as? TelegramMediaImage {
                                         updatedMedia[i] = TelegramMediaExpiredContent(data: .image)

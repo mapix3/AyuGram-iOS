@@ -207,6 +207,9 @@ private enum AyuProfileExtrasAction: Equatable {
     case listExtend
     case listAmbient
     case listMedia
+    case listGradient
+    case editTopGradient
+    case editBottomGradient
     case chooseListPhoto
     case chooseListVideo
     case removeListBackground
@@ -1014,11 +1017,12 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
         entries.append(.header(id: 640, section: .style, text: s("Ayu.ProfileStyle.Section")))
         entries.append(.color(id: 641, section: .style, key: .chooseAccent, symbol: "paintbrush.fill", title: s("Ayu.ProfileStyle.Accent"), color: style.accent, label: hexLabel(style.accent), enabled: editable))
         entries.append(.color(id: 642, section: .style, key: .choosePlate, symbol: "rectangle.fill", title: s("Ayu.ProfileStyle.Plate"), color: style.plate, label: hexLabel(style.plate), enabled: editable))
-        entries.append(.action(id: 643, section: .style, key: .layoutPresets, symbol: "square.grid.2x2.fill", title: s("Ayu.Designer.Presets"), enabled: editable))
+        entries.append(.color(id: 643, section: .style, key: .editTopGradient, symbol: "paintpalette.fill", title: s("Ayu.ProfileStyle.TopGradient"), color: style.top?.sorted.first?.0, label: s(style.top == nil ? "Ayu.ProfileStyle.GradientOff" : "Ayu.ProfileStyle.GradientOn"), enabled: editable))
+        entries.append(.action(id: 644, section: .style, key: .layoutPresets, symbol: "square.grid.2x2.fill", title: s("Ayu.Designer.Presets"), enabled: editable))
         if !style.isStandard {
-            entries.append(.destructive(id: 644, section: .style, key: .resetStyle, title: s("Ayu.ProfileStyle.Reset"), enabled: editable))
+            entries.append(.destructive(id: 645, section: .style, key: .resetStyle, title: s("Ayu.ProfileStyle.Reset"), enabled: editable))
         }
-        entries.append(.footer(id: 645, section: .style, text: s("Ayu.ProfileStyle.Info")))
+        entries.append(.footer(id: 646, section: .style, text: s("Ayu.ProfileStyle.Info") + "\n\n" + s("Ayu.ProfileStyle.GradientInfo")))
         entries.append(.header(id: 647, section: .opacity, text: s("Ayu.ProfileStyle.Opacity") + " · \(Int((style.opacity * 100.0).rounded()))%"))
         entries.append(.slider(id: 648, section: .opacity, key: .opacity, value: Int32((style.opacity * 100.0).rounded()), enabled: editable))
 
@@ -1027,20 +1031,24 @@ private func ayuProfileExtrasEntries(data: PresentationData, model: AyuProfileEx
         entries.append(.choice(id: 652, section: .listBackground, key: .listExtend, symbol: "arrow.up.and.down.square.fill", title: s("Ayu.ProfileStyle.ListExtend"), selected: style.list == .extend, enabled: editable && model.saved?.background != nil))
         entries.append(.choice(id: 653, section: .listBackground, key: .listAmbient, symbol: "light.max", title: s("Ayu.ProfileStyle.ListAmbient"), selected: style.list == .ambient, enabled: editable && model.saved?.background != nil))
         entries.append(.choice(id: 654, section: .listBackground, key: .listMedia, symbol: "photo.stack.fill", title: s("Ayu.ProfileStyle.ListMedia"), selected: style.list == .media, enabled: editable))
+        entries.append(.choice(id: 655, section: .listBackground, key: .listGradient, symbol: "paintpalette.fill", title: s("Ayu.ProfileStyle.ListGradient"), selected: style.list == .gradient, enabled: editable))
+        if style.list == .gradient {
+            entries.append(.action(id: 656, section: .listBackground, key: .editBottomGradient, symbol: "slider.horizontal.3", title: s("Ayu.ProfileStyle.EditGradient"), enabled: editable))
+        }
         if style.list == .media {
             if let listBackground = model.saved?.listBackground, model.mediaStatus == nil {
-                entries.append(.status(id: 655, section: .listBackground, symbol: listBackground.isVideo ? "video.fill" : "photo.fill", title: s("Ayu.ProfileStyle.ListCurrent"), label: s(listBackground.isVideo ? "Ayu.ProfileExtras.Video" : "Ayu.ProfileExtras.Photo")))
+                entries.append(.status(id: 657, section: .listBackground, symbol: listBackground.isVideo ? "video.fill" : "photo.fill", title: s("Ayu.ProfileStyle.ListCurrent"), label: s(listBackground.isVideo ? "Ayu.ProfileExtras.Video" : "Ayu.ProfileExtras.Photo")))
             }
-            entries.append(.action(id: 656, section: .listBackground, key: .chooseListPhoto, symbol: "photo.on.rectangle", title: s("Ayu.ProfileExtras.ChoosePhoto"), enabled: editable))
-            entries.append(.action(id: 657, section: .listBackground, key: .chooseListVideo, symbol: "video.badge.plus", title: s("Ayu.ProfileExtras.ChooseVideo"), enabled: editable))
+            entries.append(.action(id: 658, section: .listBackground, key: .chooseListPhoto, symbol: "photo.on.rectangle", title: s("Ayu.ProfileExtras.ChoosePhoto"), enabled: editable))
+            entries.append(.action(id: 659, section: .listBackground, key: .chooseListVideo, symbol: "video.badge.plus", title: s("Ayu.ProfileExtras.ChooseVideo"), enabled: editable))
         }
         if model.saved?.listBackground != nil {
-            entries.append(.destructive(id: 658, section: .listBackground, key: .removeListBackground, title: s("Ayu.ProfileStyle.ListRemove"), enabled: editable))
+            entries.append(.destructive(id: 660, section: .listBackground, key: .removeListBackground, title: s("Ayu.ProfileStyle.ListRemove"), enabled: editable))
         }
-        entries.append(.footer(id: 659, section: .listBackground, text: s("Ayu.ProfileStyle.ListInfo")))
-        if style.list != .none {
-            entries.append(.header(id: 660, section: .blur, text: s("Ayu.ProfileStyle.Blur") + " · \(Int((style.blur * 100.0).rounded()))%"))
-            entries.append(.slider(id: 661, section: .blur, key: .blur, value: Int32((style.blur * 100.0).rounded()), enabled: editable))
+        entries.append(.footer(id: 661, section: .listBackground, text: s("Ayu.ProfileStyle.ListInfo")))
+        if style.list != .none && style.list != .gradient {
+            entries.append(.header(id: 662, section: .blur, text: s("Ayu.ProfileStyle.Blur") + " · \(Int((style.blur * 100.0).rounded()))%"))
+            entries.append(.slider(id: 663, section: .blur, key: .blur, value: Int32((style.blur * 100.0).rounded()), enabled: editable))
         }
 
         entries.append(.header(id: 670, section: .avatarSize, text: s("Ayu.ProfileStyle.Avatar") + " · \(Int((style.avatar * 100.0).rounded()))%"))
@@ -1506,6 +1514,23 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         changed()
     }
 
+    func openGradient(top: Bool) {
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        let locale = data.strings.baseLanguageCode
+        let controller = AyuRingPaletteController.profileGradient(presentationData: data, title: i18n(top ? "Ayu.ProfileStyle.GradientTop" : "Ayu.ProfileStyle.GradientBottom", locale), current: top ? model.style.top : model.style.bottom, defaultAngle: 180.0, update: { gradient in
+            if top {
+                model.style.top = gradient
+            } else {
+                model.style.bottom = gradient
+                if gradient == nil && model.style.list == .gradient {
+                    model.style.list = .none
+                }
+            }
+            changed()
+        })
+        presentControllerImpl?(controller)
+    }
+
     func chooseColor(accent: Bool) {
         let data = context.sharedContext.currentPresentationData.with { $0 }
         let locale = data.strings.baseLanguageCode
@@ -1607,6 +1632,17 @@ public func ayuGramProfileExtrasController(context: AccountContext) -> ViewContr
         case .listMedia:
             model.style.list = .media
             changed()
+        case .listGradient:
+            model.style.list = .gradient
+            if model.style.bottom == nil {
+                model.style.bottom = AyuGramProfileGradient(colors: [0x1e3c72, 0x2a5298, 0x6dd5ed], stops: [0.0, 0.5, 1.0], angle: 180.0, opacity: 1.0)
+            }
+            changed()
+            openGradient(top: false)
+        case .editTopGradient:
+            openGradient(top: true)
+        case .editBottomGradient:
+            openGradient(top: false)
         case .layoutPresets:
             let sheet = ActionSheetController(presentationData: data)
             var items: [ActionSheetItem] = []

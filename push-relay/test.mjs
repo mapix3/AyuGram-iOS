@@ -1638,6 +1638,10 @@ async function testProfiles() {
     assert.deepEqual([publicStyled.style.list, Boolean(publicStyled.listBackground)], ['media', true], 'Everyone sees the style and the list background');
     const unlisted = await (await call('/profile/background?slot=list', { method: 'DELETE', headers: auth('1201') })).json();
     assert.deepEqual([unlisted.listBackground, Boolean(unlisted.background)], [null, true], 'Removing the list background keeps the main one');
+    const painted = await (await put('1201', { style: { list: 'gradient', top: { c: ['FF0000', '00ff00', '0000FF'], s: [0, 0.5, 2], a: -90, o: 0.8 }, bottom: { c: ['111111', '222222'], s: [0, 1], a: 180, o: 3 } } })).json();
+    assert.deepEqual([painted.style.list, painted.style.top, painted.style.bottom], ['gradient', { c: ['ff0000', '00ff00', '0000ff'], s: [0, 0.5, 1], a: 270, o: 0.8 }, { c: ['111111', '222222'], s: [0, 1], a: 180, o: 1 }], 'Profile gradients are normalized');
+    assert.equal((await put('1201', { style: { top: { c: ['ff0000'], s: [0] } } })).status, 400, 'A gradient needs two colours');
+    assert.equal((await put('1201', { style: { bottom: { c: ['ff0000', 'zz0000'], s: [0, 1] } } })).status, 400, 'Gradient colours must be HEX');
     assert.equal((await (await put('1201', { style: null })).json()).style, null, 'and the style can be reset');
     await upload('1201', png(30, 30), 'image/png');
     await call('/profile/background?slot=list', { method: 'PUT', headers: { ...auth('1201'), 'content-type': 'image/png', 'content-length': String(png(40, 40).length) }, body: png(40, 40) });

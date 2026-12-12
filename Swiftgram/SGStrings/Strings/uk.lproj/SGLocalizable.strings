@@ -960,6 +960,15 @@
 "Ayu.ProfileStyle.ListNone" = "Звичайний";
 "Ayu.ProfileStyle.ListExtend" = "Розтягнути фон профілю";
 "Ayu.ProfileStyle.ListMedia" = "Окреме фото чи відео";
+"Ayu.ProfileStyle.TopGradient" = "Градієнт зверху";
+"Ayu.ProfileStyle.ListGradient" = "Градієнт";
+"Ayu.ProfileStyle.EditGradient" = "Налаштувати градієнт";
+"Ayu.ProfileStyle.GradientRemove" = "Прибрати градієнт";
+"Ayu.ProfileStyle.GradientOn" = "Увімк";
+"Ayu.ProfileStyle.GradientOff" = "Вимк";
+"Ayu.ProfileStyle.GradientTop" = "Фон зверху";
+"Ayu.ProfileStyle.GradientBottom" = "Фон під плашками";
+"Ayu.ProfileStyle.GradientInfo" = "Градієнт зверху заливає шапку, коли немає фото чи відео профілю. У палітрі натисни на прев’ю, щоб повернути градієнт, рухай мітки й додавай до шести кольорів.";
 "Ayu.ProfileStyle.ListCurrent" = "Поточний фон";
 "Ayu.ProfileStyle.ListRemove" = "Видалити фон під плашками";
 "Ayu.ProfileStyle.ListRemoveConfirm" = "Видалити фото чи відео під плашками?";

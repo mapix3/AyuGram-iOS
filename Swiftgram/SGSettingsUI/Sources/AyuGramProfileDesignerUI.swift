@@ -385,7 +385,7 @@ func ayuGramOpenProfileDesigner(context: AccountContext, push: @escaping (ViewCo
                         let removed = designer.removedStickers.compactMap { AyuGramProfileMediaSlot(rawValue: $0) }
                         var style = baseStyle
                         let layout = designer.draft.filter { !designer.removedStickers.contains($0.key) }
-                        style = AyuGramProfileStyle(accent: style.accent, plate: style.plate, opacity: style.opacity, list: style.list, avatar: style.avatar, title: style.title, blur: style.blur, layout: layout)
+                        style = AyuGramProfileStyle(accent: style.accent, plate: style.plate, opacity: style.opacity, list: style.list, avatar: style.avatar, title: style.title, blur: style.blur, layout: layout, top: style.top, bottom: style.bottom)
                         let change: AyuGramProfileStyleChange = style.isStandard ? .clear : .set(style)
                         let failed: () -> Void = {
                             session.saving = false

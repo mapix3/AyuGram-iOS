@@ -29,7 +29,85 @@ private func ayuPaletteMix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor 
     return UIColor(red: r0 + (r1 - r0) * t, green: g0 + (g1 - g0) * t, blue: b0 + (b1 - b0) * t, alpha: 1.0)
 }
 
-private final class AyuRingPreviewView: UIView {
+enum AyuPaletteShape {
+    case ring
+    case linear
+}
+
+struct AyuPalettePreset {
+    let key: String
+    let label: String
+    let hexes: [String]
+}
+
+private protocol AyuPalettePreview: UIView {
+    func update(colors: [UIColor], locations: [NSNumber]?, opacity: Double, angle: Double)
+}
+
+private func ayuPaletteAxis(angle: Double) -> (CGPoint, CGPoint) {
+    let radians = angle * Double.pi / 180.0
+    let dx = CGFloat(sin(radians)) * 0.5
+    let dy = CGFloat(-cos(radians)) * 0.5
+    return (CGPoint(x: 0.5 - dx, y: 0.5 - dy), CGPoint(x: 0.5 + dx, y: 0.5 + dy))
+}
+
+private final class AyuLinearPreviewView: UIView, AyuPalettePreview {
+    private let checker = CALayer()
+    private let gradient = CAGradientLayer()
+    private let arrow = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        self.clipsToBounds = true
+        self.layer.cornerCurve = .continuous
+        self.layer.borderWidth = 1.0
+        self.layer.borderColor = UIColor(white: 0.5, alpha: 0.3).cgColor
+        self.checker.backgroundColor = UIColor(white: 0.5, alpha: 0.15).cgColor
+        self.layer.addSublayer(self.checker)
+        self.layer.addSublayer(self.gradient)
+        self.arrow.image = UIImage(systemName: "arrow.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15.0, weight: .bold))
+        self.arrow.tintColor = .white
+        self.arrow.contentMode = .center
+        self.arrow.layer.shadowColor = UIColor.black.cgColor
+        self.arrow.layer.shadowOpacity = 0.45
+        self.arrow.layer.shadowRadius = 2.0
+        self.arrow.layer.shadowOffset = .zero
+        self.addSubview(self.arrow)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.layer.cornerRadius = min(18.0, self.bounds.width * 0.18)
+        self.checker.frame = self.bounds
+        self.gradient.frame = self.bounds
+        self.arrow.bounds = CGRect(x: 0.0, y: 0.0, width: 30.0, height: 30.0)
+        self.arrow.center = CGPoint(x: self.bounds.midX, y: self.bounds.midY)
+        CATransaction.commit()
+    }
+
+    func update(colors: [UIColor], locations: [NSNumber]?, opacity: Double, angle: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.gradient.colors = colors.map { $0.cgColor }
+        self.gradient.locations = locations
+        self.gradient.opacity = Float(opacity)
+        let axis = ayuPaletteAxis(angle: angle)
+        self.gradient.startPoint = axis.0
+        self.gradient.endPoint = axis.1
+        CATransaction.commit()
+        UIView.animate(withDuration: 0.25, delay: 0.0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            self.arrow.transform = CGAffineTransform(rotationAngle: CGFloat((angle - 180.0) * Double.pi / 180.0))
+        })
+    }
+}
+
+private final class AyuRingPreviewView: UIView, AyuPalettePreview {
     private let gradient = CAGradientLayer()
     private let ringMask = CAShapeLayer()
 
@@ -70,7 +148,7 @@ private final class AyuRingPreviewView: UIView {
         CATransaction.commit()
     }
 
-    func update(colors: [UIColor], locations: [NSNumber]?, opacity: Double) {
+    func update(colors: [UIColor], locations: [NSNumber]?, opacity: Double, angle: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         self.gradient.colors = colors.map { $0.cgColor }
@@ -80,7 +158,7 @@ private final class AyuRingPreviewView: UIView {
     }
 }
 
-private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
+final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
     private static let hues: [UIColor] = (0 ..< 12).map { UIColor(hue: CGFloat($0) / 12.0, saturation: 0.82, brightness: 1.0, alpha: 1.0) }
     private static let neutrals: [String] = ["FFFFFF", "D1D1D6", "8E8E93", "48484A", "000000", "F3DFB6", "8B5A2B"]
     private static let maxStops = 6
@@ -88,24 +166,29 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
     private let theme: PresentationTheme
     private let locale: String
     private let accent: UIColor
-    private let commit: (AyuGramEffectsSettings.RingColor, [String], [Double], Double) -> Void
+    private let commit: (String, [String], [Double], Double, Double) -> Void
+    private let shape: AyuPaletteShape
+    private let presets: [AyuPalettePreset]
+    private let onRemove: (() -> Void)?
     var dismiss: (() -> Void)?
 
-    private var style: AyuGramEffectsSettings.RingColor
+    private var style: String
     private var colors: [String]
     private var stops: [Double]
     private var opacity: Double
+    private var angle: Double
     private var selected = 0
+    private let removeButton = UIButton(type: .system)
 
     private let dim = UIView()
     private let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
     private let titleLabel = UILabel()
     private let presetsScroll = UIScrollView()
-    private var presetViews: [(AyuGramEffectsSettings.RingColor, UIButton, CAGradientLayer)] = []
+    private var presetViews: [(String, UIButton, CAGradientLayer)] = []
     private let wheel = UIView()
     private var swatches: [(UIButton, String)] = []
     private let swatchMarker = CAShapeLayer()
-    private let preview = AyuRingPreviewView()
+    private let preview: AyuPalettePreview
     private let opacityTrack = UIView()
     private let opacityFill = CAGradientLayer()
     private let opacityChecker = CALayer()
@@ -118,15 +201,25 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
     private var removingPin: Int?
     private var pendingCommit = false
 
-    init(theme: PresentationTheme, locale: String, accent: UIColor, settings: AyuGramEffectsSettings, commit: @escaping (AyuGramEffectsSettings.RingColor, [String], [Double], Double) -> Void) {
+    init(theme: PresentationTheme, locale: String, accent: UIColor, title: String, shape: AyuPaletteShape, presets: [AyuPalettePreset], style: String, colors: [String], stops: [Double], opacity: Double, angle: Double, onRemove: (() -> Void)?, commit: @escaping (String, [String], [Double], Double, Double) -> Void) {
         self.theme = theme
         self.locale = locale
         self.accent = accent
         self.commit = commit
-        self.style = settings.avatarRingColor
-        self.colors = settings.avatarRingCustomColors
-        self.stops = settings.avatarRingCustomStops
-        self.opacity = settings.avatarRingOpacity
+        self.shape = shape
+        self.presets = presets
+        self.onRemove = onRemove
+        self.style = style
+        self.colors = colors
+        self.stops = stops
+        self.opacity = opacity
+        self.angle = angle
+        switch shape {
+        case .ring:
+            self.preview = AyuRingPreviewView()
+        case .linear:
+            self.preview = AyuLinearPreviewView()
+        }
         super.init(frame: .zero)
 
         self.dim.backgroundColor = UIColor(white: 0.0, alpha: 0.35)
@@ -140,7 +233,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.addSubview(self.card)
         let content = self.card.contentView
 
-        self.titleLabel.text = i18n("Ayu.Effects.RingColor", locale)
+        self.titleLabel.text = title
         self.titleLabel.font = ayuUIFont(17.0, .semibold)
         self.titleLabel.textColor = theme.list.itemPrimaryTextColor
         content.addSubview(self.titleLabel)
@@ -148,21 +241,26 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.presetsScroll.showsHorizontalScrollIndicator = false
         self.presetsScroll.alwaysBounceHorizontal = true
         content.addSubview(self.presetsScroll)
-        for preset in AyuGramEffectsSettings.RingColor.allCases {
+        for preset in presets {
             let button = UIButton(type: .custom)
             let gradient = CAGradientLayer()
-            gradient.type = .conic
-            gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
-            gradient.endPoint = CGPoint(x: 0.5, y: 0.0)
+            if shape == .ring {
+                gradient.type = .conic
+                gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+                gradient.endPoint = CGPoint(x: 0.5, y: 0.0)
+            } else {
+                gradient.startPoint = CGPoint(x: 0.5, y: 0.0)
+                gradient.endPoint = CGPoint(x: 0.5, y: 1.0)
+            }
             gradient.cornerRadius = 15.0
             gradient.masksToBounds = true
             button.layer.addSublayer(gradient)
             button.layer.cornerRadius = 19.0
             button.layer.borderWidth = 0.0
-            button.accessibilityLabel = i18n(AyuRingPaletteView.presetKey(preset), locale)
+            button.accessibilityLabel = preset.label
             button.addTarget(self, action: #selector(self.presetTapped(_:)), for: .touchUpInside)
             self.presetsScroll.addSubview(button)
-            self.presetViews.append((preset, button, gradient))
+            self.presetViews.append((preset.key, button, gradient))
         }
 
         content.addSubview(self.wheel)
@@ -178,6 +276,19 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.swatchMarker.lineWidth = 2.5
         self.wheel.layer.addSublayer(self.swatchMarker)
         self.wheel.addSubview(self.preview)
+        if shape == .linear {
+            self.preview.isUserInteractionEnabled = true
+            self.preview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.previewTapped)))
+        }
+        if onRemove != nil {
+            self.removeButton.setTitle(i18n("Ayu.ProfileStyle.GradientRemove", locale), for: .normal)
+            self.removeButton.titleLabel?.font = ayuUIFont(16.0, .medium)
+            self.removeButton.setTitleColor(theme.list.itemDestructiveColor, for: .normal)
+            self.removeButton.backgroundColor = theme.list.itemDestructiveColor.withAlphaComponent(0.12)
+            self.removeButton.layer.cornerRadius = 14.0
+            self.removeButton.addTarget(self, action: #selector(self.removeTapped), for: .touchUpInside)
+            content.addSubview(self.removeButton)
+        }
 
         self.opacityChecker.backgroundColor = UIColor(patternImage: AyuRingPaletteView.checker()).cgColor
         self.opacityTrack.layer.addSublayer(self.opacityChecker)
@@ -233,7 +344,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    private static func presetKey(_ value: AyuGramEffectsSettings.RingColor) -> String {
+    static func presetKey(_ value: AyuGramEffectsSettings.RingColor) -> String {
         switch value {
         case .accent: return "Ayu.Effects.RingColor.Accent"
         case .blue: return "Ayu.Effects.RingColor.Blue"
@@ -386,6 +497,10 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.barGradient.frame = self.bar.bounds
         self.addButton.frame = CGRect(x: padding + barWidth + 12.0, y: y + 26.0, width: 36.0, height: 36.0)
         y += 32.0 + 24.0 + 18.0
+        if self.onRemove != nil {
+            self.removeButton.frame = CGRect(x: padding, y: y - 4.0, width: inner, height: 44.0)
+            y += 44.0 + 12.0
+        }
 
         let height = y
         self.cardLayoutWidth = width
@@ -418,8 +533,12 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func currentGradient() -> (colors: [UIColor], locations: [NSNumber]?) {
+        if self.shape == .linear {
+            let sorted = self.sortedStops
+            return (sorted.map { ayuPaletteColor($0.1) }, sorted.map { NSNumber(value: $0.0) })
+        }
         var settings = AyuGramEffectsSettings()
-        settings.avatarRingColor = self.style
+        settings.avatarRingColor = AyuGramEffectsSettings.RingColor(rawValue: Int32(self.style) ?? -1) ?? .custom
         settings.avatarRingCustomColors = self.colors
         settings.avatarRingCustomStops = self.stops
         return AyuGramAvatarRingNode.gradient(settings: settings, accent: self.accent)
@@ -427,20 +546,27 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
 
     private func refresh() {
         let gradient = self.currentGradient()
-        self.preview.update(colors: gradient.colors, locations: gradient.locations, opacity: self.opacity)
+        self.preview.update(colors: gradient.colors, locations: gradient.locations, opacity: self.opacity, angle: self.angle)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let currentHexes = self.sortedStops.map { $0.1 }
         for (preset, button, layer) in self.presetViews {
-            if preset == .custom {
+            var isSelected = preset == self.style
+            if self.shape == .linear {
+                let hexes = self.presets.first(where: { $0.key == preset })?.hexes ?? []
+                layer.colors = hexes.map { ayuPaletteColor($0).cgColor }
+                layer.locations = nil
+                isSelected = hexes == currentHexes
+            } else if preset == AyuRingPaletteView.customKey {
                 let custom = AyuGramAvatarRingNode.customGradient(colors: self.colors, stops: self.stops)
                 layer.colors = custom.colors.map { $0.cgColor }
                 layer.locations = custom.locations
-            } else {
-                layer.colors = AyuGramAvatarRingNode.colors(style: preset, accent: self.accent).map { $0.cgColor }
+            } else if let ring = AyuGramEffectsSettings.RingColor(rawValue: Int32(preset) ?? -1) {
+                layer.colors = AyuGramAvatarRingNode.colors(style: ring, accent: self.accent).map { $0.cgColor }
                 layer.locations = nil
             }
-            button.layer.borderWidth = preset == self.style ? 2.5 : 0.0
+            button.layer.borderWidth = isSelected ? 2.5 : 0.0
             button.layer.borderColor = self.theme.list.itemAccentColor.cgColor
         }
 
@@ -448,7 +574,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.barGradient.colors = sorted.map { ayuPaletteColor($0.1).cgColor }
         self.barGradient.locations = sorted.map { NSNumber(value: $0.0) }
 
-        let fillColor = self.style == .custom ? ayuPaletteColor(self.colors[self.selected]) : (gradient.colors.first ?? .white)
+        let fillColor = self.isCustom ? ayuPaletteColor(self.colors[self.selected]) : (gradient.colors.first ?? .white)
         self.opacityFill.colors = [fillColor.cgColor, fillColor.withAlphaComponent(0.0).cgColor]
         self.opacityFill.startPoint = CGPoint(x: 0.5, y: 0.0)
         self.opacityFill.endPoint = CGPoint(x: 0.5, y: 1.0)
@@ -468,7 +594,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
             pin.alpha = self.removingPin == index ? 0.35 : 1.0
             if let head = pin.viewWithTag(1) {
                 head.backgroundColor = ayuPaletteColor(self.colors[index])
-                head.layer.borderColor = (index == self.selected && self.style == .custom ? self.theme.list.itemAccentColor : UIColor.white).cgColor
+                head.layer.borderColor = (index == self.selected && self.isCustom ? self.theme.list.itemAccentColor : UIColor.white).cgColor
                 head.transform = index == self.selected ? CGAffineTransform(scaleX: 1.15, y: 1.15) : .identity
             }
             if index == self.selected {
@@ -476,13 +602,15 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
             }
         }
 
-        if self.style == .custom, let match = self.swatches.first(where: { $0.1 == self.colors[self.selected] })?.0 {
+        if self.isCustom, let match = self.swatches.first(where: { $0.1 == self.colors[self.selected] })?.0 {
             self.swatchMarker.isHidden = false
             self.swatchMarker.path = UIBezierPath(ovalIn: match.frame.insetBy(dx: -4.0, dy: -4.0)).cgPath
         } else {
             self.swatchMarker.isHidden = true
         }
     }
+
+    private var commitCancelled = false
 
     private func scheduleCommit() {
         if self.pendingCommit {
@@ -494,12 +622,38 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
                 return
             }
             self.pendingCommit = false
-            self.commitNow()
+            if !self.commitCancelled {
+                self.commitNow()
+            }
         }
     }
 
+    func cancelPendingCommit() {
+        self.commitCancelled = true
+    }
+
+    static var customKey: String {
+        return String(AyuGramEffectsSettings.RingColor.custom.rawValue)
+    }
+
+    private var isCustom: Bool {
+        return self.shape == .linear || self.style == AyuRingPaletteView.customKey
+    }
+
     func commitNow() {
-        self.commit(self.style, self.colors, self.stops, self.opacity)
+        self.commit(self.style, self.colors, self.stops, self.opacity, self.angle)
+    }
+
+    @objc private func previewTapped() {
+        UISelectionFeedbackGenerator().selectionChanged()
+        self.angle = (self.angle + 45.0).truncatingRemainder(dividingBy: 360.0)
+        self.refresh()
+        self.scheduleCommit()
+    }
+
+    @objc private func removeTapped() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        self.onRemove?()
     }
 
     @objc private func dimTapped() {
@@ -511,6 +665,12 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
             return
         }
         UISelectionFeedbackGenerator().selectionChanged()
+        if self.shape == .linear, let hexes = self.presets.first(where: { $0.key == preset })?.hexes, hexes.count >= 2 {
+            self.colors = hexes
+            self.stops = hexes.indices.map { (Double($0) / Double(hexes.count - 1) * 1000.0).rounded() / 1000.0 }
+            self.selected = 0
+            self.rebuildPins()
+        }
         self.style = preset
         self.refresh()
         self.scheduleCommit()
@@ -521,7 +681,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
             return
         }
         UISelectionFeedbackGenerator().selectionChanged()
-        self.style = .custom
+        self.style = AyuRingPaletteView.customKey
         self.colors[self.selected] = hex
         self.refresh()
         self.scheduleCommit()
@@ -581,7 +741,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         case .began:
             if let index = self.pinIndex(at: point) {
                 self.selected = index
-                self.style = .custom
+                self.style = AyuRingPaletteView.customKey
                 UISelectionFeedbackGenerator().selectionChanged()
             }
         case .changed:
@@ -638,7 +798,7 @@ private final class AyuRingPaletteView: UIView, UIGestureRecognizerDelegate {
         self.stops.append((position * 1000.0).rounded() / 1000.0)
         self.colors.append(color)
         self.selected = self.stops.count - 1
-        self.style = .custom
+        self.style = AyuRingPaletteView.customKey
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         self.rebuildPins()
         self.refresh()
@@ -650,16 +810,70 @@ final class AyuRingPaletteController: ViewController {
     private let theme: PresentationTheme
     private let locale: String
     private let accent: UIColor
+    private let makePalette: (PresentationTheme, String, UIColor) -> AyuRingPaletteView
     private var paletteView: AyuRingPaletteView?
     private var isDismissing = false
 
-    init(presentationData: PresentationData) {
+    fileprivate init(presentationData: PresentationData, makePalette: @escaping (PresentationTheme, String, UIColor) -> AyuRingPaletteView) {
         self.theme = presentationData.theme
         self.locale = presentationData.strings.baseLanguageCode
         self.accent = presentationData.theme.list.itemAccentColor
+        self.makePalette = makePalette
         super.init(navigationBarPresentationData: nil)
         self.statusBar.statusBarStyle = .Ignore
     }
+
+    convenience init(presentationData: PresentationData) {
+        self.init(presentationData: presentationData, makePalette: { theme, locale, accent in
+            let settings = AyuGramSettings.shared.effects
+            let presets = AyuGramEffectsSettings.RingColor.allCases.map { ring in
+                AyuPalettePreset(key: String(ring.rawValue), label: i18n(AyuRingPaletteView.presetKey(ring), locale), hexes: [])
+            }
+            return AyuRingPaletteView(theme: theme, locale: locale, accent: accent, title: i18n("Ayu.Effects.RingColor", locale), shape: .ring, presets: presets, style: String(settings.avatarRingColor.rawValue), colors: settings.avatarRingCustomColors, stops: settings.avatarRingCustomStops, opacity: settings.avatarRingOpacity, angle: 0.0, onRemove: nil, commit: { style, colors, stops, opacity, _ in
+                AyuGramSettings.shared.updateEffects { effects in
+                    effects.avatarRingColor = AyuGramEffectsSettings.RingColor(rawValue: Int32(style) ?? -1) ?? .custom
+                    effects.avatarRingCustomColors = colors
+                    effects.avatarRingCustomStops = stops
+                    effects.avatarRingOpacity = opacity
+                }
+            })
+        })
+    }
+
+    static func profileGradient(presentationData: PresentationData, title: String, current: AyuGramProfileGradient?, defaultAngle: Double, update: @escaping (AyuGramProfileGradient?) -> Void) -> AyuRingPaletteController {
+        var controllerRef: (() -> AyuRingPaletteController?)?
+        let controller = AyuRingPaletteController(presentationData: presentationData, makePalette: { theme, locale, accent in
+            let presets = AyuRingPaletteController.backgroundPresets.map { item in
+                AyuPalettePreset(key: item.0, label: i18n(item.0, locale), hexes: item.1)
+            }
+            let initial = current ?? AyuGramProfileGradient(colors: [0x5f2c82, 0x49a09d], stops: [0.0, 1.0], angle: defaultAngle, opacity: 1.0)
+            return AyuRingPaletteView(theme: theme, locale: locale, accent: accent, title: title, shape: .linear, presets: presets, style: AyuRingPaletteView.customKey, colors: initial.colors.map { String(format: "%06X", $0) }, stops: initial.stops, opacity: initial.opacity, angle: initial.angle, onRemove: current == nil ? nil : {
+                update(nil)
+                controllerRef?()?.dismissPalette(commit: false)
+            }, commit: { _, colors, stops, opacity, angle in
+                update(AyuGramProfileGradient(colors: colors.map { UInt32($0, radix: 16) ?? 0 }, stops: stops, angle: angle, opacity: opacity))
+            })
+        })
+        controllerRef = { [weak controller] in controller }
+        return controller
+    }
+
+    private static let backgroundPresets: [(String, [String])] = [
+        ("Ayu.Effects.RingColor.Sunset", ["FF5E62", "FF9966"]),
+        ("Ayu.Effects.RingColor.Ocean", ["1E3C72", "2A5298", "6DD5ED"]),
+        ("Ayu.Effects.RingColor.Aurora", ["00C9FF", "92FE9D"]),
+        ("Ayu.Effects.RingColor.Purple", ["41295A", "8E2DE2", "E100FF"]),
+        ("Ayu.Effects.RingColor.Fire", ["F12711", "F5AF19"]),
+        ("Ayu.Effects.RingColor.Neon", ["FC00FF", "00DBDE"]),
+        ("Ayu.Effects.RingColor.Pink", ["FF758C", "FF7EB3", "FBC2EB"]),
+        ("Ayu.Effects.RingColor.Teal", ["0F2027", "203A43", "2C5364"]),
+        ("Ayu.Effects.RingColor.Gold", ["3E2C11", "B8860B", "FFE29F"]),
+        ("Ayu.Effects.RingColor.Green", ["134E5E", "71B280"]),
+        ("Ayu.Effects.RingColor.Red", ["2B0000", "8E0E00", "E52D27"]),
+        ("Ayu.Effects.RingColor.Rainbow", ["FF0000", "FF9900", "FFEE00", "33DD55", "3399FF", "AA44FF"]),
+        ("Ayu.Effects.RingColor.White", ["FFFFFF", "D1D1D6"]),
+        ("Ayu.ProfileStyle.Color.Black", ["000000", "1C1C1E", "3A3A3C"])
+    ]
 
     required init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -668,16 +882,9 @@ final class AyuRingPaletteController: ViewController {
     override func loadDisplayNode() {
         self.displayNode = ASDisplayNode()
         self.displayNodeDidLoad()
-        let palette = AyuRingPaletteView(theme: self.theme, locale: self.locale, accent: self.accent, settings: AyuGramSettings.shared.effects, commit: { style, colors, stops, opacity in
-            AyuGramSettings.shared.updateEffects { effects in
-                effects.avatarRingColor = style
-                effects.avatarRingCustomColors = colors
-                effects.avatarRingCustomStops = stops
-                effects.avatarRingOpacity = opacity
-            }
-        })
+        let palette = self.makePalette(self.theme, self.locale, self.accent)
         palette.dismiss = { [weak self] in
-            self?.dismissPalette()
+            self?.dismissPalette(commit: true)
         }
         self.displayNode.view.addSubview(palette)
         self.paletteView = palette
@@ -694,12 +901,16 @@ final class AyuRingPaletteController: ViewController {
         self.paletteView?.layout(size: layout.size, topInset: top)
     }
 
-    private func dismissPalette() {
+    fileprivate func dismissPalette(commit: Bool) {
         if self.isDismissing {
             return
         }
         self.isDismissing = true
-        self.paletteView?.commitNow()
+        if commit {
+            self.paletteView?.commitNow()
+        } else {
+            self.paletteView?.cancelPendingCommit()
+        }
         if let paletteView = self.paletteView {
             paletteView.animateOut { [weak self] in
                 self?.dismiss()

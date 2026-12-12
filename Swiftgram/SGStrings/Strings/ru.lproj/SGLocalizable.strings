@@ -1049,6 +1049,15 @@
 "Ayu.ProfileStyle.ListExtend" = "Растянуть фон профиля";
 "Ayu.ProfileStyle.ListAmbient" = "Подсветка от фона профиля";
 "Ayu.ProfileStyle.ListMedia" = "Отдельное фото или видео";
+"Ayu.ProfileStyle.TopGradient" = "Градиент сверху";
+"Ayu.ProfileStyle.ListGradient" = "Градиент";
+"Ayu.ProfileStyle.EditGradient" = "Настроить градиент";
+"Ayu.ProfileStyle.GradientRemove" = "Убрать градиент";
+"Ayu.ProfileStyle.GradientOn" = "Вкл";
+"Ayu.ProfileStyle.GradientOff" = "Выкл";
+"Ayu.ProfileStyle.GradientTop" = "Фон сверху";
+"Ayu.ProfileStyle.GradientBottom" = "Фон под плашками";
+"Ayu.ProfileStyle.GradientInfo" = "Градиент сверху заливает шапку, когда нет фото или видео профиля. В палитре нажми на превью, чтобы повернуть градиент, двигай метки и добавляй до шести цветов.";
 "Ayu.ProfileStyle.ListCurrent" = "Текущий фон";
 "Ayu.ProfileStyle.ListRemove" = "Удалить фон под плашками";
 "Ayu.ProfileStyle.ListRemoveConfirm" = "Удалить фото или видео под плашками?";

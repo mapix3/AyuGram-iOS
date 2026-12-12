@@ -220,6 +220,54 @@ public enum AyuGramProfileListMode: String, Codable, Equatable {
     case extend
     case media
     case ambient
+    case gradient
+}
+
+public struct AyuGramProfileGradient: Codable, Equatable {
+    public static let maxStops = 6
+
+    public var colors: [UInt32]
+    public var stops: [Double]
+    public var angle: Double
+    public var opacity: Double
+
+    public init(colors: [UInt32], stops: [Double], angle: Double, opacity: Double) {
+        var pairs = Array(zip(colors.map { $0 & 0xffffff }, stops.map { AyuGramProfileStyle.clamp($0, 0.0, 1.0, 0.0) }).prefix(AyuGramProfileGradient.maxStops))
+        if pairs.count == 1 {
+            pairs.append((pairs[0].0, 1.0))
+        }
+        if pairs.isEmpty {
+            pairs = [(0x2b2d42, 0.0), (0x8d99ae, 1.0)]
+        }
+        self.colors = pairs.map(\.0)
+        self.stops = pairs.map(\.1)
+        var normalized = angle.isFinite ? angle.truncatingRemainder(dividingBy: 360.0) : 180.0
+        if normalized < 0.0 {
+            normalized += 360.0
+        }
+        self.angle = (normalized * 10.0).rounded() / 10.0
+        self.opacity = AyuGramProfileStyle.clamp(opacity, 0.1, 1.0, 1.0)
+    }
+
+    public var sorted: [(UInt32, Double)] {
+        return zip(self.colors, self.stops).sorted { $0.1 < $1.1 }
+    }
+
+    static func from(json: Any?) -> AyuGramProfileGradient? {
+        guard let object = json as? [String: Any], let rawColors = object["c"] as? [Any], let rawStops = object["s"] as? [Any] else {
+            return nil
+        }
+        let colors = rawColors.compactMap { AyuGramProfileStyle.color($0) }
+        let stops = rawStops.compactMap { ($0 as? NSNumber)?.doubleValue }
+        guard colors.count >= 2, colors.count == rawColors.count, stops.count == colors.count else {
+            return nil
+        }
+        return AyuGramProfileGradient(colors: colors, stops: stops, angle: (object["a"] as? NSNumber)?.doubleValue ?? 180.0, opacity: (object["o"] as? NSNumber)?.doubleValue ?? 1.0)
+    }
+
+    var jsonObject: [String: Any] {
+        return ["c": self.colors.map { AyuGramProfileStyle.hex($0) }, "s": self.stops, "a": self.angle, "o": self.opacity]
+    }
 }
 
 public struct AyuGramProfileLayoutItem: Codable, Equatable {
@@ -275,10 +323,14 @@ public struct AyuGramProfileStyle: Codable, Equatable {
     public var title: Double
     public var blur: Double
     public var layout: [String: AyuGramProfileLayoutItem]?
+    public var top: AyuGramProfileGradient?
+    public var bottom: AyuGramProfileGradient?
 
     public static let standard = AyuGramProfileStyle(accent: nil, plate: nil, opacity: 0.55, list: .none, avatar: 1.0, title: 1.0, blur: 0.0)
 
-    public init(accent: UInt32?, plate: UInt32?, opacity: Double, list: AyuGramProfileListMode, avatar: Double, title: Double, blur: Double, layout: [String: AyuGramProfileLayoutItem]? = nil) {
+    public init(accent: UInt32?, plate: UInt32?, opacity: Double, list: AyuGramProfileListMode, avatar: Double, title: Double, blur: Double, layout: [String: AyuGramProfileLayoutItem]? = nil, top: AyuGramProfileGradient? = nil, bottom: AyuGramProfileGradient? = nil) {
+        self.top = top
+        self.bottom = bottom
         self.accent = accent.map { $0 & 0xffffff }
         self.plate = plate.map { $0 & 0xffffff }
         self.opacity = AyuGramProfileStyle.clamp(opacity, 0.0, 1.0, 0.55)
@@ -337,7 +389,9 @@ public struct AyuGramProfileStyle: Codable, Equatable {
                     }
                 }
                 return result
-            }
+            },
+            top: AyuGramProfileGradient.from(json: json["top"]),
+            bottom: AyuGramProfileGradient.from(json: json["bottom"])
         )
         return style.isStandard ? nil : style
     }
@@ -357,7 +411,9 @@ public struct AyuGramProfileStyle: Codable, Equatable {
                     result[key] = value.jsonObject
                 }
                 return result
-            } ?? NSNull()
+            } ?? NSNull(),
+            "top": self.top.map { $0.jsonObject as Any } ?? NSNull(),
+            "bottom": self.bottom.map { $0.jsonObject as Any } ?? NSNull()
         ]
     }
 }

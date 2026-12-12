@@ -1054,6 +1054,15 @@
 "Ayu.ProfileStyle.ListExtend" = "Stretch the profile background";
 "Ayu.ProfileStyle.ListAmbient" = "Light up from the profile background";
 "Ayu.ProfileStyle.ListMedia" = "Separate photo or video";
+"Ayu.ProfileStyle.TopGradient" = "Top background gradient";
+"Ayu.ProfileStyle.ListGradient" = "Gradient";
+"Ayu.ProfileStyle.EditGradient" = "Edit gradient";
+"Ayu.ProfileStyle.GradientRemove" = "Remove gradient";
+"Ayu.ProfileStyle.GradientOn" = "On";
+"Ayu.ProfileStyle.GradientOff" = "Off";
+"Ayu.ProfileStyle.GradientTop" = "Top background";
+"Ayu.ProfileStyle.GradientBottom" = "Background under plates";
+"Ayu.ProfileStyle.GradientInfo" = "The top gradient fills the header when there is no profile photo or video. In the palette, tap the preview to turn the gradient, drag pins to move colours and add up to six of them.";
 "Ayu.ProfileStyle.ListCurrent" = "Current background";
 "Ayu.ProfileStyle.ListRemove" = "Remove background under plates";
 "Ayu.ProfileStyle.ListRemoveConfirm" = "Remove the photo or video under the plates?";

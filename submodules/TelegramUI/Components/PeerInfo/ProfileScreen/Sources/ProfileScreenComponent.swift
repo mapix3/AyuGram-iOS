@@ -38,6 +38,45 @@ import LensTransition
 
 /// The club's night as the page's card colours read it: a box, so the stored colour sampler reads the latest value without
 /// a capture list.
+final class AyuProfileGradientView: UIView {
+    override class var layerClass: AnyClass {
+        return CAGradientLayer.self
+    }
+
+    private var applied: AyuGramProfileGradient?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        self.isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(_ gradient: AyuGramProfileGradient) {
+        if self.applied == gradient {
+            return
+        }
+        self.applied = gradient
+        guard let layer = self.layer as? CAGradientLayer else {
+            return
+        }
+        let sorted = gradient.sorted
+        let radians = gradient.angle * Double.pi / 180.0
+        let dx = CGFloat(sin(radians)) * 0.5
+        let dy = CGFloat(-cos(radians)) * 0.5
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.colors = sorted.map { UIColor(rgb: $0.0).cgColor }
+        layer.locations = sorted.map { NSNumber(value: $0.1) }
+        layer.startPoint = CGPoint(x: 0.5 - dx, y: 0.5 - dy)
+        layer.endPoint = CGPoint(x: 0.5 + dx, y: 0.5 + dy)
+        layer.opacity = Float(gradient.opacity)
+        CATransaction.commit()
+    }
+}
+
 final class ProfileClubNightBox {
     var value: CGFloat = 0.0
 }
@@ -1298,7 +1337,8 @@ final class ProfileScreenComponent: Component {
                 } else {
                     ayuBackdropMedia = nil
                 }
-                let ayuBackdropActive = ayuBackdropMedia != nil || ayuAmbient
+                let ayuGradientBottom = ayuListMode == .gradient ? ayuStyle?.bottom : nil
+                let ayuBackdropActive = ayuBackdropMedia != nil || ayuAmbient || ayuGradientBottom != nil
                 let ayuAccentColor = ayuStyle?.accent.map { UIColor(rgb: $0) }
                 let ayuPlateColor: UIColor?
                 if ayuBackdropActive {
@@ -2160,6 +2200,8 @@ final class ProfileScreenComponent: Component {
         private var ayuBackdropDimView: UIView?
         private var ayuBackdropUsesMain = false
         private var ayuAmbientView: AyuGramAmbientView?
+        private var ayuGradientBackdropView: AyuProfileGradientView?
+        private var ayuTopGradientView: AyuProfileGradientView?
         private var ayuBackdropDark = false
         private var ayuSoundButton: UIButton?
         private var ayuSoundMuted = true
@@ -2240,6 +2282,23 @@ final class ProfileScreenComponent: Component {
                 self.ayuAmbientView = nil
                 ambientView.isActive = false
                 ambientView.removeFromSuperview()
+            }
+
+            if style?.list == .gradient, let bottom = style?.bottom {
+                let gradientView: AyuProfileGradientView
+                if let current = self.ayuGradientBackdropView {
+                    gradientView = current
+                } else {
+                    gradientView = AyuProfileGradientView(frame: CGRect(origin: CGPoint(), size: viewportSize))
+                    self.insertSubview(gradientView, aboveSubview: self.backdropView)
+                    self.ayuGradientBackdropView = gradientView
+                }
+                gradientView.frame = CGRect(origin: CGPoint(), size: viewportSize)
+                gradientView.apply(bottom)
+                gradientView.alpha = (self.isPhotoExpanded ? 0.0 : 1.0) * (1.0 - reveal)
+            } else if let gradientView = self.ayuGradientBackdropView {
+                self.ayuGradientBackdropView = nil
+                gradientView.removeFromSuperview()
             }
 
             if let backdropMedia {
@@ -2362,6 +2421,38 @@ final class ProfileScreenComponent: Component {
                     view.isActive = false
                     view.removeFromSuperview()
                 }
+            }
+
+            if coverMedia == nil, let top = style?.top {
+                let coverRest = CGRect(x: 0.0, y: 0.0, width: width, height: max(1.0, height))
+                let gradientView: AyuProfileGradientView
+                if let current = self.ayuTopGradientView {
+                    gradientView = current
+                } else {
+                    gradientView = AyuProfileGradientView(frame: coverRest)
+                    gradientView.clipsToBounds = true
+                    self.ayuTopGradientView = gradientView
+                }
+                if let headerColorView = self.headerColorView, headerColorView.superview === contentView {
+                    let viewIndex = gradientView.superview === contentView ? contentView.subviews.firstIndex(of: gradientView) : nil
+                    let colorIndex = contentView.subviews.firstIndex(of: headerColorView)
+                    if viewIndex == nil || colorIndex == nil || viewIndex! < colorIndex! {
+                        contentView.insertSubview(gradientView, aboveSubview: headerColorView)
+                    }
+                } else if gradientView.superview !== contentView {
+                    contentView.insertSubview(gradientView, at: 0)
+                }
+                self.core.ayuCoverRestFrame = coverRest
+                self.core.ayuCoverMotionView = gradientView
+                gradientView.frame = coverRest.offsetBy(dx: 0.0, dy: shift)
+                gradientView.apply(top)
+                gradientView.alpha = (self.isPhotoExpanded ? 0.0 : 1.0) * (1.0 - reveal)
+            } else if let gradientView = self.ayuTopGradientView {
+                self.ayuTopGradientView = nil
+                if self.core.ayuCoverMotionView === gradientView {
+                    self.core.ayuCoverMotionView = nil
+                }
+                gradientView.removeFromSuperview()
             }
 
             let audioView = extends ? self.ayuBackdropMediaView : self.ayuCoverView
@@ -4586,6 +4677,12 @@ final class ProfileScreenComponent: Component {
             transition.setAlpha(view: self.backdropView, alpha: 1.0 - reveal)
             if let ayuBackdropContainer = self.ayuBackdropContainer {
                 transition.setAlpha(view: ayuBackdropContainer, alpha: (self.isPhotoExpanded ? 0.0 : 1.0) * (1.0 - reveal))
+            }
+            if let ayuGradientBackdropView = self.ayuGradientBackdropView {
+                transition.setAlpha(view: ayuGradientBackdropView, alpha: (self.isPhotoExpanded ? 0.0 : 1.0) * (1.0 - reveal))
+            }
+            if let ayuTopGradientView = self.ayuTopGradientView {
+                transition.setAlpha(view: ayuTopGradientView, alpha: (self.isPhotoExpanded ? 0.0 : 1.0) * (1.0 - reveal))
             }
             if let headerColorView = self.headerColorView {
                 transition.setAlpha(view: headerColorView, alpha: self.isHeaderColorShown ? 1.0 - reveal : 0.0)
