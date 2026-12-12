@@ -325,6 +325,12 @@ public final class AyuSpotifyHeaderPanelComponent: Component {
                         return
                     }
                     self.window?.endEditing(true)
+                    if AyuGramSettings.shared.extra.legacyPlayer {
+                        let uri = component.data.uri
+                        let target = uri.isEmpty ? "spotify:" : uri
+                        component.context.sharedContext.applicationBindings.openUrl(target)
+                        return
+                    }
                     ayuSpotifyHeaderOpenPlayer?(component.context, controller)
                 }
             }

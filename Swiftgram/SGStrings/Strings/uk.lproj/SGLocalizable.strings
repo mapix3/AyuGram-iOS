@@ -1042,7 +1042,7 @@
 "Ayu.ProfileV2Info" = "Екран профілю з Telegram 13.5. Вимкни, щоб повернути класичний профіль з бульбашками, обкладинкою й дизайнером AyuGram.";
 
 "Ayu.LegacyPlayer" = "Старий плеєр";
-"Ayu.LegacyPlayerInfo" = "Використовувати класичний плеєр Telegram замість плеєра AyuGram з повноекранним текстом.";
+"Ayu.LegacyPlayerInfo" = "Використовувати класичний плеєр Telegram замість плеєра AyuGram з повноекранним текстом. Плашка Spotify відкриває застосунок Spotify.";
 "Ayu.Player.Lossless" = "Lossless";
 "Ayu.Player.LyricsLoading" = "Шукаємо текст…";
 "Ayu.Player.LyricsMissing" = "Текст не знайдено";

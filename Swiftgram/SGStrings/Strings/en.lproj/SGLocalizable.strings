@@ -1303,7 +1303,7 @@
 "Ayu.ProfileV2Info" = "Telegram 13.5 profile screen. Turn off for the classic profile with AyuGram bubbles, cover and designer.";
 
 "Ayu.LegacyPlayer" = "Legacy player";
-"Ayu.LegacyPlayerInfo" = "Use the classic Telegram music player instead of the AyuGram player with full-screen lyrics.";
+"Ayu.LegacyPlayerInfo" = "Use the classic Telegram music player instead of the AyuGram player with full-screen lyrics. The Spotify panel opens the Spotify app.";
 "Ayu.Player.Lossless" = "Lossless";
 "Ayu.Player.LyricsLoading" = "Searching for lyrics…";
 "Ayu.Player.LyricsMissing" = "No lyrics found";
