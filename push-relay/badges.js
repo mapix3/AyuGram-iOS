@@ -386,6 +386,19 @@ async function signatureValid(env, raw, signature) {
   return crypto.subtle.verify('HMAC', key, bytes, new TextEncoder().encode(raw));
 }
 
+async function verifiedOwner(env, id, lock) {
+  if (!env || !env.PROFILES) {
+    return false;
+  }
+  const stub = env.PROFILES.get(env.PROFILES.idFromName('global'));
+  const response = await stub.fetch('https://profiles.ayugram.invalid/verify-status', { method: 'POST', body: JSON.stringify({ id, lock }) }).catch(() => null);
+  if (!response || !response.ok) {
+    return false;
+  }
+  const result = await response.json().catch(() => ({}));
+  return result.verified === true;
+}
+
 function badgeCall(stub) {
   return (path, payload) => stub.fetch('https://stats.ayugram.invalid' + path, { method: payload ? 'POST' : 'GET', body: payload ? JSON.stringify(payload) : undefined });
 }
@@ -613,12 +626,18 @@ export async function handleBadges(request, env, url, ctx) {
   if (!id || !lock) {
     return json({ error: 'bad request' }, 400);
   }
-  const status = async () => {
+  const status = async (rebound) => {
     const response = await call('/badge-status', { id, lock });
     if (!response.ok) {
       return json({ error: 'unavailable' }, 503);
     }
     const result = await response.json();
+    if (!result.granted && result.taken && !rebound && (await verifiedOwner(env, id, lock))) {
+      const moved = await call('/badge-rebind', { id, lock });
+      if (moved.ok) {
+        return status(true);
+      }
+    }
     if (result.granted || !result.code) {
       return json({ granted: result.granted === true, badge: result.badge, code: '', taken: result.taken === true });
     }
@@ -628,6 +647,11 @@ export async function handleBadges(request, env, url, ctx) {
     return status();
   }
   if (url.pathname === '/badges/request') {
+    const current = await call('/badge-status', { id, lock });
+    const known = current.ok ? await current.json().catch(() => ({})) : {};
+    if (known.granted || (known.taken && (await verifiedOwner(env, id, lock)))) {
+      return status();
+    }
     const name = typeof input.name === 'string' ? input.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 64) : '';
     const response = await call('/badge-request', { id, lock, name, limit: REQUESTS_PER_DAY });
     const result = await response.json().catch(() => ({}));
@@ -772,6 +796,18 @@ export async function badgeStorage(storage, request, url, now) {
     await storage.put('breq:' + code, { id: input.id, lock: input.lock, name: input.name || '', time: now });
     await storage.put('bpend:' + input.id, code);
     return Response.json({ code, fresh: true });
+  }
+  if (url.pathname === '/badge-rebind') {
+    if (!supporter) {
+      return Response.json({ error: 'not granted' }, { status: 403 });
+    }
+    await storage.put('sup:' + input.id, { lock: input.lock, time: supporter.time, badge: supporter.badge });
+    const staleCode = await storage.get('bpend:' + input.id);
+    if (staleCode) {
+      await storage.delete('breq:' + staleCode);
+      await storage.delete('bpend:' + input.id);
+    }
+    return Response.json({ ok: true });
   }
   if (url.pathname === '/badge-set') {
     if (!supporter) {

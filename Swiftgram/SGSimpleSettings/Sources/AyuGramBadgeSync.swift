@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 public struct AyuGramBadgePayment: Equatable {
     public var cryptoBot: String
@@ -24,6 +25,7 @@ public final class AyuGramBadgeSync {
     public private(set) var payURL = "https://t.me/send?start=IVM3XypxxOuG"
     public private(set) var price = "3"
     public private(set) var payment: AyuGramBadgePayment?
+    public private(set) var takenByOtherInstall = false
 
     public func start() {
         AyuGramClientBadges.shared.refreshHandler = { [weak self] force in
@@ -73,12 +75,72 @@ public final class AyuGramBadgeSync {
         }).resume()
     }
 
-    var secret: String {
-        if let value = UserDefaults.standard.string(forKey: self.secretKey), value.count >= 24 {
-            return value
+    private var cachedSecret: String?
+
+    private static let keychainService = "ayugram.badges"
+    private static let keychainAccount = "secret"
+
+    private static func keychainSecret() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: AyuGramBadgeSync.keychainService,
+            kSecAttrAccount as String: AyuGramBadgeSync.keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8), value.count >= 24 else {
+            return nil
         }
-        let value = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
-        UserDefaults.standard.set(value, forKey: self.secretKey)
+        return value
+    }
+
+    private static func storeKeychainSecret(_ value: String) {
+        guard let data = value.data(using: .utf8) else {
+            return
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: AyuGramBadgeSync.keychainService,
+            kSecAttrAccount as String: AyuGramBadgeSync.keychainAccount
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+            var item = query
+            for (key, value) in attributes {
+                item[key] = value
+            }
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
+    var secret: String {
+        self.lock.lock()
+        defer {
+            self.lock.unlock()
+        }
+        if let cachedSecret = self.cachedSecret {
+            return cachedSecret
+        }
+        let stored = AyuGramBadgeSync.keychainSecret()
+        let value: String
+        if let local = UserDefaults.standard.string(forKey: self.secretKey), local.count >= 24 {
+            value = local
+            if stored != local {
+                AyuGramBadgeSync.storeKeychainSecret(local)
+            }
+        } else if let stored {
+            value = stored
+            UserDefaults.standard.set(stored, forKey: self.secretKey)
+        } else {
+            value = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
+            UserDefaults.standard.set(value, forKey: self.secretKey)
+            AyuGramBadgeSync.storeKeychainSecret(value)
+        }
+        self.cachedSecret = value
         return value
     }
 
@@ -140,6 +202,7 @@ public final class AyuGramBadgeSync {
         guard status == 200 else {
             return .failed
         }
+        self.takenByOtherInstall = (object["granted"] as? Bool) != true && (object["taken"] as? Bool) == true
         if (object["granted"] as? Bool) == true {
             self.payment = nil
             return .granted(self.decode(object["badge"]))

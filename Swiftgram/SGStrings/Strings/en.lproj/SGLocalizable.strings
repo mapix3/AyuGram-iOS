@@ -610,6 +610,8 @@
 "Ayu.AIPersonaHint" = "Short answers, call me Max…";
 "Ayu.SupporterBadge" = "Supporter badge";
 "Ayu.SupporterInfo" = "Support AyuGram iOS with $%@ and get your own badge next to your name. Everyone on AyuGram sees it, on any build. Payments are confirmed automatically.";
+"Ayu.SupporterRestore" = "Restore badge";
+"Ayu.SupporterRestoreInfo" = "This account already has a supporter badge, but it is tied to the previous install. Verify your account in Profile extras through the bot, then come back here and the badge returns.";
 "Ayu.SupporterPay" = "Support for $%@";
 "Ayu.SupporterPaid" = "I have paid";
 "Ayu.SupporterCheck" = "Check status";

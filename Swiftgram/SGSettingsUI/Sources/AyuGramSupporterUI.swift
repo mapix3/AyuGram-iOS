@@ -408,6 +408,9 @@ private final class AyuGramSupporterView: UIView {
         if self.window != nil, case .pending = self.state {
             self.poll()
         }
+        if self.window != nil, case .none = self.state, AyuGramBadgeSync.shared.takenByOtherInstall {
+            self.check()
+        }
         self.updatePolling()
     }
 
@@ -468,9 +471,15 @@ private final class AyuGramSupporterView: UIView {
         case .unknown:
             showsIntro = false
         case .none:
-            self.textLabel.text = i18n("Ayu.SupporterInfo", self.locale, price)
-            self.payButton.setTitle(i18n("Ayu.SupporterPay", self.locale, price), for: .normal)
-            self.paidButton.setTitle(i18n("Ayu.SupporterPaid", self.locale), for: .normal)
+            if AyuGramBadgeSync.shared.takenByOtherInstall {
+                self.textLabel.text = i18n("Ayu.SupporterRestoreInfo", self.locale)
+                self.payButton.setTitle(i18n("Ayu.SupporterPay", self.locale, price), for: .normal)
+                self.paidButton.setTitle(i18n("Ayu.SupporterRestore", self.locale), for: .normal)
+            } else {
+                self.textLabel.text = i18n("Ayu.SupporterInfo", self.locale, price)
+                self.payButton.setTitle(i18n("Ayu.SupporterPay", self.locale, price), for: .normal)
+                self.paidButton.setTitle(i18n("Ayu.SupporterPaid", self.locale), for: .normal)
+            }
         case let .pending(code):
             self.textLabel.text = i18n("Ayu.SupporterPending", self.locale, price)
             self.codeLabel.text = code
@@ -546,6 +555,10 @@ private final class AyuGramSupporterView: UIView {
     }
 
     @objc private func paidPressed() {
+        if case .none = self.state, AyuGramBadgeSync.shared.takenByOtherInstall {
+            self.push?(ayuGramProfileExtrasController(context: self.context))
+            return
+        }
         self.paidButton.isEnabled = false
         let finish: (AyuGramSupporterState) -> Void = { [weak self] state in
             guard let self else {

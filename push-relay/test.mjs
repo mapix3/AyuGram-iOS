@@ -640,6 +640,16 @@ async function testBadges() {
     assert.equal((await (await post('/badges/status', { id: '500', secret: thief })).json()).granted, false, 'Another install is not the owner of the badge');
     assert.equal((await post('/badges/set', { id: '500', secret, badge: { symbol: 'crown.fill', emoji: '<b>', shape: 9, top: 'zzzzzz', bottom: 'ff0000', darkGlyph: true } })).status, 200);
     assert.deepEqual((await list())[0], { id: '500', b: { symbol: 'crown.fill', emoji: '', shape: 0, top: '8E61F2', bottom: 'FF0000', darkGlyph: true } }, 'The stored badge is sanitized');
+    const verifiedLocks = new Map();
+    env.PROFILES = { idFromName(name) { return name; }, get() { return { fetch: async (url, init) => { const input = JSON.parse(init.body); return Response.json({ verified: verifiedLocks.get(input.id) === input.lock }); } }; } };
+    const reinstall = 'c'.repeat(32);
+    assert.equal((await (await post('/badges/status', { id: '500', secret: reinstall })).json()).granted, false, 'A reinstall without verification does not get the badge');
+    verifiedLocks.set('500', await lockOf(reinstall));
+    const restored = await (await post('/badges/status', { id: '500', secret: reinstall })).json();
+    assert.deepEqual([restored.granted, restored.badge.symbol], [true, 'crown.fill'], 'A reinstall verified through the bot gets the badge back');
+    assert.equal((await (await post('/badges/status', { id: '500', secret })).json()).granted, false, 'and the old install no longer owns it');
+    assert.equal((await post('/badges/set', { id: '500', secret: reinstall, badge: { symbol: 'crown.fill' } })).status, 200, 'The new install can change the badge');
+    delete env.PROFILES;
     await hook({ message: { from: { id: 1272887902 }, chat: { id: 1272887902 }, text: '/unbadge 500' } });
     assert.deepEqual(await list(), [], 'The owner can take a badge back');
     await hook({ message: { from: { id: 1272887902 }, chat: { id: 1272887902 }, text: '/badge 501' } });
