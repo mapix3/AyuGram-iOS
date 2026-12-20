@@ -1537,6 +1537,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 if strongSelf.ayuBadgeContains(point) {
                     return .waitForSingleTap
                 }
+                if strongSelf.ayuLocalEditBarContains(point) {
+                    return .waitForSingleTap
+                }
                 if let closeButtonNode = strongSelf.closeButtonNode {
                     if let _ = closeButtonNode.hitTest(strongSelf.view.convert(point, to: closeButtonNode.view), with: nil) {
                         return .fail
@@ -1552,9 +1555,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 // MARK: Swiftgram
                 if let quickTranslateButtonNode = strongSelf.quickTranslateButtonNode, quickTranslateButtonNode.frame.contains(point) {
-                    return .fail
-                }
-                if let ayuLocalEditBar = strongSelf.ayuLocalEditBar, !ayuLocalEditBar.isHidden, ayuLocalEditBar.frame.contains(point) {
                     return .fail
                 }
                 
@@ -6505,18 +6505,6 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 isNewBar = true
             }
             bar.isHidden = false
-            bar.pressed = { [weak strongSelf] in
-                guard let strongSelf, let item = strongSelf.item, let message = ayuLocalEditedMessage(item) else {
-                    return
-                }
-                ayuSendLocalEditToServer(context: item.context, message: message)
-                if let bar = strongSelf.ayuLocalEditBar {
-                    UIView.animate(withDuration: 0.2, animations: {
-                        bar.alpha = 0.0
-                    })
-                }
-                item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
-            }
             let availableWidth = params.width - params.leftInset - params.rightInset - 16.0
             let barSize = bar.update(text: i18n("Ayu.LocalEdit.Bar", item.presentationData.strings.baseLanguageCode), maxWidth: max(120.0, availableWidth))
             var barOriginX = incoming ? backgroundFrame.minX : (backgroundFrame.maxX - barSize.width)
@@ -6983,6 +6971,26 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
     }
     
+    private func ayuLocalEditBarContains(_ point: CGPoint) -> Bool {
+        guard self.selectionNode == nil, let bar = self.ayuLocalEditBar, !bar.isHidden, bar.alpha > 0.01 else {
+            return false
+        }
+        return bar.frame.insetBy(dx: -4.0, dy: -6.0).contains(point)
+    }
+
+    private func ayuLocalEditBarPressed() {
+        guard let item = self.item, let message = ayuLocalEditedMessage(item) else {
+            return
+        }
+        ayuSendLocalEditToServer(context: item.context, message: message)
+        if let bar = self.ayuLocalEditBar {
+            UIView.animate(withDuration: 0.2, animations: {
+                bar.alpha = 0.0
+            })
+        }
+        item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+    }
+
     private func ayuBadgeContains(_ point: CGPoint) -> Bool {
         return self.selectionNode == nil && !self.ayuOwnerBadge.isHidden
             && self.ayuOwnerBadge.bounds.contains(self.view.convert(point, to: self.ayuOwnerBadge))
@@ -7048,6 +7056,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         
         switch gesture {
             case .tap:
+                if self.ayuLocalEditBarContains(location) {
+                    return .optionalAction({ [weak self] in
+                        self?.ayuLocalEditBarPressed()
+                    })
+                }
                 if self.ayuBadgeContains(location), let locale = self.item?.presentationData.strings.baseLanguageCode, let text = ayuGramBadgeDescription(kind: self.ayuBadgeKind, name: self.ayuBadgeName, locale: locale) {
                     return .optionalAction({ [weak self] in
                         guard let self else {
@@ -7888,7 +7901,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             return quickTranslateButtonNode.view.hitTest(self.view.convert(point, to: quickTranslateButtonNode.view), with: event)
         }
         if let ayuLocalEditBar = self.ayuLocalEditBar, !ayuLocalEditBar.isHidden, ayuLocalEditBar.alpha > 0.01, ayuLocalEditBar.frame.contains(point), self.selectionNode == nil {
-            return ayuLocalEditBar
+            return self.view
         }
         
         if let selectionNode = self.selectionNode {

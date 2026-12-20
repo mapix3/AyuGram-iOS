@@ -6,13 +6,11 @@ import AccountContext
 import ChatMessageItem
 import SGSimpleSettings
 
-final class AyuLocalEditBarView: UIControl {
+final class AyuLocalEditBarView: UIView {
     static let height: CGFloat = 24.0
     static let spacing: CGFloat = 4.0
 
     private let label = UILabel()
-
-    var pressed: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,18 +24,11 @@ final class AyuLocalEditBarView: UIControl {
         self.label.textAlignment = .center
         self.label.isUserInteractionEnabled = false
         self.addSubview(self.label)
-
-        self.addTarget(self, action: #selector(self.tapped), for: .touchUpInside)
+        self.isUserInteractionEnabled = false
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    override var isHighlighted: Bool {
-        didSet {
-            self.alpha = self.isHighlighted ? 0.6 : 1.0
-        }
     }
 
     func update(text: String, maxWidth: CGFloat) -> CGSize {
@@ -46,10 +37,6 @@ final class AyuLocalEditBarView: UIControl {
         let size = CGSize(width: min(maxWidth, ceil(textSize.width) + 20.0), height: AyuLocalEditBarView.height)
         self.label.frame = CGRect(origin: CGPoint(x: 10.0, y: 0.0), size: CGSize(width: size.width - 20.0, height: size.height))
         return size
-    }
-
-    @objc private func tapped() {
-        self.pressed?()
     }
 }
 
