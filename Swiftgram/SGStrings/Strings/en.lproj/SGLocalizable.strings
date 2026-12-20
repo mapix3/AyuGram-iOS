@@ -1853,6 +1853,16 @@
 "Ayu.OpenById.Prompt" = "Enter a numeric user ID. The profile opens even without a username and even if you have never come across this person.";
 "Ayu.OpenById.Invalid" = "That doesn’t look like an ID. Use digits only, for example 123456789.";
 "Ayu.OpenById.NotFound" = "Telegram didn’t return the profile for ID %@. This happens when neither the lookup bots nor your chats know this person.";
+"Ayu.OpenById.NotFoundDetails" = "Telegram didn’t return the profile for ID %@.\n\nChecked:\n%@";
+"Ayu.OpenById.Step.Direct" = "Telegram directly: nothing";
+"Ayu.OpenById.Status.Empty" = "doesn’t know this person";
+"Ayu.OpenById.Status.NeedsStart" = "needs /start";
+"Ayu.OpenById.Status.NoProfile" = "knows the person, but the profile didn’t open";
+"Ayu.OpenById.Status.Unavailable" = "didn’t answer";
+"Ayu.OpenById.Start.Text" = "%@ only answers after you start it once. Start it and search again?";
+"Ayu.OpenById.Start.Action" = "Start";
+"Ayu.OpenById.Ask.Action" = "Ask %@";
+"Ayu.OpenById.Ask.NotFound" = "%@ didn’t find this person either.";
 "Ayu.FakeLocation.On" = "On";
 "Ayu.FakeLocation.Toggle" = "Spoof location";
 "Ayu.FakeLocation.ToggleInfo" = "Location you send, live location and location requests from bots and mini apps use the chosen point";

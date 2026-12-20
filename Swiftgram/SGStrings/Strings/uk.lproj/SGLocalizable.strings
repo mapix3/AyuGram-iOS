@@ -1244,6 +1244,16 @@
 "Ayu.OpenById.Prompt" = "Введи числовий ID людини. Профіль відкриється, навіть якщо в неї немає юзернейму і ви раніше не перетиналися.";
 "Ayu.OpenById.Invalid" = "Це не схоже на ID. Потрібні лише цифри, наприклад 123456789.";
 "Ayu.OpenById.NotFound" = "Telegram не віддав профіль з ID %@. Так буває, коли цю людину не знають ні боти для пошуку, ні твої чати.";
+"Ayu.OpenById.NotFoundDetails" = "Telegram не віддав профіль з ID %@.\n\nПеревірено:\n%@";
+"Ayu.OpenById.Step.Direct" = "Telegram напряму: порожньо";
+"Ayu.OpenById.Status.Empty" = "не знає цю людину";
+"Ayu.OpenById.Status.NeedsStart" = "потрібен /start";
+"Ayu.OpenById.Status.NoProfile" = "знає людину, але профіль не відкрився";
+"Ayu.OpenById.Status.Unavailable" = "не відповів";
+"Ayu.OpenById.Start.Text" = "%@ відповідає лише після того, як його один раз запустити. Запустити й пошукати знову?";
+"Ayu.OpenById.Start.Action" = "Запустити";
+"Ayu.OpenById.Ask.Action" = "Запитати %@";
+"Ayu.OpenById.Ask.NotFound" = "%@ теж не знайшов цю людину.";
 "Ayu.FakeLocation.On" = "Увімк";
 "Ayu.FakeLocation.Toggle" = "Підміняти геопозицію";
 "Ayu.FakeLocation.ToggleInfo" = "Надсилання геопозиції, трансляція та запити геопозиції від ботів і міні-застосунків використовують вибрану точку";

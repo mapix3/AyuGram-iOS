@@ -167,6 +167,10 @@ public extension TelegramEngine {
             return _internal_ayuOpenById(account: self.account, userId: id, bots: bots)
         }
 
+        public func ayuAskBotById(id: Int64, bot: String) -> Signal<AyuOpenByIdResult, NoError> {
+            return _internal_ayuAskBotById(account: self.account, userId: id, bot: bot)
+        }
+
         public func addressNameAvailability(domain: AddressNameDomain, name: String) -> Signal<AddressNameAvailability, NoError> {
             return _internal_addressNameAvailability(account: self.account, domain: domain, name: name)
         }
