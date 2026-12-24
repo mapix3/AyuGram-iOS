@@ -7,6 +7,7 @@ import TelegramPresentationData
 import TelegramCore
 import PhoneNumberFormat
 import ItemListUI
+import SettingsUI
 import SwiftSignalKit
 import PhotoResources
 import ItemListPeerItem
@@ -34,7 +35,7 @@ enum SettingsSection: Int, CaseIterable {
     case support
 }
 
-func settingsItems(showProfileId: Bool, data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isExpanded: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
+func settingsItems(showProfileId: Bool, data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isExpanded: Bool, isPhoneCovered: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
     }
@@ -115,7 +116,10 @@ func settingsItems(showProfileId: Bool, data: PeerInfoScreenData?, context: Acco
                 interaction.openSettings(.premiumManagement)
             }))
         } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer {
-            let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
+            var phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
+            if isPhoneCovered {
+                phoneNumber = coveredPhoneNumber(phoneNumber)
+            }
             items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
                 if case .tap = link {
                     interaction.openFaq(presentationData.strings.Settings_CheckPhoneNumberFAQAnchor)
@@ -411,7 +415,7 @@ func settingsItems(showProfileId: Bool, data: PeerInfoScreenData?, context: Acco
     return result
 }
 
-func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isMyProfile: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
+func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isMyProfile: Bool, isPhoneCovered: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
     }
@@ -520,7 +524,13 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     }
     
     if case let .user(user) = data.peer {
-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
+        var phoneNumber = user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""
+        var phoneAccessibilityText: String?
+        if isPhoneCovered && !phoneNumber.isEmpty {
+            phoneNumber = coveredPhoneNumber(phoneNumber)
+            phoneAccessibilityText = i18n("Ayu.HidePhoneRecording.Covered", presentationData.strings.baseLanguageCode)
+        }
+        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(phoneNumber), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, labelAccessibilityText: phoneAccessibilityText, action: {
             interaction.openSettings(.phoneNumber)
         }))
     }

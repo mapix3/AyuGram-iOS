@@ -389,7 +389,7 @@ public class ChatMessageMediaBubbleContentNode: ChatMessageBubbleContentNode {
                 switch preparePosition {
                 case .linear(_, .None), .linear(_, .Neighbour(true, _, _)):
                     if item.message.effectivelyIncoming(item.context.account.peerId) {
-                        statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .ImageIncoming
+                        statusType = item.hidesIncomingStatus ? nil : .ImageIncoming
                     } else {
                         if item.message.flags.contains(.Failed) {
                             statusType = .ImageOutgoing(.Failed)

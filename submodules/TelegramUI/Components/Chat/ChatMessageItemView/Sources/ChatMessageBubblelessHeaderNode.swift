@@ -73,7 +73,7 @@ public final class ChatMessageBubblelessHeaderNode: ASDisplayNode {
 
     /// The name's font, which the run's lead (and so the avatar beside it) is measured from.
     public static func nameFont(presentationData: ChatPresentationData) -> UIFont {
-        return Font.semibold(floor(presentationData.fontSize.baseDisplaySize * 14.0 / 17.0))
+        return Font.semibold(chatMessageBubblelessHeaderNameFontSize(baseDisplaySize: presentationData.fontSize.baseDisplaySize))
     }
 
     public static func asyncLayout(_ node: ChatMessageBubblelessHeaderNode?) -> (_ item: ChatMessageItem, _ author: EnginePeer, _ dateText: String, _ viewCount: Int?, _ constrainedWidth: CGFloat) -> (size: CGSize, nameHeight: CGFloat, apply: () -> ChatMessageBubblelessHeaderNode) {

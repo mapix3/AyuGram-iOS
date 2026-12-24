@@ -18,22 +18,26 @@ final class ChatLookTests: XCTestCase {
         chatWallpaper: TelegramWallpaper? = nil,
         isAccountPeer: Bool = false,
         forcesBubbleFreeMode: Bool = false,
-        forcedWallpaper: TelegramWallpaper? = nil
+        forcedWallpaper: TelegramWallpaper? = nil,
+        themeSettings: PresentationThemeSettings = PresentationThemeSettings.defaultSettings,
+        darkAppearancePreview: Bool? = nil,
+        hasCustomBackdrop: Bool = false
     ) -> ChatLookInputs {
         let corners = PresentationChatBubbleCorners(mainRadius: 16.0, auxiliaryRadius: 8.0, mergeBubbleCorners: true, bubbleMode: bubbleMode)
         return ChatLookInputs(
             base: ChatLook(theme: self.baseTheme, wallpaper: .color(0xffffff), bubbleCorners: corners),
             autoNightModeTriggered: false,
-            themeSettings: PresentationThemeSettings.defaultSettings,
+            themeSettings: themeSettings,
             chatThemes: chatThemes,
             chatTheme: chatTheme,
             chatWallpaper: chatWallpaper,
             chatThemePreview: nil,
-            darkAppearancePreview: nil,
+            darkAppearancePreview: darkAppearancePreview,
             isAccountPeer: isAccountPeer,
             forcesBubbleFreeMode: forcesBubbleFreeMode,
             forcedTheme: nil,
-            forcedWallpaper: forcedWallpaper
+            forcedWallpaper: forcedWallpaper,
+            hasCustomBackdrop: hasCustomBackdrop
         )
     }
 
@@ -61,9 +65,84 @@ final class ChatLookTests: XCTestCase {
         XCTAssertNil(resolution.chatTheme)
     }
 
-    func testWithoutBubblesTheChatsWallpaperGivesWayToThePage() {
-        let resolution = resolveChatLook(self.inputs(bubbleMode: false, chatWallpaper: .color(0x123456)), resources: ChatLookThemeResources(mediaBox: self.mediaBox), cache: ChatLookCache())
-        XCTAssertEqual(resolution.look.wallpaper, bubblelessChatWallpaper(theme: resolution.look.theme))
+    private func look(_ inputs: ChatLookInputs, cache: ChatLookCache = ChatLookCache()) -> ChatLook {
+        return resolveChatLook(inputs, resources: ChatLookThemeResources(mediaBox: self.mediaBox), cache: cache).look
+    }
+
+    private func plainSettings(_ wallpaper: TelegramWallpaper?, shade: Int32 = 65) -> PresentationThemeSettings {
+        var settings = PresentationThemeSettings.defaultSettings
+        settings.chatBubbleSettings.bubbleMode = false
+        settings.chatBubbleSettings.plainShade = shade
+        settings.themeSpecificChatWallpapers[settings.theme.index] = wallpaper
+        return settings
+    }
+
+    func testWithoutBubblesAndWallpaperTheChatSitsOnThePage() {
+        let look = self.look(self.inputs(bubbleMode: false, themeSettings: self.plainSettings(nil)))
+        XCTAssertEqual(look.wallpaper, bubblelessChatWallpaper(theme: look.theme))
+        XCTAssertFalse(look.bubbleCorners.plainOnWallpaper)
+        XCTAssertEqual(look.bubbleCorners.plainShade, 0.0)
+    }
+
+    func testWithoutBubblesTheChatsWallpaperStaysWithAShade() {
+        let look = self.look(self.inputs(bubbleMode: false, chatWallpaper: .color(0x123456), themeSettings: self.plainSettings(nil, shade: 40)))
+        XCTAssertEqual(look.wallpaper, .color(0x123456))
+        XCTAssertTrue(look.bubbleCorners.plainOnWallpaper)
+        XCTAssertEqual(look.bubbleCorners.plainShade, 0.4, accuracy: 0.001)
+        XCTAssertFalse(look.theme === self.baseTheme)
+    }
+
+    func testWithoutBubblesTheAppsWallpaperStaysUnlessTheChatHasItsOwn() {
+        let settings = self.plainSettings(.color(0x336699))
+        XCTAssertEqual(self.look(self.inputs(bubbleMode: false, themeSettings: settings)).wallpaper, .color(0x336699))
+        XCTAssertEqual(self.look(self.inputs(bubbleMode: false, chatWallpaper: .color(0x123456), themeSettings: settings)).wallpaper, .color(0x123456))
+    }
+
+    func testAWallpaperTheTextReadsOnNeedsNoShade() {
+        let look = self.look(self.inputs(bubbleMode: false, chatWallpaper: .color(0xffffff), themeSettings: self.plainSettings(nil)))
+        XCTAssertEqual(look.wallpaper, .color(0xffffff))
+        XCTAssertFalse(look.bubbleCorners.plainOnWallpaper)
+        XCTAssertTrue(plainWallpaperNeedsShade(.color(0xffffff), dark: true))
+        XCTAssertFalse(plainWallpaperNeedsShade(.color(0x101010), dark: true))
+    }
+
+    func testOurBackdropCountsAsAWallpaper() {
+        let look = self.look(self.inputs(bubbleMode: false, themeSettings: self.plainSettings(nil), hasCustomBackdrop: true))
+        XCTAssertTrue(look.bubbleCorners.plainOnWallpaper)
+        XCTAssertEqual(look.bubbleCorners.plainShade, 0.65, accuracy: 0.001)
+    }
+
+    func testAnAgentChatKeepsItsWallpaperAndLosesItsBubbles() {
+        var settings = self.plainSettings(.color(0x336699))
+        settings.chatBubbleSettings.messageStyle = .automatic
+        let automatic = self.look(self.inputs(forcesBubbleFreeMode: true, themeSettings: settings))
+        XCTAssertFalse(automatic.bubbleCorners.bubbleMode)
+        XCTAssertTrue(automatic.bubbleCorners.plainOnWallpaper)
+        XCTAssertEqual(automatic.wallpaper, .color(0x336699))
+        settings.chatBubbleSettings.messageStyle = .bubbles
+        let bubbles = self.look(self.inputs(forcesBubbleFreeMode: true, themeSettings: settings))
+        XCTAssertTrue(bubbles.bubbleCorners.bubbleMode)
+        XCTAssertTrue(bubbles.theme === self.baseTheme)
+    }
+
+    func testANewShadeMakesANewThemeSoTheChatRedraws() {
+        let cache = ChatLookCache()
+        var settings = self.plainSettings(.color(0x336699))
+        settings.chatBubbleSettings.messageStyle = .automatic
+        let first = self.look(self.inputs(forcesBubbleFreeMode: true, themeSettings: settings), cache: cache)
+        settings.chatBubbleSettings.plainShade = 20
+        let second = self.look(self.inputs(forcesBubbleFreeMode: true, themeSettings: settings), cache: cache)
+        XCTAssertFalse(first.theme === second.theme)
+        XCTAssertEqual(second.bubbleCorners.plainShade, 0.2, accuracy: 0.001)
+    }
+
+    func testAtNightTheDaysPhotoStaysAndItsPatternDoesNot() {
+        var settings = self.plainSettings(.image([], WallpaperSettings()))
+        XCTAssertEqual(userChatWallpaper(themeSettings: settings, autoNightModeTriggered: true), .image([], WallpaperSettings()))
+        settings.themeSpecificChatWallpapers[settings.theme.index] = .color(0x336699)
+        XCTAssertNil(userChatWallpaper(themeSettings: settings, autoNightModeTriggered: true))
+        settings.themeSpecificChatWallpapers[settings.automaticThemeSwitchSetting.theme.index] = .color(0x101010)
+        XCTAssertEqual(userChatWallpaper(themeSettings: settings, autoNightModeTriggered: true), .color(0x101010))
     }
 
     func testAForcedWallpaperWinsOverTheChatsAndThePage() {

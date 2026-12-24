@@ -21,7 +21,7 @@ private enum AyuPanelsSection: Int32 {
 }
 
 private enum AyuPanelsToggle: Equatable {
-    case titles, wide, search, hideBar
+    case titles, wide, search, newYear, hideBar
 }
 
 private enum AyuPanelsSlider: Equatable {
@@ -48,7 +48,7 @@ private enum AyuPanelsEntry: ItemListNodeEntry {
     case tab(id: Int, tabId: String, symbol: String, color: UIColor, title: String, label: String)
     case toggle(id: Int, key: AyuPanelsToggle, symbol: String, color: UIColor, title: String, subtitle: String, value: Bool, enabled: Bool)
     case slider(id: Int, key: AyuPanelsSlider, title: String, value: Double, range: ClosedRange<Double>, unit: String)
-    case action(id: Int, title: String)
+    case action(id: Int, title: String, enabled: Bool)
     case footer(id: Int, section: AyuPanelsSection, text: String)
 
     var section: ItemListSectionId {
@@ -80,7 +80,7 @@ private enum AyuPanelsEntry: ItemListNodeEntry {
             return id
         case let .slider(id, _, _, _, _, _):
             return id
-        case let .action(id, _):
+        case let .action(id, _, _):
             return id
         }
     }
@@ -99,8 +99,8 @@ private enum AyuPanelsEntry: ItemListNodeEntry {
             return a0 == b0 && a1 == b1 && a2 == b2 && a3.isEqual(b3) && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7
         case let (.slider(a0, a1, a2, a3, a4, a5), .slider(b0, b1, b2, b3, b4, b5)):
             return a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5
-        case let (.action(a0, a1), .action(b0, b1)):
-            return a0 == b0 && a1 == b1
+        case let (.action(a0, a1, a2), .action(b0, b1, b2)):
+            return a0 == b0 && a1 == b1 && a2 == b2
         default:
             return false
         }
@@ -131,9 +131,11 @@ private enum AyuPanelsEntry: ItemListNodeEntry {
             return AyuGramPanelsSliderItem(data: presentationData, title: title, value: value, range: range, unit: unit, updated: { value in
                 arguments.slide(key, value)
             }, sectionId: self.section)
-        case let .action(_, title):
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: .destructive, alignment: .center, sectionId: self.section, style: .blocks, action: {
-                arguments.reset()
+        case let .action(_, title, enabled):
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: title, kind: enabled ? .destructive : .disabled, alignment: .center, sectionId: self.section, style: .blocks, action: {
+                if enabled {
+                    arguments.reset()
+                }
             })
         case let .footer(_, _, text):
             return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
@@ -214,7 +216,7 @@ private func ayuPanelsEntries(data: PresentationData, calls: CallListSettings) -
     let visible = layout.order.filter { ayuPanelsIsVisible($0, calls: calls) }
 
     var entries: [AyuPanelsEntry] = []
-    entries.append(.preview(id: 1, tabs: visible.map { AyuGramPanelsPreviewTab(id: $0, title: title($0), symbol: ayuPanelsSymbol($0)) }, showTitles: simple.showTabNames, wide: simple.wideTabBar, search: simple.tabBarSearchEnabled, hidden: simple.hideTabBar, height: layout.heightOffset, lift: layout.lift, hint: s("Ayu.Panels.Hint"), hiddenText: s("Ayu.Panels.HiddenBar")))
+    entries.append(.preview(id: 1, tabs: visible.map { AyuGramPanelsPreviewTab(id: $0, title: title($0), symbol: ayuPanelsSymbol($0), newYear: AyuGramNewYearIcons.isActive) }, showTitles: simple.showTabNames, wide: simple.wideTabBar, search: simple.tabBarSearchEnabled, hidden: simple.hideTabBar, height: layout.heightOffset, lift: layout.lift, hint: s("Ayu.Panels.Hint"), hiddenText: s("Ayu.Panels.HiddenBar")))
 
     entries.append(.header(id: 10, section: .tabs, text: s("Ayu.Panels.TabsHeader")))
     for (index, id) in layout.order.enumerated() {
@@ -237,16 +239,16 @@ private func ayuPanelsEntries(data: PresentationData, calls: CallListSettings) -
     entries.append(.toggle(id: 21, key: .titles, symbol: "textformat", color: AyuGramRowColor.indigo, title: s("Ayu.Panels.Titles"), subtitle: s("Ayu.Panels.TitlesInfo"), value: simple.showTabNames, enabled: !simple.hideTabBar))
     entries.append(.toggle(id: 22, key: .wide, symbol: "arrow.left.and.right", color: AyuGramRowColor.teal, title: s("Ayu.Panels.Wide"), subtitle: s("Ayu.Panels.WideInfo"), value: simple.wideTabBar, enabled: !simple.hideTabBar))
     entries.append(.toggle(id: 23, key: .search, symbol: "magnifyingglass", color: AyuGramRowColor.blue, title: s("Ayu.Panels.Search"), subtitle: s("Ayu.Panels.SearchInfo"), value: simple.tabBarSearchEnabled, enabled: !simple.hideTabBar))
-    entries.append(.toggle(id: 24, key: .hideBar, symbol: "eye.slash.fill", color: AyuGramRowColor.red, title: s("Ayu.Panels.HideBar"), subtitle: s("Ayu.Panels.HideBarInfo"), value: simple.hideTabBar, enabled: true))
+    entries.append(.toggle(id: 24, key: .newYear, symbol: "snowflake", color: AyuGramRowColor.teal, title: s("Ayu.Panels.NewYear"), subtitle: s("Ayu.Panels.NewYearInfo"), value: layout.newYearIcons, enabled: !simple.hideTabBar))
+    entries.append(.toggle(id: 25, key: .hideBar, symbol: "eye.slash.fill", color: AyuGramRowColor.red, title: s("Ayu.Panels.HideBar"), subtitle: s("Ayu.Panels.HideBarInfo"), value: simple.hideTabBar, enabled: true))
 
     entries.append(.header(id: 30, section: .size, text: s("Ayu.Panels.SizeHeader")))
     entries.append(.slider(id: 31, key: .height, title: s("Ayu.Panels.Height"), value: layout.heightOffset, range: AyuGramTabBarLayout.heightRange, unit: s("Ayu.Panels.Unit")))
     entries.append(.slider(id: 32, key: .lift, title: s("Ayu.Panels.Lift"), value: layout.lift, range: AyuGramTabBarLayout.liftRange, unit: s("Ayu.Panels.Unit")))
     entries.append(.footer(id: 33, section: .size, text: s("Ayu.Panels.SizeFooter")))
 
-    if !layout.isDefault || simple.hideTabBar || simple.wideTabBar || !simple.showTabNames || !calls.showContactsTab || layout.hideNews {
-        entries.append(.action(id: 40, title: s("Ayu.Panels.Reset")))
-    }
+    let isChanged = !layout.isDefault || simple.hideTabBar || simple.wideTabBar || !simple.showTabNames || !calls.showContactsTab || layout.hideNews
+    entries.append(.action(id: 40, title: s("Ayu.Panels.Reset"), enabled: isChanged))
     return entries
 }
 
@@ -374,6 +376,8 @@ public func ayuGramPanelsController(context: AccountContext) -> ViewController {
             SGSimpleSettings.shared.wideTabBar = value
         case .search:
             SGSimpleSettings.shared.tabBarSearchEnabled = value
+        case .newYear:
+            AyuGramTabBarLayout.update { $0.newYearIcons = value }
         case .hideBar:
             SGSimpleSettings.shared.hideTabBar = value
         }

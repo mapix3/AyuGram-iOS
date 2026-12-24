@@ -472,12 +472,13 @@ extension PeerInfoScreenNode {
                     }
                     self.controller?.push(ayuGramChatDeletedViewer(context: self.context, peerId: ayuHistoryPeerId, title: chatPeer.compactDisplayTitle))
                 })))
-                for pluginItem in AyuGramPluginManager.shared.menuItems(location: "profile") {
-                    items.append(.action(ContextMenuActionItem(text: pluginItem.title, icon: { theme in
-                        generateTintedImage(image: UIImage(systemName: "puzzlepiece.extension"), color: theme.contextMenu.primaryColor)
+                let pluginPayload: [String: Any] = ["peerId": String(ayuHistoryPeerId.toInt64())]
+                for pluginItem in AyuGramPluginManager.shared.menuItems(location: "profile", payload: pluginPayload) {
+                    items.append(.action(ContextMenuActionItem(text: pluginItem.title, textLayout: pluginItem.subtitle.map { ContextMenuActionItemTextLayout.secondLineWithValue($0) } ?? .twoLinesMax, icon: { theme in
+                        generateTintedImage(image: ayuGramPluginMenuImage(pluginItem), color: theme.contextMenu.primaryColor)
                     }, action: { _, f in
                         f(.dismissWithoutContent)
-                        AyuGramPluginManager.shared.menuTapped(pluginItem, payload: ["peerId": String(ayuHistoryPeerId.toInt64())])
+                        AyuGramPluginManager.shared.menuTapped(pluginItem, payload: pluginPayload)
                     })))
                 }
                 

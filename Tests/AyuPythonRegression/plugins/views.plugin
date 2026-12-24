@@ -1,0 +1,479 @@
+from android.app import DatePickerDialog, ProgressDialog, TimePickerDialog
+from android.graphics import Color
+from android.text import SpannableStringBuilder, Spanned
+from android.view import Gravity, View
+from android.widget import AbsoluteLayout, ArrayAdapter, CalendarView, CheckedTextView, Chronometer, DatePicker, GridLayout, LinearLayout, ListPopupWindow, NumberPicker, PopupMenu, PopupWindow, RatingBar, ScrollView, SearchView, SimpleAdapter, Spinner, TableLayout, TableRow, TextSwitcher, TextView, TimePicker, ViewFlipper
+from android_utils import log
+from androidx.cardview.widget import CardView
+from androidx.recyclerview.widget import GridLayoutManager, RecyclerView
+from androidx.swiperefreshlayout.widget import SwipeRefreshLayout
+from androidx.viewpager.widget import PagerAdapter, ViewPager
+from com.google.android.material.button import MaterialButton
+from com.google.android.material.chip import Chip, ChipGroup
+from com.google.android.material.slider import Slider
+from com.google.android.material.tabs import TabLayout
+from com.google.android.material.textfield import TextInputEditText, TextInputLayout
+from java import dynamic_proxy
+from java.util import ArrayList, HashMap
+from org.telegram.messenger import AndroidUtilities, MediaDataController, R
+from org.telegram.tgnet import TLRPC
+from org.telegram.ui.ActionBar import ActionBarMenuItem, ActionBarPopupWindow, BaseFragment, Theme
+from org.telegram.ui.Cells import AboutLinkCell, ChatMessageCell, EditTextCell, GroupCreateUserCell, ManageChatTextCell, RadioColorCell, SomeFutureCell, TextColorCell, TextRadioCell, ThemePreviewMessagesCell
+from org.telegram.ui.Components import AnimatedEmojiDrawable, AnimatedEmojiSpan, AnimatedTextView, AvatarDrawable, BackupImageView, CircularProgressDrawable, ColorPicker, HintView2, LayoutHelper, ScaleStateListAnimator, ScrollSlidingTextTabStrip, ShareAlert, SlideChooseView, StickersAlert, Text, TextStyleSpan, UItem, UniversalRecyclerView, URLSpanNoUnderline, ViewPagerFixed
+
+from base_plugin import BasePlugin
+from client_utils import get_last_fragment
+
+__id__ = "views"
+__name__ = "Views"
+__version__ = "1.0"
+
+
+def note(name, value):
+    log(name + " " + repr(value))
+
+
+class Selected(dynamic_proxy(Spinner.OnItemSelectedListener)):
+    def onItemSelected(self, parent, view, position, identifier):
+        note("spinner", (position, str(parent.getSelectedItem())))
+
+    def onNothingSelected(self, parent):
+        pass
+
+
+class Pages(PagerAdapter):
+    def getCount(self):
+        return 3
+
+    def isViewFromObject(self, view, value):
+        return view is value
+
+    def instantiateItem(self, container, position):
+        view = TextView(container.getContext())
+        view.setText("page " + str(position))
+        container.addView(view)
+        return view
+
+    def getPageTitle(self, position):
+        return "tab " + str(position)
+
+
+class Fixed(ViewPagerFixed.Adapter):
+    def getItemCount(self):
+        return 2
+
+    def createView(self, kind):
+        return TextView(None)
+
+    def bindView(self, view, position, kind):
+        view.setText("fixed " + str(position))
+
+    def getItemTitle(self, position):
+        return "title " + str(position)
+
+
+class Row(UItem.UItemFactory):
+    def createView(self, context, list_view, account, guid, provider):
+        return TextView(context)
+
+    def bindView(self, view, item, divider, adapter, list_view):
+        view.setText("factory " + str(item.id))
+
+
+class Cells(RecyclerView.Adapter):
+    def getItemCount(self):
+        return 12
+
+    def getItemViewType(self, position):
+        return position % 2
+
+    def onCreateViewHolder(self, parent, kind):
+        view = TextView(parent.getContext())
+        view.setLayoutParams(RecyclerView.LayoutParams(-1, AndroidUtilities.dp(40)))
+        return RecyclerView.ViewHolder(view)
+
+    def onBindViewHolder(self, holder, position):
+        holder.itemView.setText("cell " + str(position))
+
+
+class Sizes(GridLayoutManager.SpanSizeLookup):
+    def getSpanSize(self, position):
+        return 3 if position == 0 else 1
+
+
+class Gaps(RecyclerView.ItemDecoration):
+    def getItemOffsets(self, room, view, parent, state):
+        room.set(AndroidUtilities.dp(2), 0, 0, AndroidUtilities.dp(4 if parent.getChildAdapterPosition(view) else 8))
+
+
+class Moving(RecyclerView.OnScrollListener):
+    def onScrolled(self, view, x, y):
+        note("moved", (x, y, view.computeVerticalScrollOffset()))
+
+
+class Named(EditTextCell):
+    def onTextChanged(self, text):
+        note("cell", str(text))
+
+
+class Screen(BaseFragment):
+    def createView(self, context):
+        self.actionBar.setTitle("Views")
+        scroll = ScrollView(context)
+        root = LinearLayout(context)
+        root.setOrientation(1)
+        scroll.addView(root)
+        for part in (self.standard, self.tables, self.pickers, self.material, self.telegram, self.cells, self.lists):
+            part(context, root)
+        self.fragmentView = scroll
+        self.scroll = scroll
+        return scroll
+
+    def standard(self, context, root):
+        self.spinner = Spinner(context)
+        adapter = ArrayAdapter(context, 0, ["one", "two", "three"])
+        self.spinner.setAdapter(adapter)
+        self.spinner.setSelection(1)
+        self.spinner.setOnItemSelectedListener(Selected())
+        root.addView(self.spinner, LayoutHelper.createLinear(-1, 48))
+        self.flipper = ViewFlipper(context)
+        for name in ("first", "second"):
+            item = TextView(context)
+            item.setText(name)
+            self.flipper.addView(item)
+        self.flipper.showNext()
+        root.addView(self.flipper)
+        self.switcher = TextSwitcher(context)
+        self.switcher.setFactory(lambda: TextView(context))
+        self.switcher.setText("switched")
+        root.addView(self.switcher)
+        self.checked = CheckedTextView(context)
+        self.checked.setText("checked")
+        self.checked.toggle()
+        root.addView(self.checked)
+        self.rating = RatingBar(context)
+        self.rating.setNumStars(5)
+        self.rating.setRating(3.5)
+        self.rating.setOnRatingBarChangeListener(lambda bar, value, own: note("rating", (value, own)))
+        root.addView(self.rating)
+        self.search = SearchView(context)
+        self.search.setQueryHint("Find")
+
+        class Query(dynamic_proxy(SearchView.OnQueryTextListener)):
+            def onQueryTextChange(self, text):
+                note("query", text)
+                return True
+
+            def onQueryTextSubmit(self, text):
+                note("submit", text)
+                return True
+        self.search.setOnQueryTextListener(Query())
+        root.addView(self.search)
+        self.timer = Chronometer(context)
+        self.timer.start()
+        root.addView(self.timer)
+
+    def tables(self, context, root):
+        grid = GridLayout(context)
+        grid.setColumnCount(3)
+        for index in range(5):
+            cell = TextView(context)
+            cell.setText(str(index))
+            params = GridLayout.LayoutParams()
+            params.width = 0
+            params.height = AndroidUtilities.dp(40)
+            params.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 2 if index == 3 else 1, 1.0)
+            grid.addView(cell, params)
+        self.grid = grid
+        root.addView(grid, LayoutHelper.createLinear(-1, -2))
+        table = TableLayout(context)
+        table.setStretchAllColumns(True)
+        for line in (("a", "wide words here"), ("bbb", "c")):
+            row = TableRow(context)
+            for text in line:
+                cell = TextView(context)
+                cell.setText(text)
+                row.addView(cell)
+            table.addView(row)
+        self.table = table
+        root.addView(table, LayoutHelper.createLinear(-1, -2))
+        absolute = AbsoluteLayout(context)
+        spot = View(context)
+        absolute.addView(spot, AbsoluteLayout.LayoutParams(30, 30, 60, 90))
+        self.spot = spot
+        root.addView(absolute, LayoutHelper.createLinear(-1, 60))
+
+    def pickers(self, context, root):
+        self.number = NumberPicker(context)
+        self.number.setMinValue(5)
+        self.number.setMaxValue(20)
+        self.number.setValue(7)
+        self.number.setOnValueChangedListener(lambda picker, before, after: note("number", (before, after)))
+        root.addView(self.number, LayoutHelper.createLinear(-1, 160))
+        self.date = DatePicker(context)
+        self.date.init(2026, 11, 24, lambda picker, year, month, day: note("date", (year, month, day)))
+        root.addView(self.date)
+        self.time = TimePicker(context)
+        self.time.setIs24HourView(True)
+        self.time.setHour(9)
+        self.time.setMinute(41)
+        self.time.setOnTimeChangedListener(lambda picker, hour, minute: note("time", (hour, minute)))
+        root.addView(self.time)
+        root.addView(CalendarView(context))
+
+    def material(self, context, root):
+        card = CardView(context)
+        card.setRadius(AndroidUtilities.dp(12))
+        card.setCardBackgroundColor(Color.RED)
+        text = TextView(context)
+        text.setText("inside card")
+        card.addView(text)
+        root.addView(card)
+        button = MaterialButton(context)
+        button.setText("Material")
+        button.setOnClickListener(lambda view: note("material", True))
+        self.button = button
+        root.addView(button)
+        group = ChipGroup(context)
+        group.setSingleSelection(True)
+        self.chips = []
+        for name in ("red", "green", "blue"):
+            chip = Chip(context)
+            chip.setText(name)
+            chip.setCheckable(True)
+            chip.setId(len(self.chips) + 1)
+            self.chips.append(chip)
+            group.addView(chip)
+        group.setOnCheckedChangeListener(lambda owner, identifier: note("chips", identifier))
+        self.group = group
+        root.addView(group, LayoutHelper.createLinear(-1, -2))
+        self.slider = Slider(context)
+        self.slider.setValueFrom(0.0)
+        self.slider.setValueTo(10.0)
+        self.slider.setStepSize(2.0)
+        self.slider.setValue(4.0)
+        self.slider.addOnChangeListener(lambda slider, value, own: note("slider", (value, own)))
+        root.addView(self.slider)
+        box = TextInputLayout(context)
+        box.setHint("Name")
+        box.addView(TextInputEditText(context))
+        box.setError("Wrong")
+        self.box = box
+        root.addView(box)
+        self.pager = ViewPager(context)
+        self.pager.setAdapter(Pages())
+
+        class Turned(ViewPager.SimpleOnPageChangeListener):
+            def onPageSelected(self, position):
+                note("page", position)
+        self.pager.addOnPageChangeListener(Turned())
+        tabs = TabLayout(context)
+        tabs.setupWithViewPager(self.pager)
+        self.tabs = tabs
+        root.addView(tabs)
+        root.addView(self.pager, LayoutHelper.createLinear(-1, 120))
+        refresh = SwipeRefreshLayout(context)
+        inner = ScrollView(context)
+        refresh.addView(inner)
+        refresh.setOnRefreshListener(lambda: note("refresh", refresh.isRefreshing()))
+        self.refresh = refresh
+        self.inner = inner
+        root.addView(refresh, LayoutHelper.createLinear(-1, 100))
+
+    def telegram(self, context, root):
+        self.fixed = ViewPagerFixed(context)
+        self.fixed.setAdapter(Fixed())
+        self.strip = self.fixed.createTabsView(True, 1)
+        root.addView(self.strip, LayoutHelper.createLinear(-1, 44))
+        root.addView(self.fixed, LayoutHelper.createLinear(-1, 80))
+        strip = ScrollSlidingTextTabStrip(context)
+        strip.addTextTab(1, "Left")
+        strip.addTextTab(2, "Right")
+
+        class Moved(dynamic_proxy(ScrollSlidingTextTabStrip.ScrollSlidingTabStripDelegate)):
+            def onPageSelected(self, identifier, forward):
+                note("strip", (identifier, forward))
+
+            def onPageScrolled(self, progress):
+                pass
+        strip.setDelegate(Moved())
+        strip.finishAddingTabs()
+        self.sliding = strip
+        root.addView(strip, LayoutHelper.createLinear(-1, 44))
+        self.choice = SlideChooseView(context)
+
+        class Chosen(dynamic_proxy(SlideChooseView.Callback)):
+            def onOptionSelected(self, index):
+                note("choice", index)
+
+            def onTouchEnd(self):
+                note("choice", "end")
+        self.choice.setCallback(Chosen())
+        self.choice.setOptions(1, "Low", "Middle", "High")
+        root.addView(self.choice)
+        self.palette = ColorPicker(context, False, lambda color, index, now: note("color", color))
+        self.palette.setColor(Color.RED, 0)
+        root.addView(self.palette)
+        hint = HintView2(context, HintView2.DIRECTION_TOP).setMultilineText(True).setText("Hint text").setDuration(0)
+        hint.show()
+        self.hint = hint
+        root.addView(hint)
+        counter = AnimatedTextView(context)
+        counter.setTextSize(AndroidUtilities.dp(20))
+        counter.setText("42", True)
+        ScaleStateListAnimator.apply(counter)
+        self.counter = counter
+        root.addView(counter)
+        avatar = AvatarDrawable()
+        avatar.setInfo(5, "Pavel", "Durov")
+        image = BackupImageView(context)
+        image.setImageDrawable(avatar)
+        root.addView(image, LayoutHelper.createLinear(48, 48))
+        emoji = BackupImageView(context)
+        emoji.setImageDrawable(AnimatedEmojiDrawable.make(0, AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, 5368324170671202286))
+        root.addView(emoji, LayoutHelper.createLinear(24, 24))
+        self.emoji = emoji
+        spin = BackupImageView(context)
+        spin.setImageDrawable(CircularProgressDrawable(AndroidUtilities.dp(20), AndroidUtilities.dp(2), Color.WHITE))
+        root.addView(spin, LayoutHelper.createLinear(24, 24))
+        popup = ActionBarPopupWindow.ActionBarPopupWindowLayout(context)
+        item = ActionBarMenuItem.addItem(popup, R.drawable.msg_copy, "Copy it", False, None)
+        item.setOnClickListener(lambda view: note("popup", True))
+        self.popup = popup
+
+    def cells(self, context, root):
+        cell = RadioColorCell(context)
+        cell.setTextAndValue("Radio", True)
+        root.addView(cell)
+        cell = TextRadioCell(context)
+        cell.setTextAndValueAndCheck("Radio two", "Details", True, False, True)
+        root.addView(cell)
+        cell = TextColorCell(context)
+        cell.setTextAndColor("Colour", Color.GREEN, True)
+        root.addView(cell)
+        cell = ManageChatTextCell(context)
+        cell.setText("Members", "12", R.drawable.msg_groups, True)
+        root.addView(cell)
+        cell = AboutLinkCell(context, None)
+        cell.setTextAndValue("See https://example.com now", "About", True)
+        root.addView(cell)
+        user = TLRPC.TL_user()
+        user.id = 777
+        user.first_name = "Alice"
+        user.bot = True
+        cell = GroupCreateUserCell(context, 1, 0, False)
+        cell.setObject(user, None, "online", True)
+        cell.setChecked(True, False)
+        self.person = cell
+        root.addView(cell)
+        cell = SomeFutureCell(context)
+        cell.setTextAndValueAndIcon("Future", "Value", R.drawable.msg_info, True)
+        cell.setSubtitle("Below")
+        root.addView(cell)
+        cell = Named(context, "Type here", False, False, 20, None)
+        cell.setText("ready")
+        self.field = cell
+        root.addView(cell)
+        root.addView(ThemePreviewMessagesCell(context, None, 0))
+        self.bubble = ChatMessageCell(context)
+        root.addView(self.bubble)
+        entries = [HashMap(), HashMap()]
+        entries[0].put("title", "Map one")
+        entries[0].put("about", "First")
+        entries[1].put("title", "Map two")
+        entries[1].put("about", "Second")
+        rows = SimpleAdapter(context, ArrayList(entries), 0, ["title", "about"], [1, 2])
+        root.addView(rows.getView(1, None, None))
+
+        def fill(items, adapter):
+            items.add(UItem.asHeader("List"))
+            items.add(UItem.asSlideView(["a", "b"], 1, lambda index: note("slide", index)))
+            items.add(UItem.asIntSlideView(0, 1, 3, 9, lambda value: str(value) + "x", lambda value: note("range", value)))
+            item = UItem.ofFactory(Row)
+            item.id = 9
+            items.add(item)
+
+        def clicked(item, view, position, x, y):
+            note("list", item.id)
+        root.addView(UniversalRecyclerView(self, fill, clicked, None), LayoutHelper.createLinear(-1, 200))
+
+    def lists(self, context, root):
+        self.cells = RecyclerView(context)
+        self.manager = GridLayoutManager(context, 3)
+        self.manager.setSpanSizeLookup(Sizes())
+        self.cells.setLayoutManager(self.manager)
+        self.cells.setAdapter(Cells())
+        self.cells.addItemDecoration(Gaps())
+        self.cells.addOnScrollListener(Moving())
+        root.addView(self.cells, LayoutHelper.createLinear(-1, 100))
+
+
+class Views(BasePlugin):
+    def on_plugin_load(self):
+        self.screen = Screen()
+        get_last_fragment().presentFragment(self.screen)
+
+    def act(self, name):
+        screen = self.screen
+        if name == "menu":
+            menu = PopupMenu(None, screen.button)
+            menu.getMenu().add(0, 11, 1, "Second")
+            menu.getMenu().add(0, 10, 0, "First").setIcon(R.drawable.msg_edit)
+            menu.getMenu().add("Hidden").setVisible(False)
+            menu.setOnMenuItemClickListener(lambda item: note("menu", (item.getItemId(), str(item.getTitle()))) or True)
+            menu.show()
+        elif name == "window":
+            view = TextView(None)
+            view.setText("popup text")
+            window = PopupWindow(view, 300, 200, True)
+            window.setOnDismissListener(lambda: note("window", "closed"))
+            window.showAsDropDown(screen.button)
+            screen.window = window
+            note("window", window.isShowing())
+        elif name == "popup":
+            window = ActionBarPopupWindow(screen.popup, -2, -2)
+            window.showAtLocation(screen.button, Gravity.LEFT, 0, 0)
+        elif name == "listPopup":
+            window = ListPopupWindow(None)
+            window.setAdapter(ArrayAdapter(None, 0, ["x", "y"]))
+            window.setOnItemClickListener(lambda parent, view, position, identifier: note("listPopup", position))
+            window.show()
+        elif name == "date":
+            DatePickerDialog(None, lambda view, year, month, day: note("dateDialog", (year, month, day)), 2026, 0, 31).show()
+        elif name == "time":
+            TimePickerDialog(None, lambda view, hour, minute: note("timeDialog", (hour, minute)), 23, 59, True).show()
+        elif name == "progress":
+            dialog = ProgressDialog.show(None, "Wait", "Loading", True, True)
+            note("progress", dialog.isShowing())
+            dialog.dismiss()
+        elif name == "share":
+            ShareAlert(None, None, "look", False, "https://t.me/durov", False).show()
+            pack = TLRPC.TL_inputStickerSetShortName()
+            pack.short_name = "animals"
+            StickersAlert(None, None, pack, None, None).show()
+        elif name == "next":
+            screen.pager.setCurrentItem(2)
+        elif name == "refreshed":
+            screen.refresh.setRefreshing(False)
+            note("refresh", screen.refresh.isRefreshing())
+        elif name == "entities":
+            text = SpannableStringBuilder("\U0001f600 bold link emoji")
+            run = TextStyleSpan.TextStyleRun()
+            run.flags = TextStyleSpan.FLAG_STYLE_BOLD | TextStyleSpan.FLAG_STYLE_UNDERLINE
+            text.setSpan(TextStyleSpan(run), 2, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.setSpan(URLSpanNoUnderline("https://example.com"), 7, 11, 33)
+            text.setSpan(AnimatedEmojiSpan(5, None), 12, 17, 33)
+            holder = [text]
+            found = MediaDataController.getInstance(0).getEntities(holder, True)
+            note("entities", [(type(item).__name__, item.offset, item.length) for item in found])
+        elif name == "scroll":
+            screen.scroll.fullScroll(View.FOCUS_DOWN)
+            screen.scroll.fullScroll(View.FOCUS_DOWN)
+            screen.manager.scrollToPositionWithOffset(4, AndroidUtilities.dp(10))
+            screen.cells.smoothScrollToPosition(7)
+            note("manager", screen.cells.getLayoutManager() is screen.manager)
+        elif name == "visible":
+            note("visible", (screen.manager.findFirstVisibleItemPosition(), screen.manager.findFirstCompletelyVisibleItemPosition(), screen.manager.findLastVisibleItemPosition(), screen.manager.findLastCompletelyVisibleItemPosition()))
+        elif name == "text":
+            drawn = Text("measured", 14, AndroidUtilities.bold())
+            note("text", drawn.getWidth() > 0 and drawn.getHeight() > 0)

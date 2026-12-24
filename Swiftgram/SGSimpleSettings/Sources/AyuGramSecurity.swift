@@ -159,7 +159,6 @@ public struct AyuGramOrigin: Equatable {
 public final class AyuGramSecurity {
     public static let shared = AyuGramSecurity()
     public static let didChange = Notification.Name("AyuGram.Security.didChange")
-    public static let relayURL = "https://relay.mapixdev.com"
     public static let releaseURL = "https://github.com/mapix3/AyuGram-iOS/releases/download/build-"
 
     public static let officialRepository = "mapix3/AyuGram-iOS"
@@ -410,6 +409,9 @@ public final class AyuGramSecurity {
     }
 
     public func refreshModeration(force: Bool = false) {
+        guard AyuGramServer.isEnabled else {
+            return
+        }
         self.lock.lock()
         if !force, let last = self.lastModerationCheck, Date().timeIntervalSince(last) < 600.0 {
             self.lock.unlock()
@@ -417,7 +419,7 @@ public final class AyuGramSecurity {
         }
         self.lastModerationCheck = Date()
         self.lock.unlock()
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/stats/status"), let body = try? JSONSerialization.data(withJSONObject: self.checkPayload()) else {
+        guard let url = AyuGramServer.url("/stats/status"), let body = try? JSONSerialization.data(withJSONObject: self.checkPayload()) else {
             return
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
@@ -563,7 +565,7 @@ public final class AyuGramSecurity {
             body["targetName"] = String(targetName.prefix(160))
         }
         body["attachments"] = attachments
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/stats/report"), let data = try? JSONSerialization.data(withJSONObject: body) else {
+        guard let url = AyuGramServer.url("/stats/report"), let data = try? JSONSerialization.data(withJSONObject: body) else {
             completion(false, nil)
             return
         }
@@ -586,7 +588,7 @@ public final class AyuGramSecurity {
     }
 
     public func attach(ticket: AyuGramReportTicket, data: Data, contentType: String, completion: @escaping (Bool) -> Void) {
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/stats/attach/" + ticket.rid) else {
+        guard let url = AyuGramServer.url("/stats/attach/" + ticket.rid) else {
             completion(false)
             return
         }
@@ -595,13 +597,13 @@ public final class AyuGramSecurity {
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue(ticket.token, forHTTPHeaderField: "X-AyuGram-Token")
         let session = URLSession(configuration: .ephemeral)
-        session.uploadTask(with: request, from: data, completionHandler: { _, response, error in
+        AyuGramServer.start(session.uploadTask(with: request, from: data, completionHandler: { _, response, error in
             session.finishTasksAndInvalidate()
             let ok = error == nil && (response as? HTTPURLResponse)?.statusCode == 200
             DispatchQueue.main.async {
                 completion(ok)
             }
-        }).resume()
+        }))
     }
 
     private func setStatus(_ status: AyuGramBuildStatus) {
@@ -642,7 +644,7 @@ public final class AyuGramSecurity {
     }
 
     private func post(path: String, body: [String: Any], completion: @escaping (Bool) -> Void) {
-        guard let url = URL(string: AyuGramSecurity.relayURL + path), let data = try? JSONSerialization.data(withJSONObject: body) else {
+        guard let url = AyuGramServer.url(path), let data = try? JSONSerialization.data(withJSONObject: body) else {
             completion(false)
             return
         }

@@ -237,6 +237,10 @@ def build(source, ci, output, env):
         prepare_branding(source)
         from ayugram_origin import prepare_origin
         prepare_origin(source, number, variant, config['bundle_id'], env)
+        runtime = None
+        if variant == 'custom':
+            from ayugram_python import prepare as prepare_runtime
+            runtime = prepare_runtime(source, build_input / 'ayugram-python', env.get('AYUGRAM_PYTHON311'))
         run(make + ['generateProject'] + common + ['--disableProvisioningProfiles'], cwd=source)
         if not (source / 'Telegram/Swiftgram.xcodeproj').is_dir():
             raise ValueError('Make.py did not generate Telegram/Swiftgram.xcodeproj')
@@ -251,8 +255,11 @@ def build(source, ci, output, env):
         target.chmod(0o644)
         # Sideloading tools read the app group from the binaries; embed it for the app and every extension.
         from ayugram_sideload import embed_sideload_entitlements
-        manifest['extensions'] = embed_sideload_entitlements(target, config['team_id'])
+        manifest['extensions'] = embed_sideload_entitlements(target, config['team_id'], runtime)
         manifest['app'] = verify_ipa(target, config['bundle_id'])
+        if runtime is not None:
+            from ayugram_python import verify as verify_runtime
+            manifest['plugins'] = verify_runtime(target)
         manifest.update(ipa=target.name, sha256=hashlib.sha256(target.read_bytes()).hexdigest())
         print('Verified device IPA: ' + target.name, flush=True)
         manifest['status'] = 'success'

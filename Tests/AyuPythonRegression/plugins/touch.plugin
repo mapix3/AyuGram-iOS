@@ -1,0 +1,222 @@
+__id__ = "touch"
+__name__ = "Touch"
+from base_plugin import BasePlugin
+from android_utils import log
+from client_utils import get_last_fragment
+from java import dynamic_proxy
+from android.graphics import Paint
+from android.view import GestureDetector, MotionEvent, View
+from android.widget import FrameLayout, LinearLayout, ScrollView, TextView
+from androidx.recyclerview.widget import RecyclerView
+from org.telegram.messenger import AndroidUtilities, R
+from org.telegram.ui.ActionBar import BaseFragment
+from org.telegram.ui.Cells import TextCell
+from org.telegram.ui.Components import LayoutHelper, RecyclerListView
+
+
+def spot(event):
+    return str(event.getActionMasked()) + " " + str(round(event.getX())) + "," + str(round(event.getY()))
+
+
+class Slider(View):
+    def __init__(self, context):
+        super().__init__(context)
+        self.value = 0
+        self.paint = Paint()
+
+    def onTouchEvent(self, event):
+        action = event.getAction()
+        if action == MotionEvent.ACTION_DOWN:
+            self.getParent().requestDisallowInterceptTouchEvent(True)
+        if action in (MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE):
+            self.value = event.getX() / self.getWidth()
+            self.invalidate()
+        else:
+            log("slider " + str(action) + " " + str(round(self.value, 2)))
+        return True
+
+    def onDraw(self, canvas):
+        canvas.drawRect(0, 0, self.getWidth() * self.value, self.getHeight(), self.paint)
+
+
+class Columns(FrameLayout):
+    def onMeasure(self, width, height):
+        side = View.MeasureSpec.getSize(width) // 3
+        spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
+        for index in range(self.getChildCount()):
+            self.getChildAt(index).measure(spec, spec)
+        self.setMeasuredDimension(side * 3, side)
+
+    def onLayout(self, changed, left, top, right, bottom):
+        side = (right - left) // 3
+        for index in range(self.getChildCount()):
+            self.getChildAt(index).layout(index * side, 0, index * side + side, side)
+
+    def onSizeChanged(self, width, height, before, previous):
+        log("columns " + str(width) + "x" + str(height) + " from " + str(before) + "x" + str(previous))
+
+    def onAttachedToWindow(self):
+        super().onAttachedToWindow()
+        log("columns attached")
+
+    def onDetachedFromWindow(self):
+        super().onDetachedFromWindow()
+        log("columns detached")
+
+
+class Swiper(FrameLayout):
+    start = 0
+
+    def onInterceptTouchEvent(self, event):
+        if event.getAction() == MotionEvent.ACTION_DOWN:
+            self.start = event.getX()
+            return False
+        return event.getAction() == MotionEvent.ACTION_MOVE and abs(event.getX() - self.start) > AndroidUtilities.dp(8)
+
+    def onTouchEvent(self, event):
+        log("swiper " + spot(event))
+        return True
+
+
+class Card(TextCell):
+    def onDraw(self, canvas):
+        super().onDraw(canvas)
+        log("card drawn")
+
+
+class Touch(dynamic_proxy(View.OnTouchListener)):
+    def __init__(self, name, answer):
+        super().__init__()
+        self.name = name
+        self.answer = answer
+
+    def onTouch(self, view, event):
+        log(self.name + " " + spot(event))
+        return self.answer
+
+
+class Drag(dynamic_proxy(View.OnTouchListener)):
+    def onTouch(self, view, event):
+        if event.getAction() == MotionEvent.ACTION_DOWN:
+            self.left = view.getX() - event.getRawX()
+        elif event.getAction() == MotionEvent.ACTION_MOVE:
+            view.setX(event.getRawX() + self.left)
+        log("drag " + spot(event) + " at " + str(round(view.getX())))
+        return True
+
+
+class Gesture(GestureDetector.SimpleOnGestureListener):
+    def onDown(self, event):
+        return True
+
+    def onSingleTapUp(self, event):
+        log("gesture tap " + spot(event))
+        return True
+
+    def onScroll(self, first, second, x, y):
+        log("gesture scroll " + str(round(x)))
+        return True
+
+    def onFling(self, first, second, x, y):
+        log("gesture fling " + ("right" if x > 0 else "left"))
+        return True
+
+
+class Detect(dynamic_proxy(View.OnTouchListener)):
+    def __init__(self, context):
+        super().__init__()
+        self.detector = GestureDetector(context, Gesture())
+
+    def onTouch(self, view, event):
+        return self.detector.onTouchEvent(event)
+
+
+class Click(dynamic_proxy(View.OnClickListener)):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def onClick(self, view):
+        log(self.name + " clicked")
+
+
+class Hold(dynamic_proxy(View.OnLongClickListener)):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def onLongClick(self, view):
+        log(self.name + " held")
+        return True
+
+
+class Attached(dynamic_proxy(View.OnAttachStateChangeListener)):
+    def onViewAttachedToWindow(self, view):
+        log("attached " + str(view.getTag()))
+
+    def onViewDetachedFromWindow(self, view):
+        log("detached " + str(view.getTag()))
+
+
+class Scrolled(RecyclerView.OnScrollListener):
+    def onScrollStateChanged(self, view, state):
+        log("list state " + str(state))
+
+    def onScrolled(self, view, x, y):
+        log("list by " + str(y))
+
+
+class Screen(BaseFragment):
+    def createView(self, context):
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        self.slider = Slider(context)
+        root.addView(self.slider, LayoutHelper.createLinear(-1, 40))
+        self.observed = TextView(context)
+        self.observed.setOnTouchListener(Touch("observed", False))
+        self.observed.setOnClickListener(Click("observed"))
+        self.observed.setOnLongClickListener(Hold("observed"))
+        root.addView(self.observed)
+        self.taken = TextView(context)
+        self.taken.setOnTouchListener(Touch("taken", True))
+        self.taken.setOnClickListener(Click("taken"))
+        root.addView(self.taken)
+        self.dragged = View(context)
+        self.dragged.setOnTouchListener(Drag())
+        root.addView(self.dragged, LayoutHelper.createLinear(40, 40))
+        self.columns = Columns(context)
+        for index in range(3):
+            self.columns.addView(TextView(context))
+        self.columns.getChildAt(1).setTag("middle")
+        self.columns.getChildAt(1).addOnAttachStateChangeListener(Attached())
+        root.addView(self.columns)
+        self.swiper = Swiper(context)
+        self.inner = TextView(context)
+        self.inner.setOnClickListener(Click("inner"))
+        self.swiper.addView(self.inner)
+        root.addView(self.swiper)
+        self.row = FrameLayout(context)
+        self.row.setOnClickListener(Click("row"))
+        self.passive = TextView(context)
+        self.passive.setOnTouchListener(Touch("passive", False))
+        self.row.addView(self.passive)
+        root.addView(self.row)
+        self.gestured = View(context)
+        self.gestured.setOnTouchListener(Detect(context))
+        root.addView(self.gestured, LayoutHelper.createLinear(-1, 40))
+        self.list = RecyclerListView(context)
+        self.list.addOnScrollListener(Scrolled())
+        root.addView(self.list, LayoutHelper.createLinear(-1, 100))
+        self.card = Card(context)
+        self.card.setTextAndValueAndColorfulIcon("Title", "7", False, R.drawable.msg_settings, 0xff3e88f7 - (1 << 32), True)
+        self.card.setSubtitle("Below")
+        self.card.valueTextView.setTextColor(-65536)
+        root.addView(self.card)
+        self.fragmentView = root
+        return root
+
+
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.screen = Screen()
+        get_last_fragment().presentFragment(self.screen)

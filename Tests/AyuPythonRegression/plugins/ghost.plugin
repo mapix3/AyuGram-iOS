@@ -1,0 +1,83 @@
+__id__ = "ghost"
+__name__ = "Ghost"
+__version__ = "1.0"
+__author__ = "@test"
+__min_version__ = "11.12.0"
+from typing import Any
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from ui.settings import Header, Switch, Divider, Text, Input, Selector
+from ui.bulletin import BulletinHelper
+from client_utils import send_request, get_user_config, get_messages_controller, run_on_queue, send_message, get_last_fragment
+from android_utils import run_on_ui_thread, log
+from org.telegram.tgnet import TLRPC
+from org.telegram.messenger import MessageObject, UserConfig, AndroidUtilities, R
+from java.util import ArrayList
+
+class Ghost(BasePlugin):
+    def on_plugin_load(self):
+        self.add_hook("TL_messages_readHistory")
+        self.add_hook("TL_messages_setTyping")
+        self.add_hook("TL_account_updateStatus")
+        self.add_hook("TL_messages_getHistory")
+        self.add_hook("TL_updateNewMessage")
+        self.add_hook("TL_updateUserStatus")
+        self.add_on_send_message_hook()
+        log("loaded")
+
+    def create_settings(self):
+        return [Header(text="Ghost"), Switch(key="read", text="Do not read", default=True, icon="msg_seen"), Divider(text="Note"), Input(key="name", text="Name", default="x"), Selector(key="mode", text="Mode", default=1, items=["a", "b"]), Text(text="Do", on_click=lambda v: self.fetch(), accent=True)]
+
+    def pre_request_hook(self, request_name, account, request):
+        if request_name == "TL_account_updateStatus":
+            request.offline = True
+            return HookResult(strategy=HookStrategy.MODIFY, request=request)
+        if request_name == "TL_messages_readHistory" and self.get_setting("read", True):
+            log("read blocked " + str(request.max_id) + " " + type(request.peer).__name__ + " " + str(request.peer.user_id))
+            return HookResult(strategy=HookStrategy.CANCEL)
+        if request_name == "TL_messages_setTyping":
+            return HookResult(strategy=HookStrategy.CANCEL)
+        return HookResult()
+
+    def post_request_hook(self, request_name, account, response, error):
+        if request_name == "TL_messages_getHistory" and response:
+            for m in list(response.messages):
+                if m.message and "ad" in m.message:
+                    response.messages.remove(m)
+            return HookResult(strategy=HookStrategy.MODIFY, response=response)
+        return HookResult()
+
+    def on_update_hook(self, update_name, account, update):
+        if update_name == "TL_updateNewMessage":
+            msg = update.message
+            log("new " + msg.message + " from " + str(MessageObject.getFromChatId(msg) if False else msg.from_id.user_id if msg.from_id else 0) + " dialog " + str(msg.dialog_id))
+            if msg.message == "spam":
+                return HookResult(strategy=HookStrategy.CANCEL)
+            if msg.message.startswith("fix"):
+                msg.message = msg.message.replace("fix", "fixed")
+                return HookResult(strategy=HookStrategy.MODIFY, update=update)
+        if update_name == "TL_updateUserStatus":
+            return HookResult(strategy=HookStrategy.CANCEL)
+        return HookResult()
+
+    def on_send_message_hook(self, account, params):
+        if not isinstance(params.message, str):
+            return HookResult()
+        if params.message == ".ping":
+            params.message = "pong"
+            return HookResult(strategy=HookStrategy.MODIFY, params=params)
+        if params.message == ".id":
+            self.fetch()
+            return HookResult(strategy=HookStrategy.CANCEL)
+        return HookResult()
+
+    def fetch(self):
+        req = TLRPC.TL_users_getUsers()
+        me = TLRPC.TL_inputUserSelf()
+        req.id.add(me)
+        def done(response, error):
+            if error:
+                log("ERR " + error.text)
+                return
+            for user in response.objects if hasattr(response, "objects") else response:
+                log("user " + user.first_name + " @" + str(user.username) + " premium=" + str(user.premium) + " " + str(user.id))
+        send_request(req, done)

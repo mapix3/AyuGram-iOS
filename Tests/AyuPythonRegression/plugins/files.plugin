@@ -1,0 +1,86 @@
+__id__ = "files_test"
+__name__ = "Files"
+__version__ = "1"
+__author__ = "t"
+__description__ = "d"
+__icon__ = "x/1"
+__min_version__ = "11"
+from base_plugin import BasePlugin
+import os, io, json, shutil, tempfile, pathlib, glob, zipfile, hashlib, base64
+out = {}
+def check(name, value):
+    out[name] = value
+class P(BasePlugin):
+    def on_plugin_load(self):
+        os.makedirs("/sdcard/t/a/b", exist_ok=True)
+        with open("/sdcard/t/a/one.txt", "w", encoding="utf-8") as f:
+            f.write("привет\n"); f.write("two\n")
+        check("text", open("/sdcard/t/a/one.txt", encoding="utf-8").read() == "привет\ntwo\n")
+        check("lines", [l for l in open("/sdcard/t/a/one.txt")] == ["привет\n", "two\n"])
+        with open("/sdcard/t/a/one.txt", "a") as f: f.write("three")
+        check("append", open("/sdcard/t/a/one.txt").read().split("\n")[-1] == "three")
+        blob = bytes(range(256)) * 16
+        with open("/sdcard/t/a/b/two.bin", "wb") as f:
+            for i in range(0, len(blob), 1000): f.write(blob[i:i+1000])
+        check("size", os.path.getsize("/sdcard/t/a/b/two.bin") == 4096)
+        data = open("/sdcard/t/a/b/two.bin", "rb").read()
+        check("lazylen", len(data) == 4096 and bool(data))
+        check("lazyeq", data == blob)
+        check("lazyslice", data[10:20] == blob[10:20] and data[5] == 5 and data[-1] == 255)
+        check("hash", hashlib.md5(data).hexdigest() == hashlib.md5(blob).hexdigest())
+        check("b64", base64.b64encode(data) == base64.b64encode(blob))
+        import hmac, uuid, secrets
+        check("blake", hashlib.blake2b(b"abc", digest_size=8).hexdigest() == "d8bb14d833d59559" and hashlib.blake2b(b"abc", digest_size=20, key=b"k1").hexdigest() == "9214117d8767d7d1c8b47fc247a0e2523778199f")
+        check("hmac", hmac.new(b"key", b"message", hashlib.sha256).hexdigest() == "6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a")
+        check("hmac2", hmac.new(b"key", b"message", "sha256").hexdigest() == "6e9ef29b75fffc5b7abae527d58fdadb2fe42e7219011976917343065f58ed4a")
+        check("uuid5", str(uuid.uuid5(uuid.NAMESPACE_DNS, "python.org")) == "886313e1-3b8a-5372-9b90-0c9aee199e5d" and str(uuid.uuid3(uuid.NAMESPACE_DNS, "python.org")) == "6fa459ea-ee8a-3ca4-894e-db77e160355e")
+        check("uuid4", len(str(uuid.uuid4())) == 36 and len(secrets.token_hex(8)) == 16)
+        check("sha", hashlib.new("sha256", b"a").hexdigest()[:8] == "ca978112" and hashlib.sha256("ю".encode()).digest()[:2] == hashlib.new("SHA-256", "ю".encode()).digest()[:2])
+        check("pbkdf", hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 1).hex()[:8] == "120fb6cf")
+        shutil.copy("/sdcard/t/a/b/two.bin", "/sdcard/t/a/three.bin")
+        check("copy", open("/sdcard/t/a/three.bin", "rb").read() == blob)
+        with open("/sdcard/t/a/four.bin", "wb") as f:
+            for i in range(0, 4096, 512): f.write(data[i:i+512])
+        check("slices", open("/sdcard/t/a/four.bin", "rb").read() == blob)
+        check("walk", sorted(os.path.join(r, n) for r, d, fs in os.walk("/sdcard/t") for n in fs) == ["/sdcard/t/a/b/two.bin", "/sdcard/t/a/four.bin", "/sdcard/t/a/one.txt", "/sdcard/t/a/three.bin"])
+        check("glob", sorted(glob.glob("/sdcard/t/a/*.bin")) == ["/sdcard/t/a/four.bin", "/sdcard/t/a/three.bin"])
+        check("listdir", sorted(os.listdir("/sdcard/t/a")) == ["b", "four.bin", "one.txt", "three.bin"])
+        os.rename("/sdcard/t/a/three.bin", "/sdcard/t/a/five.bin")
+        check("rename", os.path.exists("/sdcard/t/a/five.bin") and not os.path.exists("/sdcard/t/a/three.bin"))
+        p = pathlib.Path("/sdcard/t") / "c" / "x.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"a": [1, 2]}), encoding="utf-8")
+        check("pathlib", json.loads(p.read_text(encoding="utf-8")) == {"a": [1, 2]} and p.exists() and p.is_file() and p.suffix == ".json")
+        check("pathlib2", p.read_bytes() == b'{"a": [1, 2]}' and [str(x) for x in pathlib.Path("/sdcard/t/c").iterdir()] == ["/sdcard/t/c/x.json"])
+        with open("/sdcard/t/c/x.json") as f: check("jsonload", json.load(f)["a"][1] == 2)
+        with open("/sdcard/t/c/y.json", "w") as f: json.dump({"b": "ю"}, f, ensure_ascii=False, indent=2)
+        check("jsondump", json.load(open("/sdcard/t/c/y.json"))["b"] == "ю")
+        with zipfile.ZipFile("/sdcard/t/z.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("in/a.txt", "hello " * 50)
+            z.write("/sdcard/t/a/b/two.bin", "two.bin")
+        with zipfile.ZipFile("/sdcard/t/z.zip") as z:
+            check("zipnames", z.namelist() == ["in/a.txt", "two.bin"])
+            check("zipread", z.read("in/a.txt") == b"hello " * 50 and z.read("two.bin") == blob)
+            z.extractall("/sdcard/t/out")
+        check("zipout", open("/sdcard/t/out/in/a.txt").read() == "hello " * 50)
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as t: t.write("tmp")
+        check("temp", open(t.name).read() == "tmp" and t.name.endswith(".txt"))
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "q"), "w").close(); check("tempdir", os.path.isfile(os.path.join(d, "q")))
+        check("tempgone", not os.path.exists(d))
+        try: open("/sdcard/t/none.txt"); check("missing", False)
+        except FileNotFoundError as e: check("missing", e.errno == 2)
+        try: os.remove("/sdcard/t/none.txt"); check("rmmissing", False)
+        except FileNotFoundError: check("rmmissing", True)
+        with open("/sdcard/t/r.bin", "wb") as f:
+            f.write(b"0123456789"); f.seek(2); f.write(b"ab")
+        check("seekwrite", open("/sdcard/t/r.bin", "rb").read() == b"01ab456789")
+        with open("/sdcard/t/r.bin", "r+b") as f:
+            f.seek(0, 2); f.write(b"!"); f.seek(0); f.write(b"#")
+        check("rplus", open("/sdcard/t/r.bin", "rb").read() == b"#1ab456789!")
+        shutil.rmtree("/sdcard/t/a"); check("rmtree", not os.path.exists("/sdcard/t/a"))
+        check("abspath", os.path.abspath("/sdcard/x/../y.txt") == "/sdcard/y.txt")
+        check("stat", os.stat("/sdcard/t/r.bin").st_size == 11)
+        check("bytesio", io.BytesIO(open("/sdcard/t/r.bin","rb").read()).read(3) == b"#1a")
+        bad = [k for k, v in out.items() if not v]
+        print("RESULT", len(out), "checks, failed:", bad)

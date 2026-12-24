@@ -9,6 +9,7 @@ struct AyuGramPanelsPreviewTab: Equatable {
     let id: String
     let title: String
     let symbol: String
+    let newYear: Bool
 }
 
 final class AyuGramPanelsPreviewItem: ListViewItem, ItemListItem {
@@ -65,6 +66,7 @@ final class AyuGramPanelsPreviewItem: ListViewItem, ItemListItem {
 private final class AyuGramPanelsTabButton: UIControl {
     let id: String
     let icon = UIImageView()
+    let hat = UIImageView()
     let label = UILabel()
     let badge = UILabel()
 
@@ -82,6 +84,7 @@ private final class AyuGramPanelsTabButton: UIControl {
         self.label.adjustsFontSizeToFitWidth = true
         self.label.minimumScaleFactor = 0.7
         self.addSubview(self.icon)
+        self.addSubview(self.hat)
         self.addSubview(self.label)
         self.addSubview(self.badge)
         self.isAccessibilityElement = true
@@ -396,7 +399,8 @@ private final class AyuGramPanelsPreviewNode: ListViewItemNode {
                 }
                 let selected = tab.id == AyuGramTabBarLayout.chats
                 let color = selected ? accent : primary.withAlphaComponent(0.85)
-                button.icon.image = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: item.showTitles ? 18 : 20, weight: .semibold))?.withTintColor(color, renderingMode: .alwaysOriginal)
+                let symbolImage = UIImage(systemName: tab.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: item.showTitles ? 18 : 20, weight: .semibold))
+                button.icon.image = ((tab.newYear ? AyuGramNewYearIcons.image(id: tab.id) : nil) ?? symbolImage)?.withTintColor(color, renderingMode: .alwaysOriginal)
                 button.label.text = tab.title
                 button.label.textColor = color
                 button.label.font = ayuUIFont(10, selected ? .semibold : .medium)
@@ -414,6 +418,8 @@ private final class AyuGramPanelsPreviewNode: ListViewItemNode {
                 } else {
                     button.icon.frame = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
                 }
+                button.hat.image = tab.newYear && AyuGramNewYearIcons.showsHat(id: tab.id) ? AyuGramNewYearIcons.hatImage(dark: dark) : nil
+                button.hat.frame = AyuGramNewYearIcons.hatFrame(iconCenter: CGPoint(x: button.icon.frame.midX, y: button.icon.frame.midY), scale: item.showTitles ? 0.85 : 0.95)
                 let badgeWidth = max(17, button.badge.intrinsicContentSize.width + 8)
                 button.badge.frame = CGRect(x: frame.width / 2 + 4, y: button.icon.frame.midY - 15, width: badgeWidth, height: 17)
                 button.badge.layer.cornerRadius = 8.5
@@ -460,7 +466,7 @@ private final class AyuGramPanelsPreviewNode: ListViewItemNode {
     }
 }
 
-final class AyuGramPanelsSliderItem: ListViewItem, ItemListItem {
+final class AyuGramPanelsSliderItem: ListViewItem, ItemListTitledItem {
     let data: ItemListPresentationData
     let title: String
     let value: Double
@@ -468,6 +474,10 @@ final class AyuGramPanelsSliderItem: ListViewItem, ItemListItem {
     let unit: String
     let updated: (Double) -> Void
     let sectionId: ItemListSectionId
+
+    var focusTitle: String {
+        return self.title
+    }
 
     init(data: ItemListPresentationData, title: String, value: Double, range: ClosedRange<Double>, unit: String, updated: @escaping (Double) -> Void, sectionId: ItemListSectionId) {
         self.data = data
@@ -500,7 +510,7 @@ final class AyuGramPanelsSliderItem: ListViewItem, ItemListItem {
     }
 }
 
-private final class AyuGramPanelsSliderNode: ListViewItemNode {
+private final class AyuGramPanelsSliderNode: ListViewItemNode, ItemListItemNode {
     private let background = UIView()
     private let titleLabel = UILabel()
     private let valueLabel = UILabel()
@@ -508,6 +518,10 @@ private final class AyuGramPanelsSliderNode: ListViewItemNode {
     private let feedback = UISelectionFeedbackGenerator()
     private var item: AyuGramPanelsSliderItem?
     private var lastStep: Int = -1
+
+    var tag: ItemListItemTag? {
+        return nil
+    }
 
     init() {
         super.init(layerBacked: false)
@@ -522,6 +536,16 @@ private final class AyuGramPanelsSliderNode: ListViewItemNode {
         self.background.clipsToBounds = true
         self.slider.addTarget(self, action: #selector(self.changed), for: .valueChanged)
         self.slider.addTarget(self, action: #selector(self.ended), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    }
+
+    func displayHighlight() {
+        guard let theme = self.item?.data.theme else {
+            return
+        }
+        self.background.backgroundColor = theme.list.itemHighlightedBackgroundColor
+        UIView.animate(withDuration: 0.3, delay: 1.2, options: [.allowUserInteraction], animations: { [weak self] in
+            self?.background.backgroundColor = theme.list.itemBlocksBackgroundColor
+        })
     }
 
     private func label(_ value: Int, item: AyuGramPanelsSliderItem) -> String {

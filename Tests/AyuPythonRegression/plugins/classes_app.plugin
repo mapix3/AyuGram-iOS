@@ -1,0 +1,267 @@
+__id__ = "classes_app"
+__name__ = "App Classes"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from client_utils import get_last_fragment
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class ClientPlugin(BasePlugin):
+    def on_plugin_load(self):
+        for name in ("ayu", "config", "locale", "pieces", "java", "parcel", "sax", "views", "threads", "misc"):
+            try:
+                getattr(self, name)()
+            except Exception:
+                import traceback
+                log("BAD " + name + " " + traceback.format_exc()[-900:])
+
+    def ayu(self):
+        from com.radolyn.ayugram import AyuConfig
+        from hook_utils import get_static_private_field
+        eq("read", (AyuConfig.sendReadMessagePackets, AyuConfig.sendOnlinePackets, AyuConfig.saveDeletedMessages, AyuConfig.isGhostModeActive()), (False, True, True, True))
+        eq("static", get_static_private_field(AyuConfig, "sendReadStoryPackets"), True)
+        AyuConfig.sendReadMessagePackets = True
+        AyuConfig.sendOnlinePackets = True
+        AyuConfig.saveDeletedMessages = False
+        AyuConfig.setGhostMode(False)
+        AyuConfig.setGhostMode(True)
+        AyuConfig.toggleGhostMode()
+
+    def config(self):
+        from org.telegram.messenger import BuildConfig, LiteMode, BotWebViewVibrationEffect, FileRefController, XiaomiUtilities, LruCache, BuildVars
+        from com.exteragram.messenger import BuildConfig as Extera
+        eq("build", (BuildConfig.VERSION_NAME, Extera.VERSION_NAME == BuildVars.BUILD_VERSION_STRING, BuildConfig.DEBUG), ("12.4", True, False))
+        eq("lite", (LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR), LiteMode.isPowerSaverApplied()), (True, False))
+        BotWebViewVibrationEffect.APP_ERROR.vibrate()
+        BotWebViewVibrationEffect.IMPACT_LIGHT.vibrate()
+        eq("ref", (FileRefController.isFileRefError("FILE_REFERENCE_EXPIRED"), FileRefController.isFileRefError("PEER_ID_INVALID")), (True, False))
+        eq("miui", XiaomiUtilities.isMIUI(), False)
+        dropped = []
+
+        class Cache(LruCache):
+            def sizeOf(self, key, value):
+                return len(value)
+
+            def entryRemoved(self, evicted, key, old, new):
+                dropped.append((evicted, key))
+        cache = Cache(6)
+        cache.put("a", "xx")
+        cache.put("b", "yy")
+        cache.get("a")
+        cache.put("c", "zzz")
+        eq("lru", (cache.get("a"), cache.get("b"), cache.get("c"), cache.size(), dropped), ("xx", None, "zzz", 5, [(True, "b")]))
+        from com.exteragram.messenger.plugins.models import SwitchSetting
+        from ui.settings import Switch
+        eq("models", (SwitchSetting is Switch, SwitchSetting(key="a", text="b").type), (True, "switch"))
+        from com.exteragram.messenger.utils import MonetUtils
+        eq("monet", MonetUtils.getColor("a1_500") != 0, True)
+
+    def locale(self):
+        from java.util import Locale
+        from org.telegram.messenger import TranslateController
+        eq("default", (Locale.getDefault().getLanguage(), Locale.getDefault().getCountry()), ("en", "UA"))
+        eq("tag", (Locale.forLanguageTag("zh-Hans-CN").getScript(), Locale.forLanguageTag("pt_BR").getCountry(), Locale("ru", "RU").toString(), Locale("ru").toLanguageTag()), ("Hans", "BR", "ru_RU", "ru"))
+        eq("shown", (Locale("ru").getDisplayLanguage(), Locale("ru").getDisplayLanguage(Locale("ru")), Locale("en", "US").getDisplayName(), Locale.US.getDisplayCountry()), ("ru in en", "ru in ru", "en-US in en", "US in en"))
+        eq("equal", (Locale("en", "US") == Locale.US, Locale.ROOT.getLanguage(), Locale.Builder().setLanguage("de").setRegion("AT").build().toString()), (True, "", "de_AT"))
+        eq("translate", (TranslateController.languageName("ru"), TranslateController.capitalFirst("abc"), TranslateController.languageName("und")), ("ru in en", "Abc", None))
+
+    def pieces(self):
+        from org.telegram.ui.Components import Easings, Rect, StaticLayoutEx, LinkPath, FillLastLinearLayoutManager
+        from org.telegram.ui.ActionBar import ThemeDescription
+        from android.text import TextPaint, Layout, TextUtils
+        eq("ease", (Easings.easeOutQuint.getInterpolation(0.0), Easings.easeOutQuint.getInterpolation(1.0), Easings.easeOutQuint.getInterpolation(0.5) > 0.9), (0.0, 1.0, True))
+        rect = Rect(1, 2, 3, 4)
+        eq("rect", (rect.x, rect.width), (1.0, 3.0))
+        paint = TextPaint(1)
+        paint.setTextSize(48)
+        layout = StaticLayoutEx.createStaticLayout("hello wide world of text", paint, 300, Layout.Alignment.ALIGN_NORMAL, 1.0, 0.0, False, TextUtils.TruncateAt.END, 300, 2)
+        eq("layout", layout.getLineCount(), 2)
+        eq("flags", (ThemeDescription.FLAG_BACKGROUND, ThemeDescription.FLAG_TEXTCOLOR, ThemeDescription.FLAG_AB_TITLECOLOR, ThemeDescription.FLAG_FASTSCROLL), (1, 4, 128, 33554432))
+        path = LinkPath(True)
+        path.addRect(0, 0, 10, 10, None)
+        eq("path", path.isEmpty(), False)
+        FillLastLinearLayoutManager(None, 0, None)
+
+    def java(self):
+        from java.util import ArrayList, NoSuchElementException
+        from java.util.concurrent.atomic import AtomicIntegerArray
+        from java.text import ChoiceFormat, StringCharacterIterator, CompactNumberFormat
+        from java.lang import RuntimeException, Thread
+        values = ArrayList([1, 2, 1, 3])
+        walk = values.listIterator()
+        walk.next()
+        walk.next()
+        walk.next()
+        walk.remove()
+        eq("removed", list(values), [1, 2, 3])
+        walk.add(9)
+        eq("added", (list(values), walk.previous(), walk.hasPrevious()), ([1, 2, 9, 3], 9, True))
+        plain = ArrayList([1, 2, 1, 3]).iterator()
+        source = plain.source
+        plain.next(); plain.next(); plain.next(); plain.remove()
+        eq("iterator", list(source), [1, 2, 3])
+        try:
+            ArrayList().iterator().next()
+        except NoSuchElementException as error:
+            eq("empty", type(error).__name__, "NoSuchElementException")
+        cells = AtomicIntegerArray(3)
+        cells.incrementAndGet(1)
+        cells.addAndGet(2, 5)
+        eq("cells", str(cells), "[0, 1, 5]")
+        eq("choice", [ChoiceFormat("0#none|1#one|1<many").format(item) for item in (0, 1, 7)], ["none", "one", "many"])
+        walker = StringCharacterIterator("ab")
+        eq("chars", (walker.current(), walker.next(), walker.next() == StringCharacterIterator.DONE), ("a", "b", True))
+        eq("compact", [CompactNumberFormat().format(item) for item in (999, 1500, 25000, 3000000)], ["999", "1.5K", "25K", "3M"])
+        try:
+            raise RuntimeException("x")
+        except RuntimeException as error:
+            frames = error.getStackTrace()
+            eq("trace", (len(frames) > 0, frames[0].getMethodName()), (True, "java"))
+        names = [item.getMethodName() for item in Thread.currentThread().getStackTrace()]
+        eq("thread trace", "on_plugin_load" in names, True)
+
+    def parcel(self):
+        from android.os import Parcel, MemoryFile
+        from android.content import UriMatcher
+        from android.net import Uri
+        parcel = Parcel.obtain()
+        parcel.writeInt(5)
+        parcel.writeString("hi")
+        parcel.writeLong(-7000000000)
+        data = parcel.marshall()
+        again = Parcel.obtain()
+        again.unmarshall(data, 0, len(data))
+        again.setDataPosition(0)
+        eq("parcel", (again.readInt(), again.readString(), again.readLong(), again.dataAvail()), (5, "hi", -7000000000, 0))
+        memory = MemoryFile("m", 8)
+        memory.writeBytes(b"abc", 0, 2, 3)
+        out = bytearray(8)
+        memory.readBytes(out, 0, 0, 8)
+        eq("memory", bytes(out), b"\0\0abc\0\0\0")
+        matcher = UriMatcher(UriMatcher.NO_MATCH)
+        matcher.addURI("app", "item/#", 1)
+        matcher.addURI("app", "name/*", 2)
+        eq("matcher", [matcher.match(Uri.parse("content://app/" + item)) for item in ("item/5", "item/x", "name/x")], [1, -1, 2])
+
+    def sax(self):
+        from javax.xml.parsers import SAXParserFactory
+        from org.xml.sax.helpers import DefaultHandler
+        from java.io import ByteArrayInputStream
+        seen = []
+
+        class Handler(dynamic_proxy(DefaultHandler)):
+            def startElement(self, uri, local, name, attributes):
+                seen.append((name, attributes.getValue("id")))
+
+            def characters(self, chars, start, length):
+                seen.append("".join(chars[start:start + length]))
+
+            def endElement(self, uri, local, name):
+                seen.append("/" + name)
+        SAXParserFactory.newInstance().newSAXParser().parse(ByteArrayInputStream(b"<a id='1'><b>text</b></a>"), Handler())
+        eq("sax", seen, [("a", "1"), ("b", None), "text", "/b", "/a"])
+
+    def views(self):
+        from android.widget import LinearLayout, Toolbar, ArrayAdapter
+        from org.telegram.ui.Components import RadialProgressView, RadialProgress, RadialProgress2, CloseProgressDrawable2, MediaActionDrawable, SnowflakesEffect
+        from org.telegram.ui.ActionBar import AlertDialog
+        from org.telegram.ui.Components.Premium import PremiumGradient
+        from android.view import View
+        from android.graphics import RenderNode, Camera, Matrix, Paint, Path, PathDashPathEffect
+        context = get_last_fragment().getParentActivity()
+        box = LinearLayout(context)
+        box.setOrientation(1)
+        bar = Toolbar(context)
+        bar.setTitle("Hello")
+        bar.setSubtitle("World")
+        box.addView(bar)
+        ring = RadialProgressView(context)
+        ring.setNoProgress(False)
+        ring.setProgress(0.4)
+        box.addView(ring)
+
+        class Drawn(View):
+            def __init__(self, context):
+                super().__init__(context)
+                self.one = RadialProgress(self)
+                self.one.setProgressRect(0, 0, 90, 90)
+                self.one.setBackground(None, True, False)
+                self.two = RadialProgress2(self)
+                self.two.setProgressRect(100, 0, 190, 90)
+                self.two.setIcon(MediaActionDrawable.ICON_PLAY, False, False)
+                self.close = CloseProgressDrawable2()
+                self.close.setBounds(200, 0, 260, 60)
+                self.snow = SnowflakesEffect(0)
+
+            def onDraw(self, canvas):
+                self.one.draw(canvas)
+                self.two.draw(canvas)
+                self.close.draw(canvas)
+                self.snow.onDraw(self, canvas)
+                node = RenderNode("n")
+                node.setPosition(0, 0, 40, 40)
+                inner = node.beginRecording()
+                inner.drawRect(0, 0, 40, 40, PremiumGradient.getInstance().getMainGradientPaint())
+                node.endRecording()
+                node.setTranslationX(10)
+                canvas.drawRenderNode(node)
+                paint = Paint(1)
+                paint.setStyle(Paint.Style.STROKE)
+                dot = Path()
+                dot.addCircle(0, 0, 3, Path.Direction.CW)
+                paint.setPathEffect(PathDashPathEffect(dot, 10, 0, PathDashPathEffect.Style.TRANSLATE))
+                canvas.drawLine(0, 95, 200, 95, paint)
+        view = Drawn(context)
+        from org.telegram.ui.Components import LayoutHelper
+        box.addView(view, LayoutHelper.createLinear(100, 60))
+        AlertDialog.Builder(context).setView(box).show()
+        camera = Camera()
+        camera.rotateY(60)
+        matrix = Matrix()
+        camera.getMatrix(matrix)
+        values = [0.0] * 9
+        matrix.getValues(values)
+        eq("camera", round(values[0], 3), 0.5)
+        adapter = ArrayAdapter(context, 0, ["apple", "banana", "avocado"])
+        self.adapter = adapter
+        adapter.getFilter().filter("a")
+
+    def threads(self):
+        from java.util.concurrent import Exchanger, SynchronousQueue, Phaser, TimeUnit
+        from java.lang import Thread
+        queue = SynchronousQueue()
+        exchanger = Exchanger()
+        out = []
+        from java.lang import Runnable
+
+        class Work(dynamic_proxy(Runnable)):
+            def run(self):
+                queue.put("sent")
+                out.append(exchanger.exchange("from worker"))
+        worker = Thread(Work())
+        worker.start()
+        eq("sync", queue.poll(2, TimeUnit.SECONDS), "sent")
+        eq("exchange", exchanger.exchange("from main"), "from worker")
+        worker.join()
+        eq("got", out, ["from main"])
+        eq("no taker", queue.offer("x"), False)
+        phaser = Phaser(1)
+        eq("phaser", (phaser.arriveAndAwaitAdvance(), phaser.getPhase()), (1, 1))
+
+    def misc(self):
+        from android.database.sqlite import SQLiteQueryBuilder
+        eq("query", SQLiteQueryBuilder.buildQueryString(True, "t", ["a", "b"], "a=1", None, None, "b", "5"), "SELECT DISTINCT a, b FROM t WHERE a=1 ORDER BY b LIMIT 5")
+        from org.telegram.messenger import ApplicationLoader
+        from android.app import Application
+
+        class Life(dynamic_proxy(Application.ActivityLifecycleCallbacks)):
+            def onActivityResumed(self, activity):
+                log("resumed " + type(activity).__name__)
+
+            def onActivityPaused(self, activity):
+                log("paused")
+        ApplicationLoader.applicationContext.registerActivityLifecycleCallbacks(Life())

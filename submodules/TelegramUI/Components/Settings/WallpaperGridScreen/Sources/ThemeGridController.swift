@@ -89,12 +89,16 @@ public final class ThemeGridController: ViewController {
             if let strongSelf = self {
                 let previousTheme = strongSelf.presentationData.theme
                 let previousStrings = strongSelf.presentationData.strings
+                let previousWallpaper = strongSelf.presentationData.chatWallpaper
+                let previousCorners = strongSelf.presentationData.chatBubbleCorners
                 
                 strongSelf.presentationData = presentationData
                 strongSelf.presentationDataPromise.set(.single(presentationData))
                 
                 if previousTheme !== presentationData.theme || previousStrings !== presentationData.strings {
                     strongSelf.updateThemeAndStrings()
+                } else if !presentationData.chatBubbleCorners.bubbleMode, strongSelf.isNodeLoaded, previousWallpaper != presentationData.chatWallpaper || previousCorners != presentationData.chatBubbleCorners {
+                    strongSelf.controllerNode.updatePresentationData(presentationData)
                 }
             }
         })
@@ -337,6 +341,7 @@ public final class ThemeGridController: ViewController {
                     actions: [
                         TextAlertAction(type: .defaultDestructiveAction, title: strongSelf.presentationData.strings.Wallpaper_ResetWallpapersConfirmation, action: { [weak self] in
                             if let strongSelf = self {
+                                strongSelf.controllerNode.dropPlainCandidate()
                                 strongSelf.scrollToTop?()
                             
                                 let controller = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: nil))
@@ -375,6 +380,8 @@ public final class ThemeGridController: ViewController {
             if let strongSelf = self {
                 let _ = (strongSelf.navigationController as? NavigationController)?.popViewController(animated: true)
             }
+        }, presentOverlayController: { [weak self] controller in
+            self?.present(controller, in: .window(.root))
         }, openCustomAppearance: self.openCustomAppearance == nil ? nil : { [weak self] in
             guard let self, let controller = self.openCustomAppearance?() else { return }
             (self.navigationController as? NavigationController)?.pushViewController(controller)

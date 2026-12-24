@@ -1,4 +1,5 @@
 import SGSimpleSettings
+import AyuGramEffects
 import SGAPIToken
 import SGAPIWebSettings
 import SGSimpleSettings
@@ -547,6 +548,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
         switch entry.entry {
         case .HeaderEntry:
             return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyHeaderItem(), directionHint: entry.directionHint)
+        case let .PluginRows(_, _, presentationData):
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: AyuGramChatListRowsItem(theme: presentationData.theme), directionHint: entry.directionHint)
         case let .AdditionalCategory(_, id, title, image, appearance, selected, presentationData):
             var header: ChatListSearchItemHeader?
             if case .peerType = mode {
@@ -1277,6 +1280,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                 } : nil), directionHint: entry.directionHint)
             case .HeaderEntry:
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyHeaderItem(), directionHint: entry.directionHint)
+            case let .PluginRows(_, _, presentationData):
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: AyuGramChatListRowsItem(theme: presentationData.theme), directionHint: entry.directionHint)
             case let .TopPeer(_, topPeer):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListTopPeerItem(context: context, nodeInteraction: nodeInteraction, mode: mode, topPeer: topPeer, presentationData: presentationData), directionHint: entry.directionHint)
             case let .AdditionalCategory(index: _, id, title, image, appearance, selected, presentationData):
@@ -1427,7 +1432,7 @@ public func chatListNodeEmptyState(entries: [ChatListNodeEntry], isLoading viewI
                 } else {
                     break loop
                 }
-            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer:
+            case .ArchiveIntro, .EmptyIntro, .SectionHeader, .HeaderEntry, .AdditionalCategory, .TopPeer, .PluginRows:
                 break
             }
         }
@@ -1512,7 +1517,7 @@ public final class ChatListNode: ListViewImpl {
                     return nil
                 case let .PeerId(value):
                     return EnginePeer.Id(value)
-                case .ThreadId, .GroupId, .ContactId, .ArchiveIntro, .EmptyIntro, .SectionHeader, .Notice, .additionalCategory, .TopPeer:
+                case .ThreadId, .GroupId, .ContactId, .ArchiveIntro, .EmptyIntro, .SectionHeader, .Notice, .additionalCategory, .TopPeer, .PluginRows:
                     return nil
                 }
             }
@@ -2531,6 +2536,12 @@ public final class ChatListNode: ListViewImpl {
         }
         |> distinctUntilChanged
         
+        var showsPluginRows = false
+        if case .chatList = mode, location == .chatList(groupId: .root), chatListFilter == nil, !isSideList, !previewing {
+            showsPluginRows = true
+        }
+        let contactsAndPluginRows = combineLatest(contacts, showsPluginRows ? AyuGramListRows.shared.revision(account: context.account.id.int64) : .single(0))
+        
         let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
             hideArchivedFolderByDefault,
             displayArchiveIntro,
@@ -2538,12 +2549,13 @@ public final class ChatListNode: ListViewImpl {
             savedMessagesPeer,
             chatListViewUpdate,
             self.statePromise.get(),
-            contacts,
+            contactsAndPluginRows,
             chatListFilters,
             accountIsPremium
         )
-        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in
+        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contactsAndPluginRows, chatListFilters, accountIsPremiumAndPeer: ChatListNodeAccountPeerState) -> Signal<ChatListNodeListViewTransition, NoError> in
             let (update, filter) = updateAndFilter
+            let (contacts, pluginRows) = contactsAndPluginRows
             let accountIsPremium = accountIsPremiumAndPeer.isPremium
             
             let previousHideArchivedFolderByDefaultValue = previousHideArchivedFolderByDefault.swap(hideArchivedFolderByDefault)
@@ -2554,6 +2566,9 @@ public final class ChatListNode: ListViewImpl {
             if isSideList, case .savedMessagesChats = location, let parentPeer = accountIsPremiumAndPeer.parentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: rawEntries, parentPeer: parentPeer) {
                 rawEntries.append(allThreadsEntry)
                 rawEntries.sort()
+            }
+            if !update.list.hasLater && !state.editing {
+                ayuInsertPluginRows(&rawEntries, revision: pluginRows, presentationData: state.presentationData)
             }
             var isEmpty = true
             var entries = rawEntries.filter { entry in
@@ -3796,7 +3811,7 @@ public final class ChatListNode: ListViewImpl {
                     if case .chatList = strongSelf.mode, !strongSelf.isSideList {
                         let entryCount = transition.chatListView.filteredEntries.count
                         if entryCount >= 1 {
-                            for i in 0 ..< 3 {
+                            topRows: for i in 0 ..< 3 {
                                 if entryCount - 1 - i < 0 {
                                     continue
                                 }
@@ -3808,6 +3823,8 @@ public final class ChatListNode: ListViewImpl {
                                     }
                                 case .GroupReferenceEntry:
                                     break
+                                case .PluginRows:
+                                    break topRows
                                 default:
                                     continue
                                 }

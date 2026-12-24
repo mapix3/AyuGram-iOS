@@ -1,0 +1,35 @@
+__id__ = "st"
+__name__ = "Settings"
+from base_plugin import BasePlugin
+from ui.settings import *
+from ui.settings import Custom, SimpleSettingFactory
+from android_utils import log
+from org.telegram.ui.Components import UItem
+from android.widget import TextView
+from org.telegram.messenger import R
+
+class T(BasePlugin):
+    def on_plugin_load(self):
+        self.n = 0
+    def create_settings(self):
+        view = TextView(None)
+        view.setText("inline")
+        view.setOnClickListener(lambda v: v.setText("tapped"))
+        return [
+            Header("H"),
+            Text("Old", "msg_info", True, False, lambda v: log("old click")),
+            Text("New", "sub text", icon="msg_edit", on_click=lambda: log("no arg click"), on_long_click=lambda v: log("held")),
+            Text("Page", icon="msg_settings", create_sub_fragment=self.sub),
+            Custom(view=view),
+            Custom(item=UItem.asButton(1, R.drawable.msg_add, "Row", "7"), on_click=lambda v: log("row")),
+            Custom(factory=SimpleSettingFactory(lambda ctx: TextView(ctx), lambda v, item: v.setText("made " + str(item.args)), is_clickable=True), factory_args=("a", 2)),
+            EditText("e", "Hint", mask="[0-9]*"),
+            Switch("s", "Sw", False, on_change=self.changed),
+            Divider()
+        ]
+    def sub(self):
+        self.n += 1
+        return [Switch("deep", "Deep", True, on_change=lambda v: log("deep " + str(v) + " built " + str(self.n)))]
+    def changed(self, v):
+        log("changed " + str(v) + " " + str(self.get_setting("s")))
+        self.set_setting("e", "42", reload_settings=True)

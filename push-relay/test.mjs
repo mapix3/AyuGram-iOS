@@ -1824,6 +1824,18 @@ async function testMarket() {
   assert.equal(scanPlugin(await unpack('// @name X\nvar _0x3fa2=["a"];eval(_0x3fa2[0]);\n')).verdict, 'danger', 'Obfuscated eval is dangerous');
   assert.equal(scanPlugin(await unpack('// @name Wallet\nwg.system.clipboardSet("UQBvW8Z5huBkMJYdnfAEM5JqTNkuWX3diqYENkWsIL0XggGG");\n')).verdict, 'danger', 'A wallet in the clipboard is a swap');
   assert.equal(scanPlugin(await unpack('// @name Comment\n// eval( is fine inside a comment\nwg.ui.toast("hi");\n')).findings.some((item) => item.code === 'dynamic_code'), false, 'Comments are ignored');
+  const forged = scanPlugin(await unpack('__id__ = "gifter"\n__name__ = "Gifter"\nfrom org.telegram.tgnet import TLRPC\naction = TLRPC.TL_messageActionStarGiftUnique()\n', 'gifter.plugin'));
+  assert.ok(forged.verdict === 'danger' && forged.findings.some((item) => item.code === 'forged_value' && item.line === 4), 'A plugin that builds gifts itself is a forgery');
+  for (const line of ['jclass("org.telegram.tgnet.tl.TL_stars$TL_starGiftUnique")()', 'TLRPC.TL_updateStarsBalance()', 'TL_stars.TL_payments_starsStatus()', 'TLRPC.TL_messageActionPaymentSentMe()', 'TLRPC.TL_emojiStatusCollectible()']) {
+    assert.ok(scanPlugin(await unpack('x = ' + line + '\n', 'x.plugin')).findings.some((item) => item.code === 'forged_value'), line);
+  }
+  for (const line of ['TL_stars.TL_payments_getStarGifts()', 'TL_stars.TL_payments_getStarsStatus()', 'TL_stars.TL_inputSavedStarGiftUser()', 'isinstance(x, TLRPC.TL_messageActionStarGift)', 'TLRPC.TL_messageMediaPhoto()', 'TL_stars.TL_starsAmount()']) {
+    assert.ok(!scanPlugin(await unpack('x = ' + line + '\n', 'x.plugin')).findings.some((item) => item.code === 'forged_value'), line);
+  }
+  for (const title of ['Fake gifts', 'Фейковые подарки', 'Визуальный баланс звёзд', 'Fake TON balance']) {
+    assert.equal(scanPlugin(await unpack('// @name ' + title + '\nwg.ui.toast("hi");\n')).verdict, 'danger', title);
+  }
+  assert.equal(scanPlugin(await unpack('// @name Gift prices\n// @description Shows the price of a gift\nwg.ui.toast("hi");\n')).findings.some((item) => item.code.startsWith('fake_money')), false, 'An honest gift plugin is not a fake');
   assert.equal(compareVersions('1.10', '1.9'), 1);
   assert.equal(compareVersions('2.0', '2.0.0'), 0);
   const zipOf = async (entries) => {
@@ -1849,6 +1861,19 @@ async function testMarket() {
   assert.equal(zipped.info.version, '2.1');
   assert.equal(zipped.files[0].text, 'wg.ui.toast("zip");\n', 'Deflated entries are inflated');
   assert.equal((await unpackPlugin(await zipOf([['../evil.js', 'x', false]]), 'a.zip')).error, 'bad_path', 'Zip slip is refused');
+  const honest = 'import requests\nfrom base_plugin import BasePlugin\n\nclass Demo(BasePlugin):\n    def on_plugin_load(self):\n        self.half = 7 // 2  # eval(don\'t)\n';
+  const python = await unpackPlugin(enc.encode('__id__ = "py_demo"\n__name__ = "Py Demo"\n__version__ = \'1.2.3\'\n__description__ = """Two\nlines"""\n' + honest), 'whatever.plugin');
+  assert.deepEqual([python.info.id, python.info.name, python.info.version, python.info.description], ['py_demo', 'Py Demo', '1.2.3', 'Two\nlines'], 'Python metadata is read');
+  assert.deepEqual(python.info.permissions, ['network.client'], 'Python permissions come from real calls');
+  assert.equal(scanPlugin(python).verdict, 'clean', JSON.stringify(scanPlugin(python).findings));
+  const elyx = await unpackPlugin(await zipOf([['refmap.yml', 'metainfo: Demo/meta.yml\nmain: Demo/src/main.py\n', false], ['Demo/meta.yml', 'id: demo_elyx\nname: "Elyx Demo"\nversion: 2.0.1\ndescription: "{description}"\n', false], ['Demo/src/main.py', honest, true], ['Demo/src/tools.py', 'import marshal\nexec(marshal.loads(b""))\n', true], ['Demo/src/hidden.pyc', 'x', false]]), 'demo.eaf');
+  assert.deepEqual([elyx.error, elyx.info && elyx.info.id, elyx.info && elyx.info.name, elyx.info && elyx.info.version, elyx.info && elyx.info.description], [undefined, 'demo_elyx', 'Elyx Demo', '2.0.1', ''], 'Elyx archives are unpacked');
+  assert.equal(elyx.files[0].name, 'Demo/src/main.py', 'The main module goes first');
+  const elyxScan = scanPlugin(elyx);
+  assert.equal(elyxScan.verdict, 'danger', 'Hidden code in a side module is found');
+  assert.ok(['dynamic_code', 'compiled_code'].every((code) => elyxScan.findings.some((item) => item.code === code)), JSON.stringify(elyxScan.findings));
+  const forgedArchive = await unpackPlugin(await zipOf([['refmap.json', JSON.stringify({ main: 'A/main.py' }, null, 2), false], ['A/main.py', honest, false], ['A/gift.py', 'from org.telegram.tgnet import TLRPC\nx = TLRPC.TL_messageActionStarGift()\n', false]]), 'a.elyx');
+  assert.ok(scanPlugin(forgedArchive).findings.some((item) => item.code === 'forged_value'), 'A forged gift in a side module is found');
 
   const statsObject = new Stats({ storage: memory() });
   const STATS = { idFromName(name) { return name; }, get() { return { fetch: (url, init) => statsObject.fetch(new Request(url, init)) }; } };

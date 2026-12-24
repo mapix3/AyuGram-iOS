@@ -15,11 +15,22 @@ const API_PERMISSION = [
   [/\bwg\s*\.\s*notifications\s*\.\s*show\b/, 'notifications'],
 ];
 
+const PYTHON_PERMISSION = [
+  [/^\s*(?:import|from)\s+(?:requests|urllib3?|http|aiohttp|httpx|websockets?|socket|ftplib|smtplib)\b|\bHttpURLConnection\b|\bokhttp3\b|\bnew_call\s*\(/m, 'network.client'],
+  [/\b(?:on_update_hook|on_updates_hook|pre_request_hook|post_request_hook|MessageObject|MessagesController|MessagesStorage|didReceive\w*Message|TL_updateNew\w*Message|get_messages?_controller)\b/, 'messages.read'],
+  [/\b(?:on_send_message_hook|add_on_send_message_hook)\b/, 'messages.intercept'],
+  [/\bsend_(?:text|photo|document|video|audio|voice|message|request)\s*\(|\bsendMessage\s*\(|\bTL_messages_send\w*/, 'messages.send'],
+  [/\b(?:get_user_config|UserConfig|getCurrentUser)\b/, 'account.basic'],
+  [/\b(?:BulletinHelper|AlertDialogBuilder|add_menu_item|MenuItemData|create_settings)\b/, 'ui.inject'],
+];
+
 const EXFIL_HOSTS = /(?:api\.telegram\.org\/bot|webhook\.site|requestbin|pipedream\.net|discord(?:app)?\.com\/api\/webhooks|ngrok(?:-free)?\.(?:io|app|dev)|trycloudflare\.com|hookdeck\.com|beeceptor\.com|interact\.sh|oast\.(?:fun|me|pro|site|live|online)|burpcollaborator\.net|pastebin\.com\/api|transfer\.sh|file\.io|ipinfo\.io|ip-api\.com|ipify\.org|canarytokens|requestcatcher\.com|mockbin|serveo\.net|localtunnel\.me|loca\.lt)/i;
 const LOGIN_WORDS = /(?:(?:login|auth|confirmation|verification|sms|one[- ]?time)\s*code|код\s+(?:входа|подтверждения|авторизации)|auth_?key|session\s*string|string\s*session|tdata|two[- ]?step|2fa|cloud\s*password|облачн\w*\s+парол|passcode|seed\s*phrase|mnemonic|сид[- ]?фраз|private\s*key|приватн\w*\s+ключ)/i;
 const WALLET = /(?:\b(?:UQ|EQ)[A-Za-z0-9_-]{46}\b|\bbc1[a-z0-9]{25,60}\b|\b0x[a-fA-F0-9]{40}\b|\bT[1-9A-HJ-NP-Za-km-z]{33}\b|\b[13][1-9A-HJ-NP-Za-km-z]{25,34}\b)/;
 const INVITE = /(?:t(?:elegram)?\.me\/(?:\+|joinchat\/)|tg:\/\/join\b|tg:\/\/addstickers|tg:\/\/resolve\?[^'"`]*start=)/i;
 const PAYMENT = /(?:ton:\/\/transfer|tonkeeper\.com\/transfer|app\.tonkeeper|bitcoin:|ethereum:|tg:\/\/invoice|t\.me\/\$|t\.me\/invoice|wallet\.tg|t\.me\/wallet|t\.me\/send\?start=|t\.me\/CryptoBot\?start=)/i;
+const FORGED_VALUE = /\bTL_(?!input|payments_(?!star|payment|saved|check|unique)|messages_|account_|stories_|channels_|premium_|phone_|stats_)\w*(?:stargift|uniquegift|themegift|giftstars|giftton|giftpremium|giftcode|prizestars|giveaway|starsbalance|starsstatus|starsrevenue|starstransaction|starssubscription|payment(?:sent|receipt|form|result|refunded)|paidmedia|paidmessages|collectible|boost)\w*['"`)\]]*\s*\(/i;
+const FAKE_MONEY = /(?:\bfake|\bprank|\bvisual|фейк|фальшив|пранк|визуальн|нарисова)[^\n]{0,32}?(?:\bgifts?\b|\bstars\b|\bton\b|\bbalance|\bnft|\bpremium|\breceipt|\bpayment|подар|зв[её]зд|баланс|нфт|премиум|\bчек|оплат|перевод)/i;
 const SENSITIVE_PROMPT = /(?:code|код|password|пароль|парол|phone|телефон|номер|passcode|seed|mnemonic|ключ|key)/i;
 
 function lineOf(text, index) {
@@ -87,6 +98,75 @@ function stripComments(text) {
   return out;
 }
 
+function stripPythonComments(text) {
+  let out = '';
+  let i = 0;
+  let quote = '';
+  while (i < text.length) {
+    const c = text[i];
+    if (quote) {
+      if (c === '\\') {
+        out += text.slice(i, i + 2);
+        i += 2;
+      } else if (text.startsWith(quote, i)) {
+        out += quote;
+        i += quote.length;
+        quote = '';
+      } else {
+        out += c;
+        i += 1;
+        if (c === '\n' && quote.length === 1) {
+          quote = '';
+        }
+      }
+      continue;
+    }
+    if (c === '#') {
+      while (i < text.length && text[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+      out += quote;
+      i += quote.length;
+      continue;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
+}
+
+function isPython(file) {
+  if (/\.pyw?$/i.test(file.name)) {
+    return true;
+  }
+  return file.main && !/\bwg\s*\.\s*\w+/.test(file.text) && /^(?:from\s+[\w.]+\s+import\b|import\s+[\w.]+|class\s+\w+.*:|def\s+\w+\s*\(|__(?:id|name|version|author|description)__\s*=)/m.test(file.text);
+}
+
+function pythonFields(source) {
+  const fields = {};
+  for (const match of String(source || '').matchAll(/^__(id|name|version|description|author)__\s*=\s*[rRuU]?("""|\'\'\'|"|\')([\s\S]*?)\2/gm)) {
+    fields[match[1]] = fields[match[1]] || match[3].replace(/\\n/g, '\n').trim();
+  }
+  return fields;
+}
+
+function yamlFields(source) {
+  const fields = {};
+  for (const match of String(source || '').matchAll(/^\s*["']?([A-Za-z_]+)["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n#{[]+?))\s*,?\s*(?:#.*)?$/gm)) {
+    const key = match[1].toLowerCase();
+    const value = (match[2] || match[3] || match[4] || '').trim();
+    if (value && fields[key] === undefined) {
+      fields[key] = value;
+    }
+  }
+  return fields;
+}
+
 export function parseHeader(source) {
   const fields = {};
   for (const raw of String(source || '').split(/\r?\n/).slice(0, 60)) {
@@ -122,10 +202,14 @@ export function slugify(value) {
 
 export function pluginInfo(files, manifest, fallbackName) {
   const main = files.find((file) => file.main) || files[0];
-  const fields = parseHeader(main ? main.text : '');
+  const python = Boolean(main) && isPython(main);
+  const fields = python ? pythonFields(main.text) : parseHeader(main ? main.text : '');
   const name = String((manifest && typeof manifest.name === 'string' && manifest.name) || fields.name || fallbackName || '').trim().slice(0, 60);
   const rawId = (manifest && typeof manifest.id === 'string' && manifest.id) || fields.id || name;
-  const permissions = splitList(manifest && manifest.permissions !== undefined ? manifest.permissions : fields.permissions).filter((item) => PLUGIN_PERMISSIONS.includes(item));
+  const scripts = python ? files.filter(isPython).map((file) => stripPythonComments(file.text)) : [];
+  const permissions = python
+    ? PYTHON_PERMISSION.filter(([pattern]) => scripts.some((text) => pattern.test(text))).map((item) => item[1])
+    : splitList(manifest && manifest.permissions !== undefined ? manifest.permissions : fields.permissions).filter((item) => PLUGIN_PERMISSIONS.includes(item));
   const domains = splitList(manifest && manifest.domains !== undefined ? manifest.domains : fields.domains).filter((item) => item.includes('.')).map((item) => item.toLowerCase().slice(0, 120)).slice(0, 40);
   return {
     id: slugify(rawId),
@@ -280,8 +364,24 @@ export async function unpackPlugin(bytes, fileName) {
     return tops.size === 1 && entries.every((entry) => entry.name.includes('/')) ? [...tops][0] + '/' : '';
   })();
   const relative = entries.map((entry) => ({ name: entry.name.slice(prefix.length), bytes: entry.bytes }));
+  const decoder = new TextDecoder();
   let manifest = {};
+  let pythonMain = '';
   const manifestEntry = relative.find((entry) => entry.name === 'plugin.json');
+  if (!manifestEntry) {
+    const sources = relative.filter((entry) => /\.pyc?$/i.test(entry.name));
+    const refmap = relative.find((entry) => /^refmap\.(?:ya?ml|json)$/i.test(entry.name));
+    const references = refmap ? yamlFields(decoder.decode(refmap.bytes)) : {};
+    const known = (path) => sources.find((entry) => entry.name === String(path || '').replace(/^\.?\//, ''));
+    const main = known(references.main) || known('main.py') || sources.find((entry) => /(?:^|\/)main\.pyc?$/i.test(entry.name));
+    if (main) {
+      pythonMain = main.name;
+      const folder = pythonMain.split('/')[0];
+      const meta = relative.find((entry) => entry.name === String(references.metainfo || '').replace(/^\.?\//, '')) || relative.find((entry) => /^(?:[^/]+\/)?(?:meta|metainfo)\.(?:ya?ml|json)$/i.test(entry.name));
+      const fields = meta ? yamlFields(decoder.decode(meta.bytes)) : {};
+      manifest = { id: fields.id || fields.plugin_id || '', name: fields.name || (pythonMain.includes('/') ? folder : ''), version: fields.version || '', description: /^\{\w+\}$/.test(fields.description || '') ? '' : fields.description || '' };
+    }
+  }
   if (manifestEntry) {
     try {
       const parsed = JSON.parse(new TextDecoder().decode(manifestEntry.bytes));
@@ -294,14 +394,17 @@ export async function unpackPlugin(bytes, fileName) {
   if (entry.includes('..')) {
     return { error: 'bad_path' };
   }
-  const decoder = new TextDecoder();
   const files = [];
   const extras = [];
   for (const item of relative) {
-    if (/\.(m?js|json|txt|html?|css)$/i.test(item.name)) {
-      files.push({ name: item.name, text: decoder.decode(item.bytes), main: item.name === entry });
+    const main = item.name === (pythonMain || entry);
+    if (/\.(m?js|json|txt|html?|css|pyw?|ya?ml|xml|md)$/i.test(item.name)) {
+      files.push({ name: item.name, text: decoder.decode(item.bytes), main });
     } else {
       extras.push({ name: item.name, size: item.bytes.length });
+      if (main) {
+        files.push({ name: item.name, text: '', main });
+      }
     }
   }
   if (!files.some((file) => file.main)) {
@@ -335,25 +438,41 @@ export function scanPlugin(unpacked) {
   };
   const used = new Set();
   const flags = {};
-  const scripts = unpacked.files.filter((file) => /\.m?js$/i.test(file.name) || file.main);
+  const scripts = unpacked.files.filter((file) => /\.(?:m?js|pyw?)$/i.test(file.name) || file.main);
   for (const file of unpacked.files) {
     if (!/\.m?js$/i.test(file.name) && !file.main && /\.(html?)$/i.test(file.name) && /<script/i.test(file.text)) {
       add('warn', 'html_script', 'В пакете есть HTML со скриптами', file, file.text.search(/<script/i));
     }
   }
   for (const file of scripts) {
-    const code = stripComments(file.text);
+    const python = isPython(file);
+    const code = python ? stripPythonComments(file.text) : stripComments(file.text);
     const at = (pattern) => {
       const match = pattern.exec(code);
       return match ? match.index : -1;
     };
     const has = (pattern) => at(pattern) >= 0;
-    for (const [pattern, permission] of API_PERMISSION) {
+    for (const [pattern, permission] of python ? PYTHON_PERMISSION : API_PERMISSION) {
       if (has(pattern)) {
         used.add(permission);
       }
     }
     let index;
+    if (python) {
+      if ((index = at(/\b_ayu(?:_\w+)?\b/)) >= 0) {
+        add('danger', 'native_bridge', 'Лезет во внутренности AyuGram в обход API плагинов', file, index);
+      }
+      if ((index = at(/(?<![.\w])exec\s*\(|\bmarshal\s*\.\s*loads?\b|\bpickle\s*\.\s*loads?\b/)) >= 0) {
+        add('danger', 'dynamic_code', 'Выполняет код, которого нет в исходнике (exec, marshal, pickle)', file, index);
+      }
+      if ((index = at(/(?<![.\w])__import__\s*\(|\bimportlib\b|\bgetattr\s*\(\s*__builtins__/)) >= 0) {
+        add('warn', 'dynamic_import', 'Подгружает модули по имени на ходу', file, index);
+      }
+      if ((index = at(/\bb(?:64|32|85|16)decode\s*\(|\bunhexlify\s*\(|\bbytes\s*\.\s*fromhex\s*\(/)) >= 0) {
+        flags.decode = true;
+        add('warn', 'decode', 'Раскодирует спрятанные данные во время работы', file, index);
+      }
+    }
     if ((index = at(/\b__ayu\b/)) >= 0) {
       add('danger', 'native_bridge', 'Лезет во внутренний мост __ayu в обход wg', file, index);
     }
@@ -387,6 +506,12 @@ export function scanPlugin(unpacked) {
     }
     if (code.split('\n').some((line) => line.length > 3000)) {
       add('warn', 'minified', 'Код сжат в очень длинные строки, его тяжело проверить', file, 0);
+    }
+    if ((index = at(FORGED_VALUE)) >= 0) {
+      add('danger', 'forged_value', 'Сам собирает подарок, платёж или баланс Telegram: это подделка, AyuGram такой плагин не запустит', file, index);
+    }
+    if ((index = at(FAKE_MONEY)) >= 0) {
+      add('warn', 'fake_money', 'Говорит о фейковых подарках, звёздах, балансе или чеках: проверь, что это не обман', file, index);
     }
     if ((index = at(/\b777000\b|\b42777\b/)) >= 0) {
       flags.service = true;
@@ -447,6 +572,9 @@ export function scanPlugin(unpacked) {
       }
     }
   }
+  if (FAKE_MONEY.test(info.name + '\n' + info.description)) {
+    add('danger', 'fake_money_title', 'Обещает фейковые подарки, звёзды, баланс или чеки: таким плагинам в AyuGram не место', null);
+  }
   if (flags.login !== undefined) {
     const risky = permissions.has('network.client') || permissions.has('messages.send') || flags.clipboard !== undefined;
     add(risky ? 'danger' : 'warn', 'credentials', risky ? 'Упоминает коды входа, пароли или ключи и при этом может отправлять данные наружу' : 'Упоминает коды входа, пароли или ключи', flags.loginFile, flags.login);
@@ -478,6 +606,10 @@ export function scanPlugin(unpacked) {
     if (!used.has(permission)) {
       add('info', 'unused_permission', 'Просит ' + permission + ', но не использует', null);
     }
+  }
+  const compiled = (unpacked.extras || []).filter((item) => /\.(?:pyc|pyo|so|dylib|dex|jar|apk)$/i.test(item.name));
+  if (compiled.length) {
+    add('warn', 'compiled_code', 'Внутри скомпилированный код без исходника, его нельзя проверить: ' + compiled.map((item) => item.name).slice(0, 5).join(', '), null);
   }
   if (unpacked.extras && unpacked.extras.length) {
     add('info', 'binary_files', 'В пакете есть не-текстовые файлы: ' + unpacked.extras.map((item) => item.name).slice(0, 5).join(', '), null);
@@ -520,7 +652,7 @@ export async function aiReview(env, unpacked) {
     budget -= text.length;
     parts.push('=== ' + file.name + ' ===\n' + text);
   }
-  const system = 'You are a security reviewer for plugins of a Telegram client. Plugins run in a JavaScript sandbox and use the wg API: wg.messages.send/getList, wg.events.on("message.*"), wg.intercept, wg.net.fetch (only to declared domains), wg.ui.prompt, wg.system.clipboardGet/Set, wg.system.openURL, wg.kv storage. Decide whether the plugin is malicious: stealing login codes, passwords, sessions or messages, sending data to third parties without clear purpose, phishing prompts, spam or mass messaging, wallet address swapping, hidden or obfuscated payloads, joining channels or starting bots without consent. Benign plugins that clearly do what their name says are safe. Answer only JSON: {"verdict":"safe"|"suspicious"|"malicious","confidence":0..1,"summary":"one short sentence in Russian"}.';
+  const system = 'You are a security reviewer for plugins of a Telegram client. Plugins are either exteraGram plugins in Python (BasePlugin, TLRPC, hooks) or run in a JavaScript sandbox and use the wg API: wg.messages.send/getList, wg.events.on("message.*"), wg.intercept, wg.net.fetch (only to declared domains), wg.ui.prompt, wg.system.clipboardGet/Set, wg.system.openURL, wg.kv storage. Decide whether the plugin is malicious: stealing login codes, passwords, sessions or messages, sending data to third parties without clear purpose, phishing prompts, spam or mass messaging, wallet address swapping, hidden or obfuscated payloads, joining channels or starting bots without consent. Faking money is malicious too, even as a visual prank: gifts, Stars or TON balances, payments, receipts, collectibles, Premium, badges or messages that Telegram never sent. Benign plugins that clearly do what their name says are safe. Answer only JSON: {"verdict":"safe"|"suspicious"|"malicious","confidence":0..1,"summary":"one short sentence in Russian"}.';
   const prompt = 'Plugin name: ' + unpacked.info.name + '\nDeclared permissions: ' + unpacked.info.permissions.join(', ') + '\nDeclared domains: ' + unpacked.info.domains.join(', ') + '\n\n' + parts.join('\n\n');
   const model = env.GEMINI_MODEL || 'gemini-flash-latest';
   try {

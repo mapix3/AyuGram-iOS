@@ -1,0 +1,126 @@
+__id__ = "common"
+__name__ = "Common"
+import time
+from base_plugin import BasePlugin
+from android_utils import log
+from java.util import ArrayList
+from org.telegram.messenger import AndroidUtilities, ApplicationLoader, BillingController, ChatObject, DialogObject, Emoji, LocaleController, MediaDataController, MessageObject, MessagesController, R, SharedConfig, UserObject, Utilities
+from org.telegram.tgnet import TLRPC
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+def chat(identifier):
+    return MessagesController.getInstance(0).getChat(identifier)
+
+
+def text(value, identifier=10, dialog=555, out=True, age=60, **extra):
+    message = TLRPC.TL_message()
+    message.id = identifier
+    message.message = value
+    message.out = out
+    message.date = int(time.time()) - age
+    message.peer_id = TLRPC.TL_peerUser() if dialog > 0 else TLRPC.TL_peerChannel()
+    if dialog > 0:
+        message.peer_id.user_id = dialog
+    else:
+        message.peer_id.channel_id = -dialog
+    message.from_id = TLRPC.TL_peerUser()
+    message.from_id.user_id = 1001 if out else 555
+    for name, item in extra.items():
+        setattr(message, name, item)
+    return MessageObject(0, message, False, False)
+
+
+def file(mime, *attributes):
+    media = TLRPC.TL_messageMediaDocument()
+    media.document = TLRPC.TL_document()
+    media.document.id = 5
+    media.document.mime_type = mime
+    media.document.attributes = ArrayList(list(attributes))
+    return media
+
+
+class CommonPlugin(BasePlugin):
+    def rights(self):
+        news, own, group, muted, admin = (chat(item) for item in (900, 901, 902, 903, 904))
+        eq("news", (ChatObject.canWriteToChat(news), ChatObject.canSendMessages(news), ChatObject.canPost(news), ChatObject.hasAdminRights(news), ChatObject.isChannelAndNotMegaGroup(news)), (False, False, False, False, True))
+        eq("own", (ChatObject.canWriteToChat(own), ChatObject.canPost(own), ChatObject.canAddAdmins(own), ChatObject.canUserDoAdminAction(own, ChatObject.ACTION_DELETE_MESSAGES)), (True, True, True, True))
+        eq("group", (ChatObject.canSendMessages(group), ChatObject.canSendPhoto(group), ChatObject.canSendVideo(group), ChatObject.canPinMessages(group), ChatObject.canChangeChatInfo(group)), (True, False, True, False, False))
+        eq("muted", (ChatObject.canSendMessages(muted), ChatObject.canSendAnyMedia(muted), ChatObject.isActionBanned(muted, ChatObject.ACTION_SEND), ChatObject.isActionBannedByDefault(muted, ChatObject.ACTION_SEND)), (False, True, True, False))
+        eq("admin", (ChatObject.hasAdminRights(admin), ChatObject.canBlockUsers(admin), ChatObject.canSendPhoto(admin), ChatObject.canUserDoAdminAction(admin, ChatObject.ACTION_DELETE_MESSAGES), ChatObject.canPinMessages(admin)), (True, False, True, True, True))
+        eq("missing chat", (ChatObject.canSendMessages(None), ChatObject.getBannedRight(None, 6)), (True, False))
+        eq("colors", (UserObject.getColorId(MessagesController.getInstance(0).getUser(555)), ChatObject.getColorId(news)), (2, 4))
+        eq("names", (UserObject.hasPublicUsername(MessagesController.getInstance(0).getUser(555), "u555"), ChatObject.isPublic(news), ChatObject.isPublic(group)), (True, True, False))
+
+    def messages(self):
+        fresh, old, foreign = text("hello"), text("hello", age=400000), text("hello", out=False)
+        eq("edit", [item.canEditMessage(None) for item in (fresh, old, foreign)], [True, False, False])
+        eq("edit saved", text("note", dialog=1001, age=9000000).canEditMessage(None), True)
+        eq("edit post", (text("post", dialog=-901, out=False).canEditMessage(chat(901)), text("post", dialog=-900, out=False).canEditMessage(chat(900))), (True, False))
+        eq("edit static", MessageObject.canEditMessage(0, fresh.messageOwner, None, False), True)
+        eq("delete", (fresh.canDeleteMessage(False, None), text("a", dialog=-902, out=False).canDeleteMessage(False, chat(902)), text("a", dialog=-904, out=False).canDeleteMessage(False, chat(904)), text("a", dialog=-902).canDeleteMessage(False, chat(902))), (True, False, True, True))
+        audio = TLRPC.TL_documentAttributeAudio()
+        audio.voice = True
+        song = TLRPC.TL_documentAttributeAudio()
+        song.title = "Song"
+        name = TLRPC.TL_documentAttributeFilename()
+        name.file_name = "report.final.pdf"
+        voice, music, paper = text("", media=file("audio/ogg", audio)), text("", media=file("audio/mpeg", song)), text("", media=file("application/pdf", name))
+        eq("kinds", [MediaDataController.getMediaType(item.messageOwner) for item in (voice, music, paper, fresh)], [2, 4, 1, -1])
+        eq("static kinds", (MessageObject.isVoiceMessage(voice.messageOwner), MessageObject.isMusicMessage(music.messageOwner), MessageObject.isVoiceMessage(paper.messageOwner)), (True, True, False))
+        eq("extension", (paper.getExtension(), paper.getDocumentName()), ("PDF", "report.final.pdf"))
+        eq("channel", (text("a", dialog=-901).isFromChannel(), text("a", dialog=-902).isFromChannel(), fresh.isFromChannel()), (True, False, False))
+        eq("links", (MessageObject.containsUrls("see t.me/durov"), MessageObject.containsUrls("no links here"), MessageObject.containsUrls("@durov")), (True, False, True))
+        reply = TLRPC.TL_messageReplyHeader()
+        reply.forum_topic = True
+        reply.reply_to_msg_id = 77
+        eq("topic", (MessageObject.getTopicId(0, text("a", reply_to=reply).messageOwner, True), MessageObject.getTopicId(0, fresh.messageOwner, True), MessageObject.getTopicId(0, fresh.messageOwner, False)), (77, 1, 0))
+        now = time.localtime(fresh.messageOwner.date)
+        eq("day", (fresh.monthKey, fresh.dateKeyInt), ("%d_%02d" % (now.tm_year, now.tm_mon - 1), now.tm_year + 1000 * (now.tm_mon - 1) + 100000 * now.tm_yday))
+        fresh.generateLayout(None)
+        eq("layout", (fresh.linesCount, len(fresh.textLayoutBlocks)), (1, 1))
+
+    def words(self):
+        eq("plurals", [LocaleController.formatPluralString("Members", item) for item in (1, 2, 5, 11, 21, 104)], ["1 участник", "2 участника", "5 участников", "11 участников", "21 участник", "104 участника"])
+        eq("strings", (LocaleController.getString("Cancel", R.string.Cancel), LocaleController.getString(R.string.Delete), LocaleController.getString("NoSuchKey", 0)), ("Отмена", "Удалить", "NoSuchKey"))
+        eq("comma", LocaleController.formatPluralStringComma("Subscribers", 12345), "12 345 подписчиков")
+        eq("short", [LocaleController.formatShortNumber(item, None) for item in (999, 1000, 1500, 25049, 1234567)], ["999", "1K", "1.5K", "25K", "1.2M"])
+        eq("money", (LocaleController.getInstance().formatCurrencyString(12345, "USD"), LocaleController.getInstance().formatCurrencyString(12345, "RUB"), LocaleController.getInstance().formatCurrencyString(500, "JPY"), LocaleController.getCurrencyExpDivider("KWD"), LocaleController.getInstance().formatCurrencyDecimalString(12345, "EUR", True)), ("$123.45", "123,45 ₽", "¥500", 1000, "123.45 EUR"))
+        eq("calls", [LocaleController.formatCallDuration(item) for item in (45, 125, 3700)], ["45 секунд", "2 минуты", "1 час, 1 минута"])
+        eq("ttl", [LocaleController.formatTTLString(item) for item in (30, 60, 3600, 86400, 604800)], ["30 секунд", "1 минута", "1 час", "1 день", "1 неделя"])
+        eq("translit", (LocaleController.getTranslitString("Щука и Ёж"), LocaleController.getLocaleAlias("iw")), ("Shchuka i Yozh", "he"))
+        moment = int(time.time()) - 5
+        day = time.localtime(moment)
+        eq("clock", LocaleController.getInstance().getFormatterDay().format(moment * 1000), "%02d:%02d" % (day.tm_hour, day.tm_min))
+        eq("24", LocaleController.is24HourFormat, True)
+        eq("long ago", LocaleController.formatDate(86400 * 365 * 20), time.strftime("%d.%m.%y", time.localtime(86400 * 365 * 20)))
+        user = MessagesController.getInstance(0).getUser(555)
+        eq("status", LocaleController.formatUserStatus(0, user), LocaleController.getString("Online", 0))
+        eq("billing", BillingController.getInstance().formatCurrency(1000, "USD"), "$10.00")
+
+    def tools(self):
+        eq("digest", (Utilities.MD5("abc"), Utilities.bytesToHex(Utilities.computeSHA256(b"abc"))[:16], Utilities.bytesToHex(bytes([1, 171]))), ("900150983cd24fb0d6963f7d28e17f72", "BA7816BF8F01CFEA", "01AB"))
+        eq("numbers", (Utilities.parseInt("id 12x"), Utilities.parseLong("-77"), Utilities.clamp(5, 3, 1), Utilities.clamp(-5, 3, 1), bytes(Utilities.hexToBytes("01ab"))), (12, -77, 3, 1, b"\x01\xab"))
+        eq("bytes", (Utilities.bytesToLong((1234567890123).to_bytes(8, "little")), Utilities.arraysEquals(b"abcd", 1, b"bcd", 0)), (1234567890123, True))
+        eq("size", [AndroidUtilities.formatFileSize(item) for item in (0, 500, 1024, 1536, 5 * 1048576, 3 * 1073741824)], ["0 KB", "500 B", "1.0 KB", "1.5 KB", "5.0 MB", "3.07 GB"])
+        eq("duration", (AndroidUtilities.formatShortDuration(125), AndroidUtilities.formatLongDuration(125), AndroidUtilities.formatShortDuration(3725)), ("2:05", "02:05", "1:02:05"))
+        eq("lerp", (AndroidUtilities.lerp(0, 10, 0.55), AndroidUtilities.lerp(0.0, 10.0, 0.55), AndroidUtilities.distance(0, 0, 3, 4), AndroidUtilities.ilerp(5, 0, 10)), (5, 5.5, 5.0, 0.5))
+        tagged = AndroidUtilities.replaceTags("a **bold** word")
+        eq("tags", (str(tagged), tagged.getSpans(0, tagged.length(), find("org.telegram.ui.Components.TypefaceSpan"))[0] is not None), ("a bold word", True))
+        eq("photo size", (AndroidUtilities.getPhotoSize(), AndroidUtilities.getPhotoSize(True)), (1280, 2560))
+        eq("hsb", [round(item, 3) for item in AndroidUtilities.RGBtoHSB(255, 128, 0)], [0.084, 1.0, 1.0])
+        eq("emoji", (Emoji.fixEmoji("\u2764"), Emoji.isValidEmoji("\U0001f600") if hasattr(Emoji, "isValidEmoji") else True), ("\u2764\ufe0f", True))
+        eq("config", (SharedConfig.getDevicePerformanceClass(), SharedConfig.repeatMode, SharedConfig.passcodeHash), (2, 0, ""))
+        eq("app", (ApplicationLoader.applicationContext.getPackageName(), ApplicationLoader.isNetworkOnline()), (ApplicationLoader.getApplicationId(), True))
+        done = []
+        Utilities.raceCallbacks(lambda: done.append("end"), *[lambda finish: finish.run() for _ in range(3)])
+        Utilities.doCallbacks(lambda following: (done.append(1), following.run()), lambda following: (done.append(2), following.run()), lambda following: done.append(3))
+        eq("race", done, ["end", 1, 2, 3])
+
+
+def find(name):
+    from hook_utils import find_class
+    return find_class(name)

@@ -11,7 +11,7 @@ public func bubblelessPageColor(_ theme: PresentationTheme) -> UIColor {
     case 0xffffff:
         return UIColor(rgb: 0xf9f9fb)
     case 0x000000:
-        return UIColor(rgb: 0x141415)
+        return AyuGramOLEDMode.isEnabled ? .black : UIColor(rgb: 0x141415)
     default:
         return color
     }
@@ -126,6 +126,43 @@ public func bubblelessPresentationTheme(_ theme: PresentationTheme) -> Presentat
         outgoing = outgoing.withUpdated(bubble: outgoing.bubble.withUpdated(withWallpaper: reactionComponents, withoutWallpaper: reactionComponents))
     }
     return result.withUpdated(chat: result.chat.withUpdated(message: result.chat.message.withUpdated(outgoing: outgoing)))
+}
+
+public func bubblelessThemeOnWallpaper(_ theme: PresentationTheme) -> PresentationTheme {
+    let dark = theme.overallDarkAppearance
+    let ink = theme.chat.message.incoming.primaryTextColor
+    let dim = ink.withAlphaComponent(dark ? 0.78 : 0.7)
+    let plate = plainShadeColor(dark: dark, strength: 0.6)
+    let floatingPlate = plainShadeColor(dark: dark, strength: 0.7)
+
+    let components = theme.chat.serviceMessage.components
+    let serviceMessage = theme.chat.serviceMessage.withUpdated(
+        components: components.withUpdated(
+            withDefaultWallpaper: components.withDefaultWallpaper.withUpdated(fill: plate, primaryText: ink, dateFillStatic: plate, dateFillFloating: floatingPlate),
+            withCustomWallpaper: components.withCustomWallpaper.withUpdated(fill: plate, primaryText: ink, dateFillStatic: plate, dateFillFloating: floatingPlate)
+        ),
+        unreadBarFillColor: plate,
+        unreadBarStrokeColor: .clear,
+        unreadBarTextColor: ink,
+        dateTextColor: PresentationThemeVariableColor(color: ink)
+    )
+
+    let buttonFill = PresentationThemeVariableColor(color: plate)
+    let incoming = theme.chat.message.incoming
+    let stroke = ink.withAlphaComponent(dark ? 0.25 : 0.2)
+    let card = incoming.bubble.withoutWallpaper.withUpdated(stroke: stroke)
+    let message = theme.chat.message.withUpdated(
+        incoming: incoming.withUpdated(
+            bubble: incoming.bubble.withUpdated(withWallpaper: card, withoutWallpaper: card),
+            secondaryTextColor: dim,
+            mediaInactiveControlColor: ink.withAlphaComponent(0.35),
+            fileDescriptionColor: dim,
+            fileDurationColor: dim,
+            actionButtonsFillColor: buttonFill
+        ),
+        outgoing: theme.chat.message.outgoing.withUpdated(actionButtonsFillColor: buttonFill)
+    )
+    return theme.withUpdated(chat: theme.chat.withUpdated(message: message, serviceMessage: serviceMessage))
 }
 
 /// The system blue a theme comes with (and a picked accent that is that blue), as opposed to an accent of another color.

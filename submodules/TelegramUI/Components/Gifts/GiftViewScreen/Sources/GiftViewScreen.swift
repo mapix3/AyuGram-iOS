@@ -58,6 +58,7 @@ import SGSimpleSettings
 import AyuGramProfileExtras
 import StarsWithdrawalScreen
 import WalletPeerSelectionScreen
+import WallpaperGalleryScreen
 
 private let giftViewTopOverscrollBackgroundHeight: CGFloat = 250.0
 
@@ -432,6 +433,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         var starGiftsMap: [Int64: StarGift.Gift] = [:]
         var ayuFakeHolderIds: [EnginePeer.Id] = []
         private var ayuHoldersDisposable: Disposable?
+        private var ayuOwnershipDisposable: Disposable?
         
         var cachedStarImage: (UIImage, PresentationTheme)?
         var cachedSmallStarImage: (UIImage, PresentationTheme)?
@@ -569,6 +571,11 @@ private final class GiftViewSheetContent: CombinedComponent {
                             self.updated(transition: .easeInOut(duration: 0.2))
                         }
                     })
+                    if gift.owner?.peerId == context.account.peerId {
+                        Queue.mainQueue().justDispatch { [weak self] in
+                            self?.ayuCheckOwnership(slug: gift.slug)
+                        }
+                    }
                     for attribute in gift.attributes {
                         if case let .originalInfo(senderPeerId, recipientPeerId, _, _, _) = attribute {
                             if let senderPeerId {
@@ -752,6 +759,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         deinit {
             self.disposable?.dispose()
             self.ayuHoldersDisposable?.dispose()
+            self.ayuOwnershipDisposable?.dispose()
             self.upgradePreviewDisposable.dispose()
             self.upgradePreviewTimer?.invalidate()
             self.upgradeFormDisposable?.dispose()
@@ -1225,8 +1233,29 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
         }
         
+        private func ayuCheckOwnership(slug: String) {
+            guard let controller = self.getController() as? GiftViewScreen, controller.ayuFakeNft else {
+                return
+            }
+            let accountPeerId = self.context.account.peerId
+            self.ayuOwnershipDisposable = (AyuGramFakeNftResolver.shared.fetch(engine: self.context.engine, slug: slug)
+            |> deliverOnMainQueue).start(next: { [weak self, weak controller] gift in
+                guard let self, let controller, controller.ayuFakeNft else {
+                    return
+                }
+                guard ayuGramOpensAsOwnGift(ownerId: gift.owner?.peerId?.toInt64(), profileId: accountPeerId.toInt64(), accountId: accountPeerId.toInt64()) else {
+                    return
+                }
+                controller.ayuFakeNft = false
+                controller.ayuFakeControls = nil
+                controller.customAction = nil
+                self.subject = .uniqueGift(gift, nil)
+                self.updated(transition: .easeInOut(duration: 0.2))
+            })
+        }
+
         func convertToStars() {
-            guard let controller = self.getController() as? GiftViewScreen, let starsContext = context.starsContext, let arguments = self.subject.arguments, let reference = arguments.reference, let fromPeerName = arguments.fromPeerCompactName, let convertStars = arguments.convertStars, let navigationController = controller.navigationController as? NavigationController else {
+            guard let controller = self.getController() as? GiftViewScreen, let starsContext = context.starsContext, let arguments = self.subject.arguments, let reference = arguments.reference, let convertStars = arguments.convertStars, let navigationController = controller.navigationController as? NavigationController else {
                 return
             }
             
@@ -1239,6 +1268,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            let fromPeerName = arguments.fromPeerCompactName ?? presentationData.strings.Gift_View_HiddenName
             let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
             
             if currentTime > starsConvertMaxDate {
@@ -1679,7 +1709,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             let peerController = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.excludeRecent, .doNotSearchMessages], requestPeerType: [.user(.init(isBot: false, isPremium: nil))], hasContactSelector: false, hasCreation: false))
             peerController.peerSelected = { [weak peerController, weak navigationController] peer, _ in
                 if let navigationController {
-                    let proceed = {
+                    let apply = {
                         let _ = context.engine.themes.setChatWallpaper(peerId: peer.id, wallpaper: nil, forBoth: true).startStandalone()
                         let _ = context.engine.themes.setChatTheme(peerId: peer.id, chatTheme: .gift(.unique(gift), [])).startStandalone()
                         
@@ -1700,6 +1730,11 @@ private final class GiftViewSheetContent: CombinedComponent {
                             activateMessageSearch: nil,
                             animated: true
                         ))
+                    }
+                    let proceed = { [weak navigationController] in
+                        confirmPlainChatWallpaper(context: context, peerId: peer.id, present: { controller in
+                            (navigationController?.viewControllers.last as? ViewController)?.present(controller, in: .window(.root))
+                        }, proceed: apply)
                     }
                     
                     let _ = (themePeerId.get()
@@ -7567,8 +7602,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let togglePinnedToTop: ((StarGiftReference, Bool) -> Bool)?
     fileprivate let shareStory: ((StarGift.UniqueGift) -> Void)?
     fileprivate let openChatTheme: (() -> Void)?
-    fileprivate let customAction: CustomAction?
-    fileprivate let ayuFakeNft: Bool
+    fileprivate var customAction: CustomAction?
+    fileprivate var ayuFakeNft: Bool
     public var ayuFakeControls: AyuFakeNftControls?
     
     public var disposed: () -> Void = {}

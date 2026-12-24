@@ -67,7 +67,11 @@ struct ThemeGridControllerEntry: Comparable, Identifiable {
     }
     
     var stableId: StableId {
-        switch self.wallpaper {
+        return ThemeGridControllerEntry.stableId(for: self.wallpaper)
+    }
+    
+    static func stableId(for wallpaper: TelegramWallpaper) -> StableId {
+        switch wallpaper {
         case .builtin:
             return .builtin
         case let .color(color):
@@ -163,6 +167,7 @@ final class ThemeGridControllerNode: ASDisplayNode {
     private let presentColors: () -> Void
     private let emptyStateUpdated: (Bool) -> Void
     private let resetWallpapers: () -> Void
+    private let presentOverlayController: (ViewController) -> Void
     
     var requestWallpaperRemoval: (() -> Void)?
     
@@ -192,6 +197,17 @@ final class ThemeGridControllerNode: ASDisplayNode {
     private let resetDescriptionItemNode: ItemListTextItemNode
     private var resetDescriptionItem: ItemListTextItem
     
+    private let plainPreview: PlainChatPreview?
+    private var plainBlockNode: PlainWallpaperBlockNode?
+    private var plainCandidate: TelegramWallpaper?
+    private let plainCandidatePromise = ValuePromise<TelegramWallpaper?>(nil, ignoreRepeated: true)
+    private let plainCandidateStatusDisposable = MetaDisposable()
+    private let plainCandidateFetchDisposable = MetaDisposable()
+    private var isPlainCandidateLoaded: Bool = true
+    private var isSettingPlainCandidate: Bool = false
+    private var pendingPlainShade: Int32?
+    private var lastUserWallpaper: TelegramWallpaper?
+    
     private var selectionPanel: ThemeGridSelectionPanelNode?
     private var selectionPanelEdgeEffectView: EdgeEffectView?
     
@@ -213,7 +229,7 @@ final class ThemeGridControllerNode: ASDisplayNode {
     
     private var disposable: Disposable?
     
-    init(context: AccountContext, mode: ThemeGridController.Mode, presentationData: PresentationData, presentPreviewController: @escaping (WallpaperListSource) -> Void, presentGallery: @escaping () -> Void, presentColors: @escaping () -> Void, emptyStateUpdated: @escaping (Bool) -> Void, deleteWallpapers: @escaping ([TelegramWallpaper], @escaping () -> Void) -> Void, shareWallpapers: @escaping ([TelegramWallpaper]) -> Void, resetWallpapers: @escaping () -> Void, popViewController: @escaping () -> Void, openCustomAppearance: (() -> Void)? = nil) {
+    init(context: AccountContext, mode: ThemeGridController.Mode, presentationData: PresentationData, presentPreviewController: @escaping (WallpaperListSource) -> Void, presentGallery: @escaping () -> Void, presentColors: @escaping () -> Void, emptyStateUpdated: @escaping (Bool) -> Void, deleteWallpapers: @escaping ([TelegramWallpaper], @escaping () -> Void) -> Void, shareWallpapers: @escaping ([TelegramWallpaper]) -> Void, resetWallpapers: @escaping () -> Void, popViewController: @escaping () -> Void, presentOverlayController: @escaping (ViewController) -> Void, openCustomAppearance: (() -> Void)? = nil) {
         self.context = context
         self.openCustomAppearance = openCustomAppearance
         self.mode = mode
@@ -223,6 +239,12 @@ final class ThemeGridControllerNode: ASDisplayNode {
         self.presentColors = presentColors
         self.emptyStateUpdated = emptyStateUpdated
         self.resetWallpapers = resetWallpapers
+        self.presentOverlayController = presentOverlayController
+        if case .generic = mode {
+            self.plainPreview = PlainChatPreview(context: context)
+        } else {
+            self.plainPreview = nil
+        }
         
         self.gridNode = GridNode()
         self.gridNode.showVerticalScrollIndicator = false
@@ -337,6 +359,9 @@ final class ThemeGridControllerNode: ASDisplayNode {
         let previousEntries = Atomic<[ThemeGridControllerEntry]?>(value: nil)
         let interaction = ThemeGridControllerInteraction(openWallpaper: { [weak self] wallpaper in
             if let strongSelf = self, !strongSelf.currentState.editing {
+                if strongSelf.selectPlainCandidate(wallpaper) {
+                    return
+                }
                 let entries = previousEntries.with { $0 }
                 if let entries = entries, !entries.isEmpty {
                     var wallpapers = entries.map { $0.wallpaper }
@@ -385,6 +410,9 @@ final class ThemeGridControllerNode: ASDisplayNode {
                         
                         let _ = deletedWallpaperIdsValue.swap(updatedDeletedIds)
                         deletedWallpaperIdsPromise.set(updatedDeletedIds)
+                        if let candidate = strongSelf.plainCandidate, updatedDeletedIds.contains(ThemeGridControllerEntry.stableId(for: candidate)) {
+                            strongSelf.updatePlainCandidate(nil)
+                        }
 
                         let _ = (strongSelf.context.sharedContext.accountManager.transaction { transaction in
                             WallpapersState.update(transaction: transaction, { state in
@@ -414,8 +442,21 @@ final class ThemeGridControllerNode: ASDisplayNode {
         })
         self.controllerInteraction = interaction
         
-        let transition = combineLatest(self.wallpapersPromise.get(), self.themesPromise.get(), deletedWallpaperIdsPromise.get(), context.sharedContext.presentationData)
-        |> map { wallpapers, themes, deletedWallpaperIds, presentationData -> (ThemeGridEntryTransition, Bool) in
+        let userWallpaper: Signal<TelegramWallpaper?, NoError>
+        switch mode {
+        case .generic:
+            userWallpaper = combineLatest(context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings]), context.sharedContext.presentationData)
+            |> map { sharedData, presentationData -> TelegramWallpaper? in
+                let themeSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+                return userChatWallpaper(themeSettings: themeSettings, autoNightModeTriggered: presentationData.autoNightModeTriggered)
+            }
+            |> distinctUntilChanged
+        case .peer:
+            userWallpaper = .single(nil)
+        }
+        
+        let transition = combineLatest(self.wallpapersPromise.get(), self.themesPromise.get(), deletedWallpaperIdsPromise.get(), context.sharedContext.presentationData, userWallpaper, self.plainCandidatePromise.get())
+        |> map { wallpapers, themes, deletedWallpaperIds, presentationData, userWallpaper, plainCandidate -> (ThemeGridEntryTransition, Bool) in
             var entries: [ThemeGridControllerEntry] = []
             var index: Int = 0
             
@@ -455,11 +496,17 @@ final class ThemeGridControllerNode: ASDisplayNode {
                     index += 1
                 }
             } else {
-                entries.insert(ThemeGridControllerEntry(index: 0, wallpaper: presentationData.chatWallpaper, emoji: nil, isEditable: false, isSelected: true), at: 0)
-                index += 1
+                let isPlain = !presentationData.chatBubbleCorners.bubbleMode
+                let currentWallpaper: TelegramWallpaper? = isPlain ? userWallpaper : presentationData.chatWallpaper
+                let checkedId = (isPlain ? plainCandidate ?? currentWallpaper : currentWallpaper).map { ThemeGridControllerEntry.stableId(for: $0) }
+                
+                if let currentWallpaper {
+                    entries.append(ThemeGridControllerEntry(index: 0, wallpaper: currentWallpaper, emoji: nil, isEditable: false, isSelected: ThemeGridControllerEntry.stableId(for: currentWallpaper) == checkedId))
+                    index += 1
+                }
                 
                 var defaultWallpaper: TelegramWallpaper?
-                if !presentationData.chatWallpaper.isBasicallyEqual(to: presentationData.theme.chat.defaultWallpaper) {
+                if !isPlain && !presentationData.chatWallpaper.isBasicallyEqual(to: presentationData.theme.chat.defaultWallpaper) {
                     let entry = ThemeGridControllerEntry(index: 1, wallpaper: presentationData.theme.chat.defaultWallpaper, emoji: nil, isEditable: false, isSelected: false)
                     if !entries.contains(where: { $0.stableId == entry.stableId }) {
                         defaultWallpaper = presentationData.theme.chat.defaultWallpaper
@@ -502,7 +549,7 @@ final class ThemeGridControllerNode: ASDisplayNode {
                     if case let .file(file) = wallpaper, (wallpaper.isPattern && file.settings.colors.isEmpty) {
                         continue
                     }
-                    let selected = presentationData.chatWallpaper.isBasicallyEqual(to: wallpaper)
+                    let selected = currentWallpaper?.isBasicallyEqual(to: wallpaper) ?? false
                     var isDefault = false
                     if let defaultWallpaper = defaultWallpaper, defaultWallpaper.isBasicallyEqual(to: wallpaper) {
                         isDefault = true
@@ -511,11 +558,11 @@ final class ThemeGridControllerNode: ASDisplayNode {
                     if case .builtin = wallpaper {
                         isEditable = false
                     }
-                    if isDefault || presentationData.chatWallpaper.isBasicallyEqual(to: wallpaper) {
+                    if isDefault || selected {
                         isEditable = false
                     }
                     if !selected && !isDefault {
-                        let entry = ThemeGridControllerEntry(index: index, wallpaper: wallpaper, isEditable: isEditable, isSelected: false)
+                        let entry = ThemeGridControllerEntry(index: index, wallpaper: wallpaper, isEditable: isEditable, isSelected: isPlain && ThemeGridControllerEntry.stableId(for: wallpaper) == checkedId)
                         if deletedWallpaperIds.contains(entry.stableId) {
                             continue
                         }
@@ -539,12 +586,17 @@ final class ThemeGridControllerNode: ASDisplayNode {
         removeImpl = { [weak self] in
             self?.controllerInteraction?.removeWallpaper()
         }
+        self.plainPreview?.updated = { [weak self] in
+            self?.plainSettingsUpdated()
+        }
 
         self.updateWallpapers()
     }
     
     deinit {
         self.disposable?.dispose()
+        self.plainCandidateStatusDisposable.dispose()
+        self.plainCandidateFetchDisposable.dispose()
     }
     
     override func didLoad() {
@@ -552,7 +604,10 @@ final class ThemeGridControllerNode: ASDisplayNode {
         
         let tapRecognizer = TapLongTapOrDoubleTapGestureRecognizer(target: self, action: #selector(self.tapAction(_:)))
         tapRecognizer.delaysTouchesBegan = false
-        tapRecognizer.tapActionAtPoint = { _ in
+        tapRecognizer.tapActionAtPoint = { [weak self] point in
+            if let plainBlockNode = self?.plainBlockNode, plainBlockNode.frame.contains(point) {
+                return .fail
+            }
             return .waitForSingleTap
         }
         tapRecognizer.highlight = { [weak self] point in
@@ -646,6 +701,246 @@ final class ThemeGridControllerNode: ASDisplayNode {
         }
     }
     
+    private var showsPlainBlock: Bool {
+        if case .generic = self.mode {
+            return !self.presentationData.chatBubbleCorners.bubbleMode
+        } else {
+            return false
+        }
+    }
+    
+    private var userWallpaper: TelegramWallpaper? {
+        guard let themeSettings = self.plainPreview?.themeSettings else {
+            return nil
+        }
+        return userChatWallpaper(themeSettings: themeSettings, autoNightModeTriggered: self.presentationData.autoNightModeTriggered)
+    }
+    
+    private var plainButtonState: PlainWallpaperBlockNode.ButtonState {
+        if self.plainCandidate == nil {
+            return self.userWallpaper == nil ? .unavailable : .alreadySet
+        } else if self.isSettingPlainCandidate {
+            return .setting
+        } else {
+            return self.isPlainCandidateLoaded ? .ready : .loading
+        }
+    }
+    
+    private func requestPlainLayout() {
+        if self.showsPlainBlock, let (layout, navigationBarHeight) = self.validLayout {
+            self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
+        }
+    }
+    
+    private func plainSettingsUpdated() {
+        if let pendingPlainShade = self.pendingPlainShade, let themeSettings = self.plainPreview?.themeSettings, themeSettings.chatBubbleSettings.plainShade == pendingPlainShade {
+            self.pendingPlainShade = nil
+        }
+        let userWallpaper = self.userWallpaper
+        if self.lastUserWallpaper != userWallpaper {
+            self.lastUserWallpaper = userWallpaper
+            self.dropPlainCandidate()
+        }
+        self.requestPlainLayout()
+    }
+    
+    private func validatePlainCandidate() {
+        self.lastUserWallpaper = self.userWallpaper
+        guard let candidate = self.plainCandidate else {
+            return
+        }
+        if !self.showsPlainBlock {
+            self.dropPlainCandidate()
+        } else if let userWallpaper = self.lastUserWallpaper, ThemeGridControllerEntry.stableId(for: candidate) == ThemeGridControllerEntry.stableId(for: userWallpaper) {
+            self.dropPlainCandidate()
+        }
+    }
+    
+    func dropPlainCandidate() {
+        if self.plainCandidate != nil {
+            self.updatePlainCandidate(nil)
+        }
+    }
+    
+    private func updatePlainCandidate(_ wallpaper: TelegramWallpaper?) {
+        self.plainCandidate = wallpaper
+        self.plainCandidatePromise.set(wallpaper)
+        self.isSettingPlainCandidate = false
+        self.loadPlainCandidate()
+        self.requestPlainLayout()
+    }
+    
+    private func loadPlainCandidate() {
+        let reference: MediaResourceReference?
+        switch self.plainCandidate {
+        case let .file(file):
+            reference = .wallpaper(wallpaper: .slug(file.slug), resource: file.file.resource)
+        case let .image(representations, _):
+            reference = largestImageRepresentation(representations).flatMap { .wallpaper(wallpaper: nil, resource: $0.resource) }
+        default:
+            reference = nil
+        }
+        guard let reference else {
+            self.isPlainCandidateLoaded = true
+            self.plainCandidateStatusDisposable.set(nil)
+            self.plainCandidateFetchDisposable.set(nil)
+            return
+        }
+        let resource = EngineMediaResource(reference.resource)
+        let accountResources = self.context.engine.resources
+        let sharedResources = self.context.sharedContext.accountManager.resources
+        if accountResources.completedResourcePath(id: resource.id) != nil || sharedResources.completedResourcePath(resource: resource) != nil {
+            self.isPlainCandidateLoaded = true
+            self.plainCandidateStatusDisposable.set(nil)
+            self.plainCandidateFetchDisposable.set(nil)
+            return
+        }
+        self.isPlainCandidateLoaded = false
+        self.plainCandidateStatusDisposable.set((combineLatest(queue: .mainQueue(),
+            accountResources.status(resource: resource),
+            sharedResources.status(resource: resource)
+        )
+        |> map { accountStatus, sharedStatus -> Bool in
+            if case .Local = accountStatus {
+                return true
+            }
+            if case .Local = sharedStatus {
+                return true
+            }
+            return false
+        }
+        |> filter { $0 }
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.isPlainCandidateLoaded = true
+            self.requestPlainLayout()
+        }))
+        self.plainCandidateFetchDisposable.set(accountResources.fetch(reference: reference, userLocation: .other, userContentType: .other).start())
+    }
+    
+    private func selectPlainCandidate(_ wallpaper: TelegramWallpaper) -> Bool {
+        guard self.showsPlainBlock else {
+            return false
+        }
+        let userWallpaper = self.userWallpaper
+        let wallpaperId = ThemeGridControllerEntry.stableId(for: wallpaper)
+        if let checkedWallpaper = self.plainCandidate ?? userWallpaper, ThemeGridControllerEntry.stableId(for: checkedWallpaper) == wallpaperId {
+            return false
+        }
+        if let userWallpaper, ThemeGridControllerEntry.stableId(for: userWallpaper) == wallpaperId {
+            self.updatePlainCandidate(nil)
+        } else {
+            self.updatePlainCandidate(wallpaper)
+        }
+        self.scrollToPlainPreview()
+        return true
+    }
+    
+    private func scrollToPlainPreview() {
+        guard let plainBlockNode = self.plainBlockNode, let (layout, navigationBarHeight) = self.validLayout else {
+            return
+        }
+        let scrollView = self.gridNode.scrollView
+        let insets = layout.insets(options: [.input])
+        let topInset = insets.top + navigationBarHeight
+        let previewFrame = plainBlockNode.previewFrame.offsetBy(dx: 0.0, dy: plainBlockNode.frame.minY)
+        if previewFrame.minY >= scrollView.contentOffset.y + topInset && previewFrame.maxY <= scrollView.contentOffset.y + layout.size.height - insets.bottom {
+            return
+        }
+        let minOffset = -scrollView.contentInset.top
+        let maxOffset = max(minOffset, scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
+        scrollView.setContentOffset(CGPoint(x: 0.0, y: max(minOffset, min(maxOffset, plainBlockNode.frame.minY - topInset))), animated: true)
+    }
+    
+    private func storePlainShade(_ shade: Int32) {
+        self.pendingPlainShade = shade
+        let _ = updatePresentationThemeSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { current in
+            var chatBubbleSettings = current.chatBubbleSettings
+            chatBubbleSettings.plainShade = shade
+            return current.withUpdatedChatBubbleSettings(chatBubbleSettings)
+        }).start()
+    }
+    
+    private func confirmPlainCandidate() {
+        guard let wallpaper = self.plainCandidate, self.isPlainCandidateLoaded, !self.isSettingPlainCandidate else {
+            return
+        }
+        confirmPlainChatWallpaper(context: self.context, peerId: nil, present: self.presentOverlayController, proceed: { [weak self] in
+            self?.setPlainCandidate(wallpaper)
+        })
+    }
+    
+    private func setPlainCandidate(_ wallpaper: TelegramWallpaper) {
+        guard !self.isSettingPlainCandidate else {
+            return
+        }
+        self.isSettingPlainCandidate = true
+        self.requestPlainLayout()
+        
+        var options = WallpaperPresentationOptions()
+        if let settings = wallpaper.settings {
+            if settings.blur {
+                options.insert(.blur)
+            }
+            if settings.motion {
+                options.insert(.motion)
+            }
+        }
+        let context = self.context
+        applyChatWallpaper(context: context, wallpaper: wallpaper, options: options, addToCollection: false, completion: { [weak self] success in
+            if success {
+                uploadCustomWallpaper(context: context, wallpaper: .wallpaper(wallpaper, nil), mode: options, editedImage: nil, cropRect: nil, brightness: nil, completion: {})
+            }
+            guard let self else {
+                return
+            }
+            self.isSettingPlainCandidate = false
+            if !success {
+                self.loadPlainCandidate()
+            }
+            self.requestPlainLayout()
+        })
+    }
+    
+    private func updatePlainBlock(params: ListViewItemLayoutParams, transition: ContainedViewLayoutTransition) -> (PlainWallpaperBlockNode, CGFloat)? {
+        guard self.showsPlainBlock, let plainPreview = self.plainPreview else {
+            if let plainBlockNode = self.plainBlockNode {
+                self.plainBlockNode = nil
+                plainBlockNode.removeFromSupernode()
+                self.gridNode.scrollView.isScrollEnabled = true
+            }
+            return nil
+        }
+        let plainBlockNode: PlainWallpaperBlockNode
+        if let current = self.plainBlockNode {
+            plainBlockNode = current
+        } else {
+            plainBlockNode = PlainWallpaperBlockNode(context: self.context, plainPreview: plainPreview)
+            plainBlockNode.shadeCommitted = { [weak self] shade in
+                self?.storePlainShade(shade)
+            }
+            plainBlockNode.trackingUpdated = { [weak self] isTracking in
+                self?.gridNode.scrollView.isScrollEnabled = !isTracking
+            }
+            plainBlockNode.setPressed = { [weak self] in
+                self?.confirmPlainCandidate()
+            }
+            self.plainBlockNode = plainBlockNode
+            self.gridNode.insertSubnode(plainBlockNode, belowSubnode: self.maskNode)
+        }
+        let height = plainBlockNode.update(PlainWallpaperBlockNode.Arguments(
+            presentationData: self.presentationData,
+            wallpaper: self.plainCandidate ?? self.userWallpaper ?? self.presentationData.chatWallpaper,
+            shade: self.pendingPlainShade ?? plainPreview.shade(self.presentationData),
+            buttonState: self.plainButtonState,
+            params: params
+        ), transition: transition)
+        return (plainBlockNode, height)
+    }
+    
     func updateWallpapers() {
         switch self.mode {
         case .generic:
@@ -686,6 +981,7 @@ final class ThemeGridControllerNode: ASDisplayNode {
             self.customAppearanceItem = ItemListActionItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, title: "AyuGram · " + presentationData.strings.Appearance_Title, kind: .generic, alignment: .natural, sectionId: 0, style: .blocks, action: openCustomAppearance)
         }
         self.presentationData = presentationData
+        self.validatePlainCandidate()
         
         self.backgroundColor = presentationData.theme.list.itemBlocksBackgroundColor
         self.searchDisplayController?.updatePresentationData(self.presentationData)
@@ -877,6 +1173,10 @@ final class ThemeGridControllerNode: ASDisplayNode {
         if !isChannel || hasCustomWallpaper {
             buttonInset += buttonHeight
         }
+        let plainBlock = self.updatePlainBlock(params: params, transition: transition)
+        if let (_, plainBlockHeight) = plainBlock {
+            buttonInset = buttonTopInset - 4.0 + colorLayout.contentSize.height + galleryLayout.contentSize.height + (customAppearanceLayout?.contentSize.height ?? 0.0) + plainBlockHeight + 11.0
+        }
         let buttonOffset = buttonInset + 10.0
         
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: -buttonOffset - 500.0), size: CGSize(width: layout.size.width, height: buttonInset + 500.0)))
@@ -899,6 +1199,10 @@ final class ThemeGridControllerNode: ASDisplayNode {
             self.removeItemNode.isHidden = false
             
             transition.updateFrame(node: self.removeItemNode, frame: CGRect(origin: CGPoint(x: 0.0, y: originY), size: removeLayout.contentSize))
+        } else if let (plainBlockNode, plainBlockHeight) = plainBlock {
+            self.descriptionItemNode.isHidden = true
+            self.removeItemNode.isHidden = true
+            transition.updateFrame(node: plainBlockNode, frame: CGRect(origin: CGPoint(x: 0.0, y: originY), size: CGSize(width: layout.size.width, height: plainBlockHeight)))
         } else {
             self.descriptionItemNode.isHidden = false
             self.removeItemNode.isHidden = true
@@ -1019,6 +1323,9 @@ final class ThemeGridControllerNode: ASDisplayNode {
                     node.layer.animatePosition(from: node.layer.position.offsetBy(dx: 0, dy: -offset), to: node.layer.position, duration: duration)
                 }
                 self.descriptionItemNode.layer.animatePosition(from: self.descriptionItemNode.layer.position.offsetBy(dx: 0.0, dy: -offset), to: self.descriptionItemNode.layer.position, duration: duration)
+                if let node = self.plainBlockNode {
+                    node.layer.animatePosition(from: node.layer.position.offsetBy(dx: 0.0, dy: -offset), to: node.layer.position, duration: duration)
+                }
             }
         }
     }

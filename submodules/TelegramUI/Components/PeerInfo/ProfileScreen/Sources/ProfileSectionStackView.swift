@@ -20,6 +20,7 @@ final class ProfileSectionStackView: UIView {
         /// Empty for a section that is only its footer (a contact's verification, a bot's footer under the info card).
         var rows: [ProfileInfoCardView.Row]
         var footer: Footer?
+        var notes: [ProfileInfoRowCustomContent] = []
     }
 
     enum Footer {
@@ -43,6 +44,7 @@ final class ProfileSectionStackView: UIView {
         var headerFrame: CGRect?
         var cardFrame: CGRect?
         var footerFrame: CGRect?
+        var notes: [(content: ProfileInfoRowCustomContent, frame: CGRect)] = []
 
         var footerView: UIView? {
             return self.verification ?? self.comment
@@ -78,6 +80,9 @@ final class ProfileSectionStackView: UIView {
             views.card.removeFromSuperview()
             views.header?.removeFromSuperview()
             views.footerView?.removeFromSuperview()
+            for note in views.notes where note.content.view.superview === self {
+                note.content.view.removeFromSuperview()
+            }
             self.sectionViews[id] = nil
         }
         self.order = sections.map(\.id)
@@ -163,6 +168,18 @@ final class ProfileSectionStackView: UIView {
                 views.comment = nil
                 views.footerFrame = nil
             }
+
+            for note in views.notes where !section.notes.contains(where: { $0 === note.content }) && note.content.view.superview === self {
+                note.content.view.removeFromSuperview()
+            }
+            views.notes = section.notes.map { content in
+                if content.view.superview !== self {
+                    self.addSubview(content.view)
+                }
+                let frame = CGRect(x: 0.0, y: cursor, width: width, height: content.measure(width: width, transition: transition))
+                cursor = frame.maxY
+                return (content, frame)
+            }
         }
         return cursor
     }
@@ -182,6 +199,9 @@ final class ProfileSectionStackView: UIView {
             }
             if let footer = views.footerView, let frame = views.footerFrame {
                 transition.setFrame(view: footer, frame: frame)
+            }
+            for note in views.notes {
+                transition.setFrame(view: note.content.view, frame: note.frame)
             }
         }
     }

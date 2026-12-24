@@ -15,6 +15,10 @@ public protocol ItemListItem {
     var requestsNoInset: Bool { get }
 }
 
+public protocol ItemListTitledItem: ItemListItem {
+    var focusTitle: String { get }
+}
+
 public protocol ItemListRevealOptionsStatefulItem: ItemListItem {
     var hasActiveRevealOptions: Bool { get }
 }

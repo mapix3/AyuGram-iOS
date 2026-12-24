@@ -730,6 +730,7 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     private var wasFilteredKeywordTested: Bool = false
     private var matchedFilterKeyword: String? = nil
     private var ayuDimmed: Bool = false
+    private var ayuDimsContent: Bool = false
     
     public required init(rotated: Bool) {
         super.init(layerBacked: false, rotated: rotated)
@@ -756,6 +757,31 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         self.matchedFilterKeyword = nil
     }
     
+    open var dimmedContentNodes: [ASDisplayNode] {
+        return []
+    }
+    
+    private func updateDeletedDimming() {
+        guard let item = self.item, self.matchedFilterKeyword == nil else {
+            return
+        }
+        let dimmed = AyuGramSettings.shared.extra.dimDeletedMessages && item.message.ayuHistory?.deletedAt != nil
+        let contentNodes = self.dimmedContentNodes
+        let dimsContent = dimmed && !contentNodes.isEmpty && item.bubbleStyle.isBubbleless && item.presentationData.chatBubbleCorners.plainOnWallpaper
+        if dimmed {
+            self.alpha = dimsContent ? 1.0 : 0.5
+        } else if self.ayuDimmed {
+            self.alpha = 1.0
+        }
+        if dimsContent || self.ayuDimsContent {
+            for contentNode in contentNodes {
+                contentNode.alpha = dimsContent ? 0.5 : 1.0
+            }
+        }
+        self.ayuDimmed = dimmed
+        self.ayuDimsContent = dimsContent
+    }
+    
     open func setupItem(_ item: ChatMessageItem, synchronousLoad: Bool) {
         self.item = item
         
@@ -770,13 +796,7 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         }
         self.wasFilteredKeywordTested = true
         if self.matchedFilterKeyword == nil {
-            let dimmed = AyuGramSettings.shared.extra.dimDeletedMessages && item.message.ayuHistory?.deletedAt != nil
-            if dimmed {
-                self.alpha = 0.5
-            } else if self.ayuDimmed {
-                self.alpha = 1.0
-            }
-            self.ayuDimmed = dimmed
+            self.updateDeletedDimming()
         }
     }
     
@@ -1087,6 +1107,8 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     public final var bubblelessRowBandInputs: ChatMessageBubblelessRowBandInputs?
     private var bubblelessSelectionBandNode: ASDisplayNode?
     private var bubblelessHighlightBandNode: ASDisplayNode?
+    private var bubblelessShadeNode: ASImageNode?
+    private var bubblelessReplyHookLayer: CAShapeLayer?
     
     /// Shows, moves or fades out the rounded band behind this row in selection without bubbles (spec 5.8).
     /// `contentShift` is the selection shift the row's content takes now and `previousContentShift` the one it is
@@ -1110,7 +1132,7 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
             return
         }
         let joins = chatMessageBubblelessBandJoins(isSelected: true, aboveSelected: inputs.selectedAbove, belowSelected: inputs.selectedBelow, headerBetweenAbove: false, headerBetweenBelow: false)
-        let color = item.presentationData.theme.theme.list.itemAccentColor.withMultipliedAlpha(chatMessageBubblelessSelectionBandAlpha)
+        let color = item.presentationData.theme.theme.list.itemAccentColor.withMultipliedAlpha(item.presentationData.chatBubbleCorners.plainOnWallpaper ? chatMessageBubblelessWallpaperSelectionBandAlpha : chatMessageBubblelessSelectionBandAlpha)
         let bandNode: ASDisplayNode
         let isNew: Bool
         if let current = self.bubblelessSelectionBandNode {
@@ -1119,7 +1141,7 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         } else {
             bandNode = ASDisplayNode()
             bandNode.isLayerBacked = true
-            self.insertSubnode(bandNode, at: 0)
+            self.insertSubnode(bandNode, at: self.bubblelessRowBandIndex)
             self.bubblelessSelectionBandNode = bandNode
             isNew = true
         }
@@ -1133,6 +1155,61 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         }
     }
     
+    public final func updateBubblelessShade(_ shade: ChatMessageBubblelessShade?, presentationData: ChatPresentationData, animation: ListViewItemUpdateAnimation) {
+        self.updateDeletedDimming()
+        let corners = presentationData.chatBubbleCorners
+        guard let shade, !corners.bubbleMode, corners.plainOnWallpaper, let image = chatMessageBubblelessShadeImage(color: plainShadeColor(dark: presentationData.theme.theme.overallDarkAppearance, strength: corners.plainShade), joinsAbove: shade.joinsAbove, joinsBelow: shade.joinsBelow) else {
+            if let shadeNode = self.bubblelessShadeNode {
+                self.bubblelessShadeNode = nil
+                shadeNode.removeFromSupernode()
+            }
+            return
+        }
+        if let shadeNode = self.bubblelessShadeNode {
+            shadeNode.image = image
+            animation.animator.updateFrame(layer: shadeNode.layer, frame: shade.imageFrame, completion: nil)
+        } else {
+            let shadeNode = ASImageNode()
+            shadeNode.isLayerBacked = true
+            shadeNode.displaysAsynchronously = false
+            shadeNode.displayWithoutProcessing = true
+            shadeNode.image = image
+            shadeNode.frame = shade.imageFrame
+            self.insertSubnode(shadeNode, at: 0)
+            self.bubblelessShadeNode = shadeNode
+        }
+    }
+
+    public final func updateBubblelessReplyHook(_ hook: ChatMessageBubblelessReplyHook?, presentationData: ChatPresentationData, animation: ListViewItemUpdateAnimation) {
+        guard let hook else {
+            if let hookLayer = self.bubblelessReplyHookLayer {
+                self.bubblelessReplyHookLayer = nil
+                hookLayer.removeFromSuperlayer()
+            }
+            return
+        }
+        let hookLayer: CAShapeLayer
+        if let current = self.bubblelessReplyHookLayer {
+            hookLayer = current
+            animation.animator.updateFrame(layer: hookLayer, frame: hook.frame, completion: nil)
+        } else {
+            hookLayer = SimpleShapeLayer()
+            hookLayer.fillColor = nil
+            hookLayer.lineWidth = chatMessageBubblelessReplyHookWidth
+            hookLayer.lineCap = .round
+            hookLayer.lineJoin = .round
+            hookLayer.frame = hook.frame
+            self.layer.addSublayer(hookLayer)
+            self.bubblelessReplyHookLayer = hookLayer
+        }
+        hookLayer.path = chatMessageBubblelessReplyHookPath(size: hook.frame.size, radius: hook.radius)
+        hookLayer.strokeColor = chatMessageBubblelessReplyHookColor(dark: presentationData.theme.theme.overallDarkAppearance, onWallpaper: presentationData.chatBubbleCorners.plainOnWallpaper).cgColor
+    }
+
+    private var bubblelessRowBandIndex: Int {
+        return self.bubblelessShadeNode == nil ? 0 : 1
+    }
+
     /// Shows, moves or fades out the band that replaces the bubble's flash when a reply or link leads here without
     /// bubbles; `color` nil fades it out.
     public final func updateBubblelessHighlightBand(color: UIColor?, contentShift: CGFloat, animated: Bool) {
@@ -1157,11 +1234,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
         } else {
             bandNode = ASDisplayNode()
             bandNode.isLayerBacked = true
-            self.insertSubnode(bandNode, at: 0)
+            self.insertSubnode(bandNode, at: self.bubblelessRowBandIndex)
             self.bubblelessHighlightBandNode = bandNode
             isNew = true
         }
-        self.layoutBubblelessRowBand(bandNode, inputs: inputs, joins: ChatMessageBubblelessBandJoins(above: false, below: false), contentShift: contentShift, color: color.withMultipliedAlpha(chatMessageBubblelessHighlightBandAlpha), mainRadius: item.presentationData.chatBubbleCorners.mainRadius)
+        let bandAlpha = item.presentationData.chatBubbleCorners.plainOnWallpaper ? chatMessageBubblelessWallpaperHighlightBandAlpha : chatMessageBubblelessHighlightBandAlpha
+        self.layoutBubblelessRowBand(bandNode, inputs: inputs, joins: ChatMessageBubblelessBandJoins(above: false, below: false), contentShift: contentShift, color: color.withMultipliedAlpha(bandAlpha), mainRadius: item.presentationData.chatBubbleCorners.mainRadius)
         if isNew && animated {
             bandNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: chatMessageBubblelessBandFadeInDuration)
         }

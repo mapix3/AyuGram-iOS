@@ -166,7 +166,7 @@ extension SettingsScreenComponent.View {
         usedComments.insert("nameHelp")
         bottom = comment("nameHelp", text: strings.EditProfile_NameAndPhotoOrVideoHelp, top: bottom, onLink: nil)
 
-        let facts = ProfileMyProfileEditPage.facts(data: data, context: context, session: session, personalChannels: self.controller?.personalChannels, strings: strings)
+        let facts = ProfileMyProfileEditPage.facts(data: data, context: context, session: session, personalChannels: self.controller?.personalChannels, strings: strings, isPhoneCovered: component.isOwnPhoneCovered)
         var sections = profileMyProfileEditSections(facts)
         // Settings' own (spec §4.9): Add Another Account, then Log Out.
         sections.append([])
@@ -265,7 +265,7 @@ extension SettingsScreenComponent.View {
                     actionRow.id = id
                     rowsById[id] = row
                     rows.append(actionRow)
-                } else if let cardRow = ProfileMyProfileEditPage.row(row, id: id, data: data, context: context, presentationData: presentationData, session: session, rowsContext: rowsContext, contents: &self.edit.rowContents, onBirthday: { [weak self] value in
+                } else if let cardRow = ProfileMyProfileEditPage.row(row, id: id, data: data, context: context, presentationData: presentationData, session: session, rowsContext: rowsContext, isPhoneCovered: component.isOwnPhoneCovered, contents: &self.edit.rowContents, onBirthday: { [weak self] value in
                     guard let self, let form = self.editSession?.myProfile else {
                         return
                     }

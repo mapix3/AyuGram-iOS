@@ -36,16 +36,17 @@ func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: Chat
     |> distinctUntilChanged
     let resources = ChatLookThemeResources(mediaBox: context.sharedContext.accountManager.mediaBox)
     let isAccountPeer = peerId == context.account.peerId
-    let forcesBubbleFreeMode = chatForcesBubbleFreeMode(peerId: peerId)
+    let forcesBubbleFreeMode = chatIsAgentChat(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: peerId)
     return combineLatest(
         queue: Queue.mainQueue(),
         context.sharedContext.presentationData,
         themeSettings,
         context.engine.themes.getChatThemes(accountManager: context.sharedContext.accountManager, onlyCached: true),
         peerLook,
-        uploadingWallpaper
+        uploadingWallpaper,
+        ayuConversationBackdropIsShown()
     )
-    |> map { presentationData, themeSettings, chatThemes, peerLook, uploadingWallpaper -> ChatLookResolution in
+    |> map { presentationData, themeSettings, chatThemes, peerLook, uploadingWallpaper, hasCustomBackdrop -> ChatLookResolution in
         let (chatTheme, wallpaper) = peerLook
         return resolveChatLook(ChatLookInputs(
             base: ChatLook(theme: presentationData.theme, wallpaper: presentationData.chatWallpaper, bubbleCorners: presentationData.chatBubbleCorners),
@@ -59,7 +60,8 @@ func profileChatLook(context: AccountContext, peerId: EnginePeer.Id, cache: Chat
             isAccountPeer: isAccountPeer,
             forcesBubbleFreeMode: forcesBubbleFreeMode,
             forcedTheme: nil,
-            forcedWallpaper: nil
+            forcedWallpaper: nil,
+            hasCustomBackdrop: hasCustomBackdrop
         ), resources: resources, cache: cache)
     }
 }

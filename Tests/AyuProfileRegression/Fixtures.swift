@@ -1,7 +1,12 @@
 import Foundation
 
-enum AyuGramSecurity {
-    static let relayURL = "https://relay.invalid"
+enum AyuGramServer {
+    static let address = "https://relay.invalid"
+    static var isEnabled = true
+
+    static func url(_ path: String) -> URL? {
+        return AyuGramServer.isEnabled ? URL(string: AyuGramServer.address + path) : nil
+    }
 }
 
 final class AyuGramSettings {

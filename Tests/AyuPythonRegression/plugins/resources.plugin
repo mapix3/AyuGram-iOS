@@ -1,0 +1,49 @@
+__id__ = "resources"
+__name__ = "Resources"
+from base_plugin import BasePlugin
+from android_utils import log
+import android
+from android.util import TypedValue
+from android.widget import TextView, ArrayAdapter
+from org.telegram.messenger import R, AndroidUtilities, LocaleController
+from client_utils import get_last_fragment
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class ResPlugin(BasePlugin):
+    def on_plugin_load(self):
+        context = get_last_fragment().getParentActivity()
+        eq("attr", android.R.attr.selectableItemBackground, 16843534)
+        eq("state", (android.R.attr.state_pressed, android.R.attr.state_checked), (16842919, 16842912))
+        out = TypedValue()
+        eq("resolve", bool(context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, out, True)), True)
+        eq("id", out.resourceId, 16843534)
+        view = TextView(context)
+        view.setBackgroundResource(out.resourceId)
+        eq("ripple", type(view.getBackground()).__name__, "RippleDrawable")
+        view.setBackgroundResource(0)
+        eq("cleared", view.getBackground(), None)
+        view.setBackgroundResource(R.drawable.msg_delete)
+        eq("icon", type(view.getBackground()).__name__, "VectorDrawable")
+        typed = context.obtainStyledAttributes([android.R.attr.selectableItemBackgroundBorderless, android.R.attr.colorAccent, android.R.attr.actionBarSize])
+        eq("typed", (type(typed.getDrawable(0)).__name__, typed.getColor(1, 5) != 5, typed.getDimensionPixelSize(2, -1)), ("RippleDrawable", True, 168))
+        typed.recycle()
+        resources = context.getResources()
+        bar = resources.getIdentifier("status_bar_height", "dimen", "android")
+        eq("bar", (bar > 0, resources.getDimensionPixelSize(bar)), (True, 141))
+        eq("navigation", resources.getDimensionPixelSize(resources.getIdentifier("navigation_bar_height", "dimen", "android")), 102)
+        eq("color", (resources.getColor(android.R.color.white), context.getColor(android.R.color.black), resources.getColor(android.R.color.transparent)), (-1, -16777216, 0))
+        eq("string", (context.getString(android.R.string.ok), LocaleController.getString(android.R.string.cancel)), ("OK", "Cancel"))
+        eq("content", android.R.id.content, 16908290)
+        eq("metrics", (resources.getDisplayMetrics().widthPixels, resources.getConfiguration().screenWidthDp, resources.getConfiguration().fontScale), (1170, 390, 1.0))
+        eq("bars", AndroidUtilities.statusBarHeight, 141)
+        try:
+            context.getAssets().open("missing.txt")
+            eq("asset", False, True)
+        except Exception as error:
+            eq("asset", type(error).__name__, "FileNotFoundException")
+        adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, ["a", "b"])
+        eq("adapter", adapter.getCount(), 2)

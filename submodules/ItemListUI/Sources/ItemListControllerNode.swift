@@ -310,6 +310,14 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     public var afterTransactionCompleted: (() -> Void)?
     public var requestLayout: ((ContainedViewLayoutTransition) -> Void)?
     
+    private var focusRowDeadline: Double = 0.0
+    var focusRowFallbackTitle: String?
+    var focusRowTitle: String? {
+        didSet {
+            self.focusRowDeadline = CACurrentMediaTime() + 8.0
+        }
+    }
+    
     public var enableInteractiveDismiss = false {
         didSet {
         }
@@ -440,6 +448,7 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         
         self.listNode.beganInteractiveDragging = { [weak self] _ in
             if let strongSelf = self {
+                strongSelf.focusRowTitle = nil
                 strongSelf.beganInteractiveDragging?()
             }
         }
@@ -1234,6 +1243,25 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 }
             }
             
+            var focusedRowIndex: Int?
+            if let focusRowTitle = self.focusRowTitle, CACurrentMediaTime() < self.focusRowDeadline {
+                let titled = transition.entries.insertions.compactMap { insertion in (insertion.item as? ItemListTitledItem).map { (index: insertion.index, item: insertion.item, title: $0.focusTitle) } }
+                var matches = titled.filter { $0.title.caseInsensitiveCompare(focusRowTitle) == .orderedSame }
+                if matches.isEmpty {
+                    matches = titled.filter { row in
+                        return [":", " ·", " ✓"].contains(where: { row.title.range(of: focusRowTitle + $0, options: [.caseInsensitive, .anchored]) != nil })
+                    }
+                }
+                if matches.isEmpty, let focusRowFallbackTitle = self.focusRowFallbackTitle {
+                    matches = titled.filter { $0.title.caseInsensitiveCompare(focusRowFallbackTitle) == .orderedSame }
+                }
+                if let match = matches.first(where: { !($0.item is ItemListSectionHeaderItem) }) ?? matches.first {
+                    self.focusRowTitle = nil
+                    focusedRowIndex = match.index
+                    scrollToItem = ListViewScrollToItem(index: match.index, position: .center(.top), animated: false, curve: .Default(duration: nil), directionHint: .Up)
+                }
+            }
+            
             var updateSearchItem = false
             if let searchItem = self.searchItem, let updatedSearchItem = transition.searchItem {
                 updateSearchItem = !searchItem.isEqual(to: updatedSearchItem)
@@ -1366,6 +1394,14 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     if !strongSelf.didSetReady {
                         strongSelf.didSetReady = true
                         strongSelf._ready.set(true)
+                    }
+                    
+                    if let focusedRowIndex {
+                        strongSelf.listNode.forEachItemNode { itemNode in
+                            if let itemNode = itemNode as? ListViewItemNode, itemNode.index == focusedRowIndex, let rowNode = itemNode as? ItemListItemNode {
+                                rowNode.displayHighlight()
+                            }
+                        }
                     }
                     
                     var updatedFocusItemTag = false

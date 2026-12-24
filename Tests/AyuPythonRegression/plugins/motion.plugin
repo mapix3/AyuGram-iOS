@@ -1,0 +1,216 @@
+__id__ = "motion"
+__name__ = "Motion"
+from base_plugin import BasePlugin
+from android_utils import log
+from client_utils import get_last_fragment
+from java import dynamic_proxy
+from java.lang import Runnable
+from android.animation import AnimatorListenerAdapter, AnimatorSet, ArgbEvaluator, Keyframe, LayoutTransition, ObjectAnimator, PropertyValuesHolder, ValueAnimator
+from android.transition import AutoTransition, TransitionManager
+from android.view import Choreographer, View
+from android.view.animation import AlphaAnimation, Animation, AnimationSet, BounceInterpolator, LinearInterpolator, OvershootInterpolator, PathInterpolator, RotateAnimation, ScaleAnimation, TranslateAnimation
+from android.widget import LinearLayout, TextView
+from androidx.dynamicanimation.animation import DynamicAnimation, FloatValueHolder, SpringAnimation, SpringForce
+from org.telegram.ui.ActionBar import BaseFragment
+from org.telegram.ui.Components import AnimatedFloat, CubicBezierInterpolator, LayoutHelper
+
+
+class Ends(AnimatorListenerAdapter):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def onAnimationStart(self, animation):
+        super().onAnimationStart(animation)
+        log(self.name + " start")
+
+    def onAnimationEnd(self, animation):
+        log(self.name + " end")
+
+    def onAnimationCancel(self, animation):
+        log(self.name + " cancel")
+
+    def onAnimationRepeat(self, animation):
+        log(self.name + " repeat")
+
+
+class Update(dynamic_proxy(ValueAnimator.AnimatorUpdateListener)):
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def onAnimationUpdate(self, animation):
+        self.fn(animation)
+
+
+class Listener(dynamic_proxy(Animation.AnimationListener)):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def onAnimationStart(self, animation):
+        log(self.name + " start")
+
+    def onAnimationEnd(self, animation):
+        log(self.name + " end")
+
+    def onAnimationRepeat(self, animation):
+        log(self.name + " repeat")
+
+
+class Task(dynamic_proxy(Runnable)):
+    def __init__(self, text):
+        super().__init__()
+        self.text = text
+
+    def run(self):
+        log(self.text)
+
+
+class Grow(Animation):
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+
+    def applyTransformation(self, share, transformation):
+        self.view.getLayoutParams().height = int(300 * share)
+        self.view.requestLayout()
+
+
+class Meter:
+    level = 1.0
+
+    def setLevel(self, value):
+        self.level = value
+
+    def getLevel(self):
+        return self.level
+
+
+class Frames(dynamic_proxy(Choreographer.FrameCallback)):
+    def __init__(self):
+        super().__init__()
+        self.count = 0
+
+    def doFrame(self, nanos):
+        self.count += 1
+        if self.count < 4:
+            Choreographer.getInstance().postFrameCallback(self)
+        else:
+            log("frames done")
+
+
+class Screen(BaseFragment):
+    def createView(self, context):
+        self.root = LinearLayout(context)
+        self.root.setOrientation(LinearLayout.VERTICAL)
+        self.views = [TextView(context) for _ in range(8)]
+        for view in self.views:
+            self.root.addView(view, LayoutHelper.createLinear(100, 40))
+        self.fragmentView = self.root
+        return self.root
+
+
+class Plugin(BasePlugin):
+    def on_plugin_load(self):
+        self.screen = Screen()
+        self.seen = []
+        self.meter = Meter()
+        get_last_fragment().presentFragment(self.screen)
+
+    def objects(self):
+        view = self.screen.views[0]
+        fade = ObjectAnimator.ofFloat(view, "alpha", 0.0, 1.0)
+        fade.addListener(Ends("fade"))
+        fade.setDuration(120).start()
+        both = AnimatorSet()
+        move = ObjectAnimator.ofFloat(self.screen.views[1], View.TRANSLATION_X, 0.0, 300.0)
+        turn = ObjectAnimator.ofFloat(self.screen.views[1], "rotation", 90.0)
+        turn.addListener(Ends("turn"))
+        both.play(move).before(turn)
+        getattr(both.play(move), "with")(ObjectAnimator.ofPropertyValuesHolder(self.screen.views[1], PropertyValuesHolder.ofFloat("scaleX", 1.0, 2.0, 1.0), PropertyValuesHolder.ofKeyframe("alpha", Keyframe.ofFloat(0.0, 0.0), Keyframe.ofFloat(0.25, 1.0), Keyframe.ofFloat(1.0, 0.5))))
+        both.setDuration(80)
+        both.setInterpolator(LinearInterpolator())
+        both.addListener(Ends("both"))
+        both.start()
+        log("total " + str(both.getTotalDuration()))
+
+    def values(self):
+        value = ValueAnimator.ofInt(0, 100)
+        value.setDuration(100)
+        value.setInterpolator(LinearInterpolator())
+        value.setRepeatCount(1)
+        value.setRepeatMode(ValueAnimator.REVERSE)
+        value.addUpdateListener(Update(lambda animation: self.seen.append(animation.getAnimatedValue())))
+        value.addListener(Ends("value"))
+        value.start()
+        level = ObjectAnimator.ofFloat(self.meter, "level", 5.0)
+        level.setDuration(50)
+        level.start()
+        color = ValueAnimator.ofObject(ArgbEvaluator(), -65536, -16776961)
+        color.setDuration(50)
+        color.addUpdateListener(Update(lambda animation: self.screen.views[2].setBackgroundColor(animation.getAnimatedValue())))
+        color.start()
+
+    def shown(self):
+        self.screen.views[3].animate().alpha(0.0).translationY(60.0).setDuration(100).withStartAction(Task("shown begins")).withEndAction(Task("shown ends")).setListener(Ends("shown")).start()
+
+    def replaced(self):
+        self.screen.views[4].animate().alpha(0.0).setDuration(300).withEndAction(Task("never"))
+
+    def stopped(self):
+        self.screen.views[4].animate().cancel()
+
+    def tweens(self):
+        spin = RotateAnimation(0.0, 360.0, Animation.RELATIVE_TO_SELF, 0.5, Animation.RELATIVE_TO_SELF, 0.5)
+        spin.setDuration(60)
+        spin.setRepeatCount(Animation.INFINITE)
+        spin.setInterpolator(LinearInterpolator())
+        spin.setAnimationListener(Listener("spin"))
+        self.screen.views[5].startAnimation(spin)
+        many = AnimationSet(True)
+        many.addAnimation(ScaleAnimation(0.0, 1.0, 0.0, 1.0, Animation.RELATIVE_TO_SELF, 0.0, Animation.RELATIVE_TO_SELF, 0.0))
+        many.addAnimation(AlphaAnimation(0.2, 1.0))
+        many.addAnimation(TranslateAnimation(0.0, 30.0, 0.0, 0.0))
+        many.setDuration(80)
+        many.setFillAfter(True)
+        many.setAnimationListener(Listener("many"))
+        self.screen.views[6].startAnimation(many)
+        grow = Grow(self.screen.views[7])
+        grow.setDuration(80)
+        grow.setAnimationListener(Listener("grow"))
+        self.screen.views[7].startAnimation(grow)
+
+    def cleared(self):
+        self.screen.views[5].clearAnimation()
+        self.screen.views[6].clearAnimation()
+
+    def springs(self):
+        spring = SpringAnimation(self.screen.views[2], DynamicAnimation.TRANSLATION_Y, 90.0)
+        spring.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY)
+        spring.addEndListener(lambda animation, cancelled, value, speed: log("spring over " + str(cancelled) + " " + str(value)))
+        spring.start()
+        held = SpringAnimation(FloatValueHolder(0.0))
+        held.setSpring(SpringForce(1.0).setStiffness(2000.0).setDampingRatio(1.0))
+        held.setMinimumVisibleChange(0.01)
+        held.addUpdateListener(lambda animation, value, speed: self.seen.append(value))
+        held.addEndListener(lambda animation, cancelled, value, speed: log("held over"))
+        held.start()
+        Choreographer.getInstance().postFrameCallback(Frames())
+
+    def layouts(self):
+        self.screen.root.setLayoutTransition(LayoutTransition())
+        self.screen.root.removeView(self.screen.views[6])
+
+    def transition(self):
+        self.screen.root.setLayoutTransition(None)
+        TransitionManager.beginDelayedTransition(self.screen.root, AutoTransition().setDuration(222))
+        self.screen.views[5].setVisibility(View.GONE)
+
+    def curves(self):
+        kinds = (OvershootInterpolator(), BounceInterpolator(), PathInterpolator(0.4, 0.0, 0.2, 1.0), CubicBezierInterpolator.EASE_OUT_BACK)
+        return [round(kind.getInterpolation(0.6), 3) for kind in kinds]
+
+    def smooth(self):
+        self.level = getattr(self, "level", None) or AnimatedFloat(self.screen.views[0], 60, CubicBezierInterpolator.EASE_OUT_QUINT)
+        return self.level

@@ -19,10 +19,16 @@ func ayuGramFittedRowImage(_ image: UIImage?) -> UIImage? {
     }
 }
 
+private let ayuGramRowIcons = NSCache<NSString, UIImage>()
+
 func ayuGramRowIcon(_ symbol: String, color: UIColor) -> UIImage {
     let color = AyuGramAdaptiveIcons.resolve(color)
+    let key = "\(symbol).\(color.argb)" as NSString
+    if let icon = ayuGramRowIcons.object(forKey: key) {
+        return icon
+    }
     let size = CGSize(width: 29.0, height: 29.0)
-    return UIGraphicsImageRenderer(size: size).image { _ in
+    let icon = UIGraphicsImageRenderer(size: size).image { _ in
         color.setFill()
         UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 7.0).fill()
         let configuration = UIImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)
@@ -33,6 +39,8 @@ func ayuGramRowIcon(_ symbol: String, color: UIColor) -> UIImage {
         let glyphSize = CGSize(width: glyph.size.width * fitted, height: glyph.size.height * fitted)
         glyph.draw(in: CGRect(x: (size.width - glyphSize.width) / 2.0, y: (size.height - glyphSize.height) / 2.0, width: glyphSize.width, height: glyphSize.height))
     }
+    ayuGramRowIcons.setObject(icon, forKey: key)
+    return icon
 }
 
 /// A bundled picture cut to the same rounded square as the symbol icons.

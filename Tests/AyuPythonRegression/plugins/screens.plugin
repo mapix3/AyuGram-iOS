@@ -1,0 +1,56 @@
+__id__ = "screens"
+__name__ = "Screens"
+from base_plugin import BasePlugin
+from android_utils import log, run_on_ui_thread
+from java import dynamic_proxy, jclass
+from client_utils import get_last_fragment
+from org.telegram.ui import ThemeActivity, PrivacyControlActivity, SessionsActivity, ContactsActivity, GroupCreateActivity, NotificationsCustomSettingsActivity, LanguageSelectActivity, ActionIntroActivity, ChatEditActivity, CallLogActivity, StickersActivity, PasscodeActivity, CameraScanActivity, PremiumPreviewFragment, FiltersSetupActivity, ChatUsersActivity
+from org.telegram.ui.Components import EmbedBottomSheet
+from org.telegram.ui.Stories.recorder import StoryRecorder
+from org.telegram.ui.Stars import StarsIntroActivity
+from android.os import Bundle
+
+
+class ScreensPlugin(BasePlugin):
+    def on_plugin_load(self):
+        run_on_ui_thread(self.walk)
+
+    def walk(self):
+        here = get_last_fragment()
+        for item in (ThemeActivity(ThemeActivity.THEME_TYPE_NIGHT), ThemeActivity(0), PrivacyControlActivity(PrivacyControlActivity.PRIVACY_RULES_TYPE_BIO, True), SessionsActivity(1), SessionsActivity(SessionsActivity.TYPE_DEVICES), NotificationsCustomSettingsActivity(1, None, None), LanguageSelectActivity(), ActionIntroActivity(ActionIntroActivity.ACTION_TYPE_QR_LOGIN), CallLogActivity(), StickersActivity(5, None), StickersActivity(0, None), PasscodeActivity.determineOpenFragment(), PremiumPreviewFragment("plugin"), FiltersSetupActivity(), StarsIntroActivity(), ContactsActivity(None), GroupCreateActivity(Bundle())):
+            log("open " + type(item).__name__)
+            here.presentFragment(item)
+        arguments = Bundle()
+        arguments.putLong("chat_id", 777)
+        here.presentFragment(ChatEditActivity(arguments))
+        arguments = Bundle()
+        arguments.putLong("chat_id", 778)
+        arguments.putInt("type", 2)
+        here.presentFragment(ChatUsersActivity(arguments))
+        here.presentFragment(jclass("com.exteragram.messenger.preferences.MainPreferencesActivity")())
+        here.presentFragment(jclass("com.radolyn.ayugram.ui.preferences.GhostModePreferencesActivity")())
+        EmbedBottomSheet.show(here, None, None, "YouTube", "text", "https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/embed/dQw4w9WgXcQ", 480, 270, False)
+        StoryRecorder.getInstance(here.getParentActivity(), 0).open(None)
+        CameraScanActivity.showAsSheet(here, False, CameraScanActivity.TYPE_QR, None)
+        picker = ContactsActivity(Bundle())
+        plugin = self
+
+        class One(dynamic_proxy(ContactsActivity.ContactsActivityDelegate)):
+            def didSelectContact(self, user, param, activity):
+                log("contact " + str(user.id) + " " + str(user.first_name) + " " + type(activity).__name__)
+        picker.setDelegate(One())
+        here.presentFragment(picker)
+        many = GroupCreateActivity(Bundle())
+
+        class Many(dynamic_proxy(GroupCreateActivity.ContactsAddActivityDelegate)):
+            def didSelectUsers(self, users, count):
+                log("users " + str([user.id for user in users]) + " " + str(count))
+        many.setDelegate(Many())
+        here.presentFragment(many)
+        ids = GroupCreateActivity(Bundle())
+
+        class Ids(dynamic_proxy(GroupCreateActivity.GroupCreateActivityDelegate)):
+            def didSelectUsers(self, ids):
+                log("ids " + str([int(item) for item in ids]))
+        ids.setDelegate(Ids())
+        here.presentFragment(ids)

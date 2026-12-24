@@ -1,4 +1,6 @@
 import Foundation
+import TelegramPresentationData
+import SGSimpleSettings
 import SwiftSignalKit
 import TelegramCore
 
@@ -18,4 +20,24 @@ public func isAgentBotPeer(appConfiguration: AppConfiguration, peerId: EnginePee
             return false
         }
     })
+}
+
+public func chatIsAgentChat(appConfiguration: AppConfiguration, peerId: EnginePeer.Id?) -> Bool {
+    guard let peerId else {
+        return false
+    }
+    return chatForcesBubbleFreeMode(peerId: peerId) || isAgentBotPeer(appConfiguration: appConfiguration, peerId: peerId)
+}
+
+public func ayuConversationBackdropIsShown() -> Signal<Bool, NoError> {
+    return Signal { subscriber in
+        subscriber.putNext(AyuGramAppearance.shared.showsConversations)
+        let observer = NotificationCenter.default.addObserver(forName: AyuGramAppearance.didChange, object: nil, queue: .main) { _ in
+            subscriber.putNext(AyuGramAppearance.shared.showsConversations)
+        }
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+    |> distinctUntilChanged
 }

@@ -614,6 +614,10 @@ private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([
     return (result, needSeparateContainers, needReactions, isUnsupportedMedia)
 }
 
+private func chatMessageBubblelessStatusFollowsContent(_ contentClass: AnyClass) -> Bool {
+    return contentClass == ChatMessageTextBubbleContentNode.self || contentClass == ChatMessageRestrictedBubbleContentNode.self
+}
+
 private enum ContentNodeOperation {
     case remove(index: Int)
     case insert(index: Int, node: ChatMessageBubbleContentNode)
@@ -811,6 +815,18 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
      
     public let mainContextSourceNode: ContextExtractedContentContainingNode
     private let mainContainerNode: ContextControllerSourceNode
+    
+    override public var dimmedContentNodes: [ASDisplayNode] {
+        var nodes: [ASDisplayNode] = [self.mainContainerNode]
+        if let actionButtonsNode = self.actionButtonsNode {
+            nodes.append(actionButtonsNode)
+        }
+        if let reactionButtonsNode = self.reactionButtonsNode {
+            nodes.append(reactionButtonsNode)
+        }
+        return nodes
+    }
+    
 
     /// The vertical offset the LIST last asked this node to hold, via `updateTrailingItemSpace`.
     ///
@@ -859,6 +875,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     private var swipeToReplyFeedback: HapticFeedback?
     
     private var nameAvatarNode: AvatarNode?
+    private var bubblelessPreviewAvatarNode: AvatarNode?
     private var nameNode: TextNode?
     private var bubblelessHeaderDateNode: TextNode?
     private var bubblelessHeaderViewsIconNode: ASImageNode?
@@ -1877,7 +1894,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         let isSidePanelOpen = item.controllerInteraction.isSidePanelOpen
         
         let fontSize = floor(item.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)
-        let nameFont = Font.semibold(fontSize)
+        let nameFont = Font.semibold(item.bubbleStyle.isBubbleless ? chatMessageBubblelessHeaderNameFontSize(baseDisplaySize: item.presentationData.fontSize.baseDisplaySize) : fontSize)
         let regularFont = Font.regular(fontSize)
 
         let inlineBotPrefixFont = Font.regular(fontSize - 1.0)
@@ -2125,7 +2142,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             // Without bubbles a person's messages in a chat with them carry their avatar (see `ChatMessageItemImpl`); a
             // bot's do not.
-            if bubbleStyle.isBubbleless, effectiveAuthor != nil, chatMessageBubblelessPrivateChatHasAvatar(style: bubbleStyle, isPreview: isPreview, chatPeer: firstMessage.peers[peerId].flatMap({ EnginePeer($0) })) {
+            if bubbleStyle.isBubbleless, effectiveAuthor != nil, chatMessageBubblelessPrivateChatHasAvatar(style: bubbleStyle, isPreview: false, chatPeer: firstMessage.peers[peerId].flatMap({ EnginePeer($0) })) {
                 hasAvatar = true
             }
             
@@ -3072,7 +3089,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
                         
             if case .customChatContents = item.associatedData.subject {
-            } else if !bubbleStyle.isBubbleless && (mosaicRange.upperBound == contentPropertiesAndLayouts.count || contentPropertiesAndLayouts[contentPropertiesAndLayouts.count - 1].3.isAttachment) && (!hasText || item.message.invertMedia) {
+            } else if (!bubbleStyle.isBubbleless || item.message.ayuHistory?.deletedAt != nil) && (mosaicRange.upperBound == contentPropertiesAndLayouts.count || contentPropertiesAndLayouts[contentPropertiesAndLayouts.count - 1].3.isAttachment) && (!hasText || item.message.invertMedia) {
                 let message = item.content.firstMessage
                 
                 var edited = false
@@ -3177,6 +3194,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         
         var replyInfoOriginY: CGFloat = 0.0
         var replyInfoSizeApply: (CGSize, (CGSize, Bool, ListViewItemUpdateAnimation) -> ChatMessageReplyInfoNode?) = (CGSize(), { _, _, _ in nil })
+        var isBubblelessReplyLine = false
         
         var forwardInfoOriginY: CGFloat = 0.0
         var forwardInfoSizeApply: (CGSize, (CGFloat) -> ChatMessageForwardInfoNode?) = (CGSize(), { _ in nil })
@@ -3192,6 +3210,54 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         
         if displayHeader {
             let bubbleWidthInsets: CGFloat = mosaicRange == nil ? layoutConstants.text.bubbleInsets.left + layoutConstants.text.bubbleInsets.right : 0.0
+
+            let hasThreadInfo = !"".isEmpty
+                        
+            var hasReply = replyMessage != nil || replyForward != nil || replyStory != nil || replyIsLoading
+            if !isInstantVideo && hasThreadInfo {
+                if let threadId = item.message.threadId, let replyMessage = replyMessage, Int64(replyMessage.id.id) == threadId {
+                    hasReply = false
+                }
+            }
+            if !isInstantVideo, hasReply, let threadId = item.message.threadId, let replyMessage, replyQuote == nil, case let .replyThread(replyThread) = item.chatLocation, replyThread.isChannelPost, replyMessage.id.id == Int32(clamping: threadId) {
+                hasReply = false
+            }
+            
+            if isSummarized {
+                hasReply = true
+            }
+
+            let laysOutReply = !isInstantVideo && !bubblelessAuthorOnlyHeader && hasReply && (replyMessage != nil || replyForward != nil || replyStory != nil || isSummarized || replyIsLoading)
+            isBubblelessReplyLine = laysOutReply && incoming && bubbleStyle.isBubbleless && !isSummarized
+            if laysOutReply {
+                let sizeAndApply = replyInfoLayout(ChatMessageReplyInfoNode.Arguments(
+                    presentationData: item.presentationData,
+                    strings: item.presentationData.strings,
+                    context: item.context,
+                    type: .bubble(incoming: incoming),
+                    message: replyMessage,
+                    replyForward: replyForward,
+                    quote: replyQuote,
+                    innerSubject: replyInnerSubject,
+                    story: replyStory,
+                    isSummarized: isSummarized,
+                    isLoading: replyIsLoading,
+                    parentMessage: item.message,
+                    constrainedSize: CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 6.0, height: CGFloat.greatestFiniteMagnitude),
+                    animationCache: item.controllerInteraction.presentationContext.animationCache,
+                    animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
+                    associatedData: item.associatedData,
+                    bubbleStyle: bubbleStyle
+                ))
+                replyInfoSizeApply = (sizeAndApply.0, { realSize, synchronousLoads, animation in sizeAndApply.1(realSize, synchronousLoads, animation) })
+            }
+            if isBubblelessReplyLine {
+                headerSize.height = 7.0
+                replyInfoOriginY = headerSize.height
+                headerSize.width = max(headerSize.width, replyInfoSizeApply.0.width + bubbleWidthInsets)
+                headerSize.height += replyInfoSizeApply.0.height + chatMessageBubblelessReplyLineSpacing
+            }
+
             if authorNameString != nil || inlineBotNameString != nil {
                 if headerSize.height.isZero {
                     headerSize.height += 7.0
@@ -3350,7 +3416,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                     // baseline. It is just the time: who signed a post and when a message was edited are at the top of
                     // its context menu. A post keeps its view count after it: an eye and a short number.
                     let dateFont = Font.regular(chatMessageBubblelessHeaderTimeFontSize(baseDisplaySize: item.presentationData.fontSize.baseDisplaySize))
-                    let timeText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(firstMessage), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: item.presentationData.isPreview ? .full : .regular, associatedData: item.associatedData, ignoreAuthor: true)
+                    let timeText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(firstMessage), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: item.presentationData.isPreview ? .full : .regular, associatedData: item.associatedData, ignoreAuthor: true, marksDeleted: isUnsupportedContent)
                     let dateLayout = bubblelessHeaderDateLayout ?? TextNode.asyncLayout(nil)
                     let dateSizeAndApply = dateLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: timeText, font: dateFont, textColor: messageTheme.secondaryTextColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maximumNodeWidth * 0.5), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                     var rankSpace: CGFloat = 0.0
@@ -3488,49 +3554,12 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
             }
             
-            let hasThreadInfo = !"".isEmpty
-                        
-            var hasReply = replyMessage != nil || replyForward != nil || replyStory != nil || replyIsLoading
-            if !isInstantVideo && hasThreadInfo {
-                if let threadId = item.message.threadId, let replyMessage = replyMessage, Int64(replyMessage.id.id) == threadId {
-                    hasReply = false
-                }
-            }
-            if !isInstantVideo, hasReply, let threadId = item.message.threadId, let replyMessage, replyQuote == nil, case let .replyThread(replyThread) = item.chatLocation, replyThread.isChannelPost, replyMessage.id.id == Int32(clamping: threadId) {
-                hasReply = false
-            }
-            
-            if isSummarized {
-                hasReply = true
-            }
-                        
-            if !isInstantVideo && !bubblelessAuthorOnlyHeader, hasReply, (replyMessage != nil || replyForward != nil || replyStory != nil || isSummarized || replyIsLoading) {
+            if laysOutReply && !isBubblelessReplyLine {
                 if headerSize.height.isZero {
                     headerSize.height += 11.0
                 } else {
                     headerSize.height += 2.0
                 }
-                let sizeAndApply = replyInfoLayout(ChatMessageReplyInfoNode.Arguments(
-                    presentationData: item.presentationData,
-                    strings: item.presentationData.strings,
-                    context: item.context,
-                    type: .bubble(incoming: incoming),
-                    message: replyMessage,
-                    replyForward: replyForward,
-                    quote: replyQuote,
-                    innerSubject: replyInnerSubject,
-                    story: replyStory,
-                    isSummarized: isSummarized,
-                    isLoading: replyIsLoading,
-                    parentMessage: item.message,
-                    constrainedSize: CGSize(width: maximumNodeWidth - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 6.0, height: CGFloat.greatestFiniteMagnitude),
-                    animationCache: item.controllerInteraction.presentationContext.animationCache,
-                    animationRenderer: item.controllerInteraction.presentationContext.animationRenderer,
-                    associatedData: item.associatedData,
-                    bubbleStyle: bubbleStyle
-                ))
-                replyInfoSizeApply = (sizeAndApply.0, { realSize, synchronousLoads, animation in sizeAndApply.1(realSize, synchronousLoads, animation) })
-                
                 replyInfoOriginY = headerSize.height
                 headerSize.width = max(headerSize.width, replyInfoSizeApply.0.width + bubbleWidthInsets)
                 headerSize.height += replyInfoSizeApply.0.height + 7.0
@@ -4037,7 +4066,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 } else {
                     maxContentWidth = max(maxContentWidth, contentNodeWidth)
                 }
-                if bubbleStyle == .bubbleless && contentPropertiesAndLayouts[i].3.neighborType == .media {
+                if bubbleStyle == .bubbleless && (contentPropertiesAndLayouts[i].3.neighborType == .media || (item.message.ayuHistory?.deletedAt != nil && chatMessageBubblelessStatusFollowsContent(contentNodeMessagesAndClasses[i].1))) {
                     bubblelessMediaWidths[i] = contentNodeWidth
                 }
                 
@@ -4466,6 +4495,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 forwardInfoOriginY: layoutInsets.top + forwardInfoOriginY + detachedContentNodesHeight + additionalTopHeight,
                 replyInfoSizeApply: replyInfoSizeApply,
                 replyInfoOriginY: layoutInsets.top + replyInfoOriginY + detachedContentNodesHeight + additionalTopHeight,
+                isBubblelessReplyLine: isBubblelessReplyLine,
                 removedContentNodeIndices: removedContentNodeIndices,
                 updatedContentNodeOrder: updatedContentNodeOrder,
                 addedContentNodes: addedContentNodes,
@@ -4555,6 +4585,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         forwardInfoOriginY: CGFloat,
         replyInfoSizeApply: (CGSize, (CGSize, Bool, ListViewItemUpdateAnimation) -> ChatMessageReplyInfoNode?),
         replyInfoOriginY: CGFloat,
+        isBubblelessReplyLine: Bool,
         removedContentNodeIndices: [Int]?,
         updatedContentNodeOrder: Bool,
         addedContentNodes: [(Message, Bool, ChatMessageBubbleContentNode, Int?)]?,
@@ -4771,6 +4802,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         var bubblelessLiftHeaderParts: [ChatMessageBubblelessLiftPart] = []
         var bubblelessLiftParts: [ChatMessageBubblelessLiftPart] = []
         var bubblelessLiftPartsByStableId: [UInt32: [ChatMessageBubblelessLiftPart]] = [:]
+        var bubblelessReplyLineFrame: CGRect?
+        if isBubblelessReplyLine {
+            bubblelessReplyLineFrame = CGRect(origin: CGPoint(x: contentOrigin.x + (bubblelessCardTopInset != nil ? 0.0 : layoutConstants.text.bubbleInsets.left), y: layoutConstants.bubble.contentInsets.top + replyInfoOriginY), size: replyInfoSizeApply.0)
+        }
         if let nameNode = nameNodeSizeApply.1() {
             strongSelf.nameNode = nameNode
             nameNode.displaysAsynchronously = !item.presentationData.isPreview && !item.presentationData.theme.theme.forceSync
@@ -4987,11 +5022,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             if item.bubbleStyle.isBubbleless, let bubblelessLeadCenterY {
                 bubblelessCheckAnchor = .lead(centerY: nameNodeFrame.minY + bubblelessLeadCenterY)
-                bubblelessRowBandNameTop = nameNodeFrame.minY
+                bubblelessRowBandNameTop = min(nameNodeFrame.minY, bubblelessReplyLineFrame?.minY ?? nameNodeFrame.minY)
             }
             if hasAvatar, let bubblelessLeadCenterY {
                 // The run's avatar header starts where the avatar, centered on the lead, has its top.
-                bubblelessAvatarBandTrim = nameNodeFrame.minY + bubblelessLeadCenterY - chatMessageAvatarHeaderSize * 0.5
+                bubblelessAvatarBandTrim = nameNodeFrame.minY + bubblelessLeadCenterY - chatMessageBubblelessAvatarSize * 0.5
                 headsBubblelessAvatarRun = true
             }
             
@@ -5661,11 +5696,14 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
         
         var replyInfoFrame = CGRect(origin: CGPoint(x: contentOrigin.x + layoutConstants.text.bubbleInsets.left, y: layoutConstants.bubble.contentInsets.top + replyInfoOriginY), size: CGSize(width: backgroundFrame.width - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 6.0, height: replyInfoSizeApply.0.height))
-        if item.bubbleStyle == .bubbleless {
+        if item.bubbleStyle == .bubbleless || bubblelessReplyLineFrame != nil {
             // Without a bubble to fill, a reply is as wide as what it quotes.
             replyInfoFrame.size.width = min(replyInfoFrame.width, replyInfoSizeApply.0.width)
         }
-        if item.bubbleStyle.isBubbleless, replyInfoSizeApply.0.height > 0.0 {
+        if let bubblelessReplyLineFrame {
+            replyInfoFrame.origin = bubblelessReplyLineFrame.origin
+            bubblelessLiftHeaderParts.append(.textLines(replyInfoFrame))
+        } else if item.bubbleStyle.isBubbleless, replyInfoSizeApply.0.height > 0.0 {
             bubblelessLiftParts.append(.block(replyInfoFrame))
         }
         if let replyInfoNode = replyInfoSizeApply.1(replyInfoFrame.size, synchronousLoads, animation) {
@@ -6182,7 +6220,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         // the run's avatar centres on the banner in the middle of the strip, clear of the torn edges.
         let bubblelessStripZones = chatMessageBubblelessTornStripZones(style: item.bubbleStyle, isUnsupportedMessage: isUnsupportedMessage, zones: unsupportedZones)
         if headsBubblelessAvatarRun, let stripFrame = bubblelessStripZones.first {
-            bubblelessAvatarBandTrim = stripFrame.midY - chatMessageAvatarHeaderSize * 0.5
+            bubblelessAvatarBandTrim = stripFrame.midY - chatMessageBubblelessAvatarSize * 0.5
         }
         if let stripFrame = bubblelessStripZones.first {
             bubblelessCheckAnchor = .strip(stripFrame)
@@ -6795,6 +6833,38 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         if strongSelf.bubblelessLift != bubblelessLift {
             strongSelf.bubblelessLift = bubblelessLift
         }
+        var bubblelessShade: ChatMessageBubblelessShade?
+        if item.bubbleStyle.isBubbleless && item.presentationData.chatBubbleCorners.plainOnWallpaper {
+            var parts = bubblelessLiftHeaderParts + bubblelessLiftParts
+            if let bubblelessCardLiftFrame {
+                parts.append(.outline(bubblelessCardLiftFrame))
+            }
+            bubblelessShade = chatMessageBubblelessShade(parts: parts, rowTop: 0.0, rowBottom: layout.contentSize.height, joinsAbove: inputParams.dateHeaderAtBottom.hasShadeAbove, joinsBelow: inputParams.dateHeaderAtBottom.hasShadeBelow)
+        }
+        strongSelf.updateBubblelessShade(bubblelessShade, presentationData: item.presentationData, animation: animation)
+        var bubblelessReplyHook: ChatMessageBubblelessReplyHook?
+        if headsBubblelessAvatarRun, bubblelessStripZones.isEmpty, let bubblelessReplyLineFrame {
+            bubblelessReplyHook = chatMessageBubblelessReplyHook(lineFrame: bubblelessReplyLineFrame, avatarMinX: params.leftInset + chatMessageBubblelessAvatarInset, avatarTop: bubblelessAvatarBandTrim)
+        }
+        strongSelf.updateBubblelessReplyHook(bubblelessReplyHook, presentationData: item.presentationData, animation: animation)
+        if headsBubblelessAvatarRun, item.presentationData.isPreview, let author = item.content.firstMessage.author, let chatPeer = item.content.firstMessage.peers[item.content.firstMessage.id.peerId], chatMessageBubblelessPrivateChatHasAvatar(style: item.bubbleStyle, isPreview: false, chatPeer: EnginePeer(chatPeer)) {
+            let previewAvatarNode: AvatarNode
+            if let current = strongSelf.bubblelessPreviewAvatarNode {
+                previewAvatarNode = current
+            } else {
+                previewAvatarNode = AvatarNode(font: avatarPlaceholderFont(size: 18.0))
+                previewAvatarNode.isUserInteractionEnabled = false
+                strongSelf.bubblelessPreviewAvatarNode = previewAvatarNode
+                strongSelf.addSubnode(previewAvatarNode)
+            }
+            let previewAvatarSize = CGSize(width: chatMessageBubblelessAvatarSize, height: chatMessageBubblelessAvatarSize)
+            previewAvatarNode.frame = CGRect(origin: CGPoint(x: params.leftInset + chatMessageBubblelessAvatarInset, y: bubblelessAvatarBandTrim), size: previewAvatarSize)
+            previewAvatarNode.updateSize(size: previewAvatarSize)
+            previewAvatarNode.setPeer(context: item.context, theme: item.presentationData.theme.theme, peer: EnginePeer(author), synchronousLoad: true, displayDimensions: previewAvatarSize)
+        } else if let previewAvatarNode = strongSelf.bubblelessPreviewAvatarNode {
+            strongSelf.bubblelessPreviewAvatarNode = nil
+            previewAvatarNode.removeFromSupernode()
+        }
         strongSelf.bubblelessLiftHidesHeader = bubblelessLiftHidesHeader
         if let cardNode = strongSelf.bubblelessLiftCardNode, let bubblelessLift {
             // A message that relayouts while lifted (a reaction added as the menu closes) keeps its card fitted.
@@ -7123,7 +7193,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                         guard let self, let item = self.item, let replyInfoNode else {
                                             return
                                         }
-                                        if attribute.isQuote, !replyInfoNode.isQuoteExpanded {
+                                        if attribute.isQuote, replyInfoNode.expandsQuoteOnTap {
                                             replyInfoNode.isQuoteExpanded = true
                                             item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
                                             return
@@ -7155,7 +7225,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                                     guard let self, let item = self.item, let replyInfoNode else {
                                         return
                                     }
-                                    if attribute.isQuote, !replyInfoNode.isQuoteExpanded {
+                                    if attribute.isQuote, replyInfoNode.expandsQuoteOnTap {
                                         replyInfoNode.isQuoteExpanded = true
                                         item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
                                         return
@@ -8969,7 +9039,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 transition.updateAlpha(node: cardNode, alpha: 1.0)
             }
             if self.bubblelessLiftHidesHeader && self.bubblelessLiftHiddenHeader == nil {
-                let headerNodes = [self.nameNode, self.bubblelessHeaderDateNode, self.bubblelessHeaderViewsIconNode, self.bubblelessHeaderViewsNode].compactMap { $0 }
+                let replyLineNode = self.replyInfoNode.flatMap { $0.isLine ? $0 : nil }
+                let headerNodes = [self.nameNode, self.bubblelessHeaderDateNode, self.bubblelessHeaderViewsIconNode, self.bubblelessHeaderViewsNode, replyLineNode].compactMap { $0 }
                 // The header's badges and icons keep alphas of their own, so they are hidden rather than faded.
                 let badgeNodes: [ASDisplayNode?] = [self.nameAvatarNode, self.rankBackgroundNode, self.rankBadgeNode, self.ephemeralBadgeBackgroundNode, self.ephemeralBadgeTextNode, self.boostBadgeNode]
                 let badgeViews: [UIView?] = [self.nameNavigateButton, self.credibilityIconView, self.verificationIconView, self.ephemeralBadgeIconNode, self.boostIconNode]

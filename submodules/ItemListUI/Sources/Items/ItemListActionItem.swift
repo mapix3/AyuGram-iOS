@@ -17,7 +17,7 @@ public enum ItemListActionAlignment {
     case center
 }
 
-public class ItemListActionItem: ListViewItem, ItemListItem {
+public class ItemListActionItem: ListViewItem, ItemListTitledItem {
     let presentationData: ItemListPresentationData
     let systemStyle: ItemListSystemStyle
     let title: String
@@ -29,6 +29,10 @@ public class ItemListActionItem: ListViewItem, ItemListItem {
     let longTapAction: (() -> Void)?
     let clearHighlightAutomatically: Bool
     public let tag: Any?
+    
+    public var focusTitle: String {
+        return self.title
+    }
     
     public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, title: String, kind: ItemListActionKind, alignment: ItemListActionAlignment, sectionId: ItemListSectionId, style: ItemListStyle, action: @escaping () -> Void, longTapAction: (() -> Void)? = nil, clearHighlightAutomatically: Bool = true, tag: Any? = nil) {
         self.presentationData = presentationData
@@ -73,6 +77,8 @@ public class ItemListActionItem: ListViewItem, ItemListItem {
                         })
                     }
                 }
+            } else {
+                assertionFailure()
             }
         }
     }

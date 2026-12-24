@@ -8,6 +8,8 @@ class UpdateMessageService: NSObject, NetworkEngineUpdateSink {
     var peerId: PeerId!
     private var ignoresShortSentMessages = false
     let pipe: ValuePipe<[UpdateGroup]> = ValuePipe()
+    weak var ayuNetwork: Network?
+    private var ayuPluginFilter: AyuPluginUpdateFilter?
     
     override init() {
         super.init()
@@ -17,10 +19,21 @@ class UpdateMessageService: NSObject, NetworkEngineUpdateSink {
         self.init()
         self.peerId = peerId
         self.ignoresShortSentMessages = ignoresShortSentMessages
+        self.ayuPluginFilter = AyuPluginUpdateFilter(traffic: { [weak self] in
+            return self?.ayuNetwork?.ayuPluginTraffic.traffic
+        }, deliver: { [weak self] updates in
+            self?.addUpdates(updates)
+        })
     }
     
     func networkSessionDidReset(valid: NetworkSessionResetValidRequests) {
-        self.pipe.putNext([.reset(valid)])
+        guard let ayuPluginFilter = self.ayuPluginFilter else {
+            self.pipe.putNext([.reset(valid)])
+            return
+        }
+        ayuPluginFilter.barrier { [weak self] in
+            self?.pipe.putNext([.reset(valid)])
+        }
     }
     
     func putNext(_ groups: [UpdateGroup]) {
@@ -29,7 +42,11 @@ class UpdateMessageService: NSObject, NetworkEngineUpdateSink {
     
     func networkSessionDidReceive(message: Any) {
         if let updates = (message as? BoxedMessage)?.body as? Api.Updates {
-            self.addUpdates(updates)
+            if let ayuPluginFilter = self.ayuPluginFilter {
+                ayuPluginFilter.push(updates)
+            } else {
+                self.addUpdates(updates)
+            }
         }
     }
     

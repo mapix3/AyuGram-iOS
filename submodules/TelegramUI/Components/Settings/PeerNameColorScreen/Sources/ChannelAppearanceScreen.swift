@@ -205,6 +205,7 @@ final class ChannelAppearanceScreenComponent: Component {
         private var updatedPeerProfileEmoji: Int64??
         private var updatedPeerStatus: PeerEmojiStatus??
         private var updatedPeerWallpaper: WallpaperSelectionResult?
+        private var plainPreview: PlainChatPreview?
         private var updatedPeerEmojiPack: StickerPackCollectionInfo??
         private var temporaryPeerWallpaper: TelegramWallpaper?
         
@@ -439,7 +440,7 @@ final class ChannelAppearanceScreenComponent: Component {
             )
         }
         
-        private func applySettings() {
+        private func applySettings(wallpaperConfirmed: Bool = false) {
             guard let component = self.component, let resolvedState = self.resolveState(), let premiumConfiguration = self.premiumConfiguration, let requiredBoostSubject = self.requiredBoostSubject else {
                 return
             }
@@ -454,6 +455,15 @@ final class ChannelAppearanceScreenComponent: Component {
             let requiredLevel = requiredBoostSubject.requiredLevel(group: self.isGroup, context: component.context, configuration: premiumConfiguration)
             if let boostLevel = self.boostLevel, requiredLevel > boostLevel {
                 self.displayBoostLevels(subject: requiredBoostSubject)
+                return
+            }
+            
+            if !wallpaperConfirmed, case let .emoticon(emoticon) = self.updatedPeerWallpaper, self.contentsData?.peerWallpaper != .emoticon(emoticon) {
+                confirmPlainChatWallpaper(context: component.context, peerId: component.peerId, present: { controller in
+                    self.environment?.controller()?.present(controller, in: .window(.root))
+                }, proceed: { [weak self] in
+                    self?.applySettings(wallpaperConfirmed: true)
+                })
                 return
             }
                         
@@ -1508,6 +1518,23 @@ final class ChannelAppearanceScreenComponent: Component {
                 chatPreviewWallpaper = initialWallpaper
             }
             
+            var chatPreviewCorners = presentationData.chatBubbleCorners
+            if !chatPreviewCorners.bubbleMode {
+                let plainPreview: PlainChatPreview
+                if let current = self.plainPreview {
+                    plainPreview = current
+                } else {
+                    plainPreview = PlainChatPreview(context: component.context)
+                    plainPreview.updated = { [weak self] in
+                        self?.state?.updated(transition: .immediate)
+                    }
+                    self.plainPreview = plainPreview
+                }
+                let plainPresentationData = plainPreview.presentationData(presentationData, wallpaper: chatPreviewWallpaper, night: presentationData.autoNightModeTriggered)
+                chatPreviewTheme = plainPresentationData.theme
+                chatPreviewCorners = plainPresentationData.chatBubbleCorners
+            }
+            
             if !isGroup {
                 let messageItem = PeerNameColorChatPreviewItem.MessageItem(
                     outgoing: false,
@@ -1559,7 +1586,7 @@ final class ChannelAppearanceScreenComponent: Component {
                                     strings: environment.strings,
                                     sectionId: 0,
                                     fontSize: presentationData.chatFontSize,
-                                    chatBubbleCorners: presentationData.chatBubbleCorners,
+                                    chatBubbleCorners: chatPreviewCorners,
                                     wallpaper: chatPreviewWallpaper,
                                     dateTimeFormat: environment.dateTimeFormat,
                                     nameDisplayOrder: presentationData.nameDisplayOrder,
@@ -1682,7 +1709,7 @@ final class ChannelAppearanceScreenComponent: Component {
                                 strings: environment.strings,
                                 sectionId: 0,
                                 fontSize: presentationData.chatFontSize,
-                                chatBubbleCorners: presentationData.chatBubbleCorners,
+                                chatBubbleCorners: chatPreviewCorners,
                                 wallpaper: chatPreviewWallpaper,
                                 dateTimeFormat: environment.dateTimeFormat,
                                 nameDisplayOrder: presentationData.nameDisplayOrder,

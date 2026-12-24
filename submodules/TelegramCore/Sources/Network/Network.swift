@@ -975,6 +975,7 @@ public final class Network: NSObject {
     private let baseTcpConnectionInterfaceFactory: ((MTTcpConnectionInterfaceDelegate, DispatchQueue) -> MTTcpConnectionInterface)?
     private let isAppExtension: Bool
     let ayuOfflineGuard = AyuOfflineGuard()
+    let ayuPluginTraffic = AyuPluginTrafficBox()
     /// The account's launch timeline (`LaunchSyncTimeline`): the main app's account networks only.
     let launchTimeline: LaunchSyncTimeline?
     /// The launch lead (launch sync time, Part 3): true on a network whose main session awaits one, until the first
@@ -1469,6 +1470,15 @@ public final class Network: NSObject {
     }
     
     func requestWithAdditionalInfo<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), info: NetworkRequestAdditionalInfo, tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<NetworkRequestResult<T>, MTRpcError> {
+        return ayuPluginRequestWithInfo(box: self.ayuPluginTraffic, date: self.ayuPluginDate(), data: data, direct: self.ayuDirectRequestWithAdditionalInfo(data, info: info, tag: tag, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError), send: { [weak self] payload, parser in
+            guard let self else {
+                return .never()
+            }
+            return self.ayuDirectRequestWithAdditionalInfo((data.0, Buffer(data: payload), parser), info: info, tag: tag, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError)
+        })
+    }
+
+    private func ayuDirectRequestWithAdditionalInfo<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), info: NetworkRequestAdditionalInfo, tag: NetworkRequestDependencyTag?, automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)?) -> Signal<NetworkRequestResult<T>, MTRpcError> {
         let requestService = self.requestService
         let ayuOfflineGuard = self.ayuOfflineGuard
         let ayuMethodName = data.0.name
@@ -1521,6 +1531,19 @@ public final class Network: NSObject {
     /// `started` is called once with the request's id, when the request is handed to the gate. `asLaunchLead`: the
     /// request is the launch lead if it is the first to ask (it takes `launchLeadAvailable` at its start).
     func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil, asLaunchLead: Bool = false, started: ((NetworkRequestId) -> Void)? = nil) -> Signal<T, MTRpcError> {
+        let direct = self.ayuDirectRequest(data, tag: tag, automaticFloodWait: automaticFloodWait, failOnServerErrors: failOnServerErrors, onFloodWaitError: onFloodWaitError, asLaunchLead: asLaunchLead, started: started)
+        if asLaunchLead {
+            return direct
+        }
+        return ayuPluginRequest(box: self.ayuPluginTraffic, date: self.ayuPluginDate(), data: data, direct: direct, send: { [weak self] payload, parser in
+            guard let self else {
+                return .never()
+            }
+            return self.ayuDirectRequest((data.0, Buffer(data: payload), parser), tag: tag, automaticFloodWait: automaticFloodWait, failOnServerErrors: failOnServerErrors, onFloodWaitError: onFloodWaitError, asLaunchLead: false, started: started)
+        })
+    }
+
+    private func ayuDirectRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag?, automaticFloodWait: Bool, failOnServerErrors: Bool, onFloodWaitError: ((String) -> Void)?, asLaunchLead: Bool, started: ((NetworkRequestId) -> Void)?) -> Signal<T, MTRpcError> {
         let requestService = self.requestService
         let ayuOfflineGuard = self.ayuOfflineGuard
         let ayuMethodName = data.0.name

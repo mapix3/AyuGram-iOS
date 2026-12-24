@@ -14,6 +14,7 @@ import SettingsModel
 import WalletContext
 import NewsFeedSupport
 import DeviceAccess
+import SettingsUI
 
 /// What a Settings row's tap does (today's `PeerInfoInteraction` calls from `PeerInfoSettingsItems.swift`).
 enum SettingsRowAction {
@@ -51,7 +52,7 @@ enum SettingsRowBuilder {
         return balanceText(formatted, fontSize: fontSize, color: color, dateTimeFormat: dateTimeFormat)
     }
 
-    static func build(sections model: [(section: SettingsSection, rows: [SettingsRow])], data: PeerInfoScreenData, context: AccountContext, presentationData: PresentationData, rowsContext c: ProfileBotRowsContext, botIcons: [EnginePeer.Id: UIImage], openFaq: @escaping (String) -> Void, accountInteraction: (AccountRecordId) -> ProfileMemberRowContent.ItemInteraction?, contents: inout [String: ProfileInfoRowCustomContent]) -> SettingsCardRows {
+    static func build(sections model: [(section: SettingsSection, rows: [SettingsRow])], data: PeerInfoScreenData, context: AccountContext, presentationData: PresentationData, rowsContext c: ProfileBotRowsContext, isPhoneCovered: Bool, botIcons: [EnginePeer.Id: UIImage], openFaq: @escaping (String) -> Void, accountInteraction: (AccountRecordId) -> ProfileMemberRowContent.ItemInteraction?, contents: inout [String: ProfileInfoRowCustomContent]) -> SettingsCardRows {
         let strings = presentationData.strings
         let theme = c.theme
         let dateTimeFormat = presentationData.dateTimeFormat
@@ -103,7 +104,10 @@ enum SettingsRowBuilder {
                         if case let .user(user) = data.peer {
                             phone = user.phone ?? ""
                         }
-                        let phoneNumber = formatPhoneNumber(context: context, number: phone)
+                        var phoneNumber = formatPhoneNumber(context: context, number: phone)
+                        if isPhoneCovered {
+                            phoneNumber = coveredPhoneNumber(phoneNumber)
+                        }
                         let anchor = strings.Settings_CheckPhoneNumberFAQAnchor
                         cardRows.append(notice("phone.notice", title: strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: strings.Settings_CheckPhoneNumberText, isWarning: false, linkAction: { link in
                             if case .tap = link {

@@ -381,7 +381,7 @@ private final class ChatMessageDateContentNode: ASDisplayNode {
     /// island in the primary text colour, and once scrolling stops the island dematerialises (glass under a fading parent
     /// breaks) while its label fades. With bubbles this only restores what it changed.
     private func updateBubblelessIsland(transition: ComponentTransition) {
-        guard !self.presentationData.chatBubbleCorners.bubbleMode else {
+        guard self.presentationData.chatBubbleCorners.standsOnPlainPage else {
             if self.hasBubblelessState {
                 self.hasBubblelessState = false
                 self.backgroundNode.alpha = 1.0
@@ -469,7 +469,7 @@ private final class ChatMessageDateContentNode: ASDisplayNode {
     
     /// Without bubbles the parked date that has gone takes no taps.
     var bubblelessTakesTaps: Bool? {
-        guard !self.presentationData.chatBubbleCorners.bubbleMode else {
+        guard self.presentationData.chatBubbleCorners.standsOnPlainPage else {
             return nil
         }
         return chatMessageBubblelessDateState(stickDistanceFactor: self.stickDistanceFactor, isFlashing: self.isFlashing).takesTaps
@@ -1040,10 +1040,6 @@ public final class ChatMessageDateHeaderNodeImpl: ListViewItemHeaderNode, ChatMe
     }
 }
 
-private func avatarHeaderSize() -> CGFloat {
-    return chatMessageAvatarHeaderSize
-}
-
 public final class ChatMessageAvatarHeader: ListViewItemHeader {
     public struct Id: Hashable {
         public var peerId: EnginePeer.Id
@@ -1061,8 +1057,10 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
     public let context: AccountContext
     public let controllerInteraction: ChatControllerInteraction?
     public let storyStats: EnginePeerStoryStats?
+    private let messageIndex: EngineMessage.Index
+    private let startsRun: Bool
 
-    public init(timestamp: Int32, peerId: EnginePeer.Id, peer: EnginePeer?, messageReference: MessageReference?, message: EngineMessage, presentationData: ChatPresentationData, context: AccountContext, controllerInteraction: ChatControllerInteraction?, storyStats: EnginePeerStoryStats?) {
+    public init(timestamp: Int32, peerId: EnginePeer.Id, peer: EnginePeer?, messageReference: MessageReference?, message: EngineMessage, presentationData: ChatPresentationData, context: AccountContext, controllerInteraction: ChatControllerInteraction?, storyStats: EnginePeerStoryStats?, startsRun: Bool = false) {
         let message = message._asMessage()
         self.peerId = peerId
         self.peer = peer
@@ -1078,6 +1076,9 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
             effectiveTimestamp = forwardInfo.date
         }
         self.effectiveTimestamp = effectiveTimestamp
+        self.messageIndex = message.index
+        self.startsRun = startsRun
+        self.height = chatMessageAvatarHeaderMetrics(bubbleMode: presentationData.chatBubbleCorners.bubbleMode).size
 
         self.presentationData = presentationData
         self.context = context
@@ -1099,12 +1100,18 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
     public let stickDirection: ListViewItemHeaderStickDirection
     public let stickOverInsets: Bool = false
 
-    public let height: CGFloat = avatarHeaderSize()
+    public let height: CGFloat
 
     public func combinesWith(other: ListViewItemHeader) -> Bool {
         if let other = other as? ChatMessageAvatarHeader, other.id == self.id {
             if abs(self.effectiveTimestamp - other.effectiveTimestamp) >= chatMessageBubblelessRunInterval {
                 return false
+            }
+            if self.messageIndex != other.messageIndex {
+                let later = self.messageIndex > other.messageIndex ? self : other
+                if later.startsRun {
+                    return false
+                }
             }
             return true
         } else {
@@ -1129,6 +1136,7 @@ public final class ChatMessageAvatarHeader: ListViewItemHeader {
 }
 
 private let avatarFont = avatarPlaceholderFont(size: 16.0)
+private let bubblelessAvatarFont = avatarPlaceholderFont(size: 18.0)
 
 private let maxVideoLoopCount = 3
 
@@ -1153,6 +1161,10 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
     private var backgroundContent: WallpaperBubbleBackgroundNode?
     
     private var isAvatarHidden: Bool = false
+    
+    private var avatarSize: CGFloat {
+        return chatMessageAvatarHeaderMetrics(bubbleMode: self.presentationData.chatBubbleCorners.bubbleMode).size
+    }
     
     private var trackingIsInHierarchy: Bool = false {
         didSet {
@@ -1179,7 +1191,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
 
         self.containerNode = ContextControllerSourceNode()
 
-        self.avatarNode = AvatarNode(font: avatarFont)
+        self.avatarNode = AvatarNode(font: presentationData.chatBubbleCorners.bubbleMode ? avatarFont : bubblelessAvatarFont)
         self.avatarNode.contentNode.displaysAsynchronously = !presentationData.isPreview
 
         let isRotated = controllerInteraction?.chatIsRotated ?? true
@@ -1230,9 +1242,9 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         if let previousPeer = self.peer?._asPeer(), previousPeer.nameColor != peer.nameColor || previousPeer.smallProfileImage != peer.smallProfileImage || previousPeer.displayLetters != peer.displayLetters {
             self.peer = enginePeer
             if peer.smallProfileImage != nil {
-                self.avatarNode.setPeerV2(context: self.context, theme: self.presentationData.theme.theme, peer: enginePeer, authorOfMessage: self.messageReference, overrideImage: nil, emptyColor: .black, synchronousLoad: false, displayDimensions: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+                self.avatarNode.setPeerV2(context: self.context, theme: self.presentationData.theme.theme, peer: enginePeer, authorOfMessage: self.messageReference, overrideImage: nil, emptyColor: .black, synchronousLoad: false, displayDimensions: CGSize(width: self.avatarSize, height: self.avatarSize))
             } else {
-                self.avatarNode.setPeer(context: self.context, theme: self.presentationData.theme.theme, peer: enginePeer, authorOfMessage: self.messageReference, overrideImage: nil, emptyColor: .black, synchronousLoad: false, displayDimensions: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+                self.avatarNode.setPeer(context: self.context, theme: self.presentationData.theme.theme, peer: enginePeer, authorOfMessage: self.messageReference, overrideImage: nil, emptyColor: .black, synchronousLoad: false, displayDimensions: CGSize(width: self.avatarSize, height: self.avatarSize))
             }
         }
     }
@@ -1250,9 +1262,9 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
             overrideImage = .deletedIcon
         }
         if peer.smallProfileImage != nil {
-            self.avatarNode.setPeerV2(context: context, theme: theme, peer: enginePeer, authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+            self.avatarNode.setPeerV2(context: context, theme: theme, peer: enginePeer, authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: self.avatarSize, height: self.avatarSize))
         } else {
-            self.avatarNode.setPeer(context: context, theme: theme, peer: enginePeer, authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+            self.avatarNode.setPeer(context: context, theme: theme, peer: enginePeer, authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: self.avatarSize, height: self.avatarSize))
         }
         
         if peer.isPremium && context.sharedContext.energyUsageSettings.autoplayVideo {
@@ -1293,7 +1305,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
                             strongSelf.avatarNode.contentNode.addSubnode(videoNode)
                             strongSelf.avatarVideoNode = videoNode
                         }
-                        videoNode.update(peer: enginePeer, photo: photo, size: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+                        videoNode.update(peer: enginePeer, photo: photo, size: CGSize(width: strongSelf.avatarSize, height: strongSelf.avatarSize))
                         
                         if strongSelf.hierarchyTrackingLayer == nil {
                             let hierarchyTrackingLayer = HierarchyTrackingLayer()
@@ -1396,6 +1408,9 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
 
     public func updatePresentationData(_ presentationData: ChatPresentationData, context: AccountContext) {
         if self.presentationData !== presentationData {
+            if self.presentationData.chatBubbleCorners.bubbleMode != presentationData.chatBubbleCorners.bubbleMode {
+                self.avatarNode.font = presentationData.chatBubbleCorners.bubbleMode ? avatarFont : bubblelessAvatarFont
+            }
             self.presentationData = presentationData
             self.setNeedsLayout()
         }
@@ -1405,8 +1420,8 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         // Without bubbles the message rows trim the run so that its top edge is already where the avatar
         // belongs, level with the author's name and first line.
         let avatarOriginY: CGFloat = self.presentationData.chatBubbleCorners.bubbleMode ? -3.0 : 0.0
-        transition.updateFrame(node: self.containerNode, frame: CGRect(origin: CGPoint(x: leftInset + chatMessageAvatarHeaderInset, y: avatarOriginY), size: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize())))
-        let avatarFrame = CGRect(origin: CGPoint(), size: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
+        transition.updateFrame(node: self.containerNode, frame: CGRect(origin: CGPoint(x: leftInset + chatMessageAvatarHeaderMetrics(bubbleMode: self.presentationData.chatBubbleCorners.bubbleMode).inset, y: avatarOriginY), size: CGSize(width: self.avatarSize, height: self.avatarSize)))
+        let avatarFrame = CGRect(origin: CGPoint(), size: CGSize(width: self.avatarSize, height: self.avatarSize))
         self.avatarNode.position = avatarFrame.center
         self.avatarNode.bounds = CGRect(origin: CGPoint(), size: avatarFrame.size)
         self.avatarNode.updateSize(size: avatarFrame.size)
@@ -1450,7 +1465,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
         var avatarTransform: CATransform3D = CATransform3DIdentity
         if isHidden {
             let scale: CGFloat = isHidden ? 0.001 : 1.0
-            avatarTransform = CATransform3DTranslate(avatarTransform, -avatarHeaderSize() * 0.5, avatarHeaderSize() * 0.5, 0.0)
+            avatarTransform = CATransform3DTranslate(avatarTransform, -self.avatarSize * 0.5, self.avatarSize * 0.5, 0.0)
             avatarTransform = CATransform3DScale(avatarTransform, scale, scale, 1.0)
         }
         transition.updateTransform(node: self.avatarNode, transform: avatarTransform)

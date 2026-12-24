@@ -1,0 +1,91 @@
+__id__ = "media"
+__name__ = "Media"
+import os, traceback, time
+from base_plugin import BasePlugin, HookResult, HookStrategy, MenuItemData, MenuItemType
+from android_utils import log, run_on_ui_thread
+from client_utils import *
+from client_utils import get_file_loader, run_on_queue, get_messages_controller, get_connections_manager, send_request, get_last_fragment
+from org.telegram.messenger import FileLoader, MessageObject, MediaController, ImageLocation, FileRefController, NotificationCenter, UserConfig, MediaDataController, AccountInstance, UserObject, ChatObject, AndroidUtilities, LocaleController, SharedConfig, Emoji, ImageReceiver, SendMessagesHelper
+from org.telegram.tgnet import TLRPC, RequestDelegate
+from org.telegram.ui import ChatActivity, ProfileActivity, LaunchActivity, PhotoViewer
+from org.telegram.ui.Components import BulletinFactory, AlertsCreator
+from java import dynamic_proxy, jclass
+
+def check(name, fn):
+    try:
+        value = fn()
+        log(name + " = " + repr(value)[:300])
+    except Exception as e:
+        log("FAIL " + name + ": " + type(e).__name__ + " " + str(e) + "\n" + traceback.format_exc())
+
+class T(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.MESSAGE_CONTEXT_MENU, text="Info", icon="msg_info", on_click=self.info))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.PROFILE_ACTION_MENU, text="Profile", on_click=self.profile))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Mine", on_click=self.mine))
+
+    def info(self, ctx):
+        m = ctx["message"]
+        check("types", lambda: (m.type, m.isPhoto(), m.isVideo(), m.isVoice(), m.isDocument(), m.isSticker(), m.caption, str(m.messageText)))
+        check("statics", lambda: (MessageObject.getDialogId(m.messageOwner), MessageObject.isOut(m.messageOwner), MessageObject.getPeerId(m.messageOwner.peer_id)))
+        d = m.getDocument()
+        check("doc", lambda: (d.id, d.dc_id, d.mime_type, d.size, FileLoader.getDocumentFileName(d), FileLoader.getAttachFileName(d), m.getFileName(), m.getSize(), m.getDuration()))
+        check("sizes", lambda: FileLoader.getClosestPhotoSizeWithSize(d.thumbs, 320).type)
+        check("path", lambda: str(FileLoader.getInstance(0).getPathToMessage(m.messageOwner)))
+        check("fwd", lambda: (m.messageOwner.fwd_from.from_id.channel_id, m.messageOwner.fwd_from.channel_post, m.isForwarded(), m.getForwardedFromId() if hasattr(m, "getForwardedFromId") else None))
+        check("reply", lambda: (m.messageOwner.reply_to.reply_to_msg_id, m.getReplyMsgId(), m.replyMessageObject))
+        check("entities", lambda: [(type(e).__name__, e.offset, e.length) for e in m.messageOwner.entities])
+        check("react", lambda: [r.reaction.emoticon + str(r.count) for r in m.messageOwner.reactions.results])
+        check("views", lambda: (m.messageOwner.views, m.messageOwner.forwards, m.messageOwner.edit_date))
+        def load():
+            loader = FileLoader.getInstance(UserConfig.selectedAccount)
+            loader.loadFile(d, m, FileLoader.PRIORITY_HIGH, 0)
+            for i in range(50):
+                p = loader.getPathToMessage(m.messageOwner)
+                if p.exists():
+                    log("downloaded " + str(p) + " " + str(p.length()))
+                    with open(str(p), "rb") as f:
+                        log("bytes " + str(f.read(5)))
+                    MediaController.saveFile(str(p), get_last_fragment().getParentActivity(), 2, m.getFileName(), m.getMimeType())
+                    return
+                time.sleep(0.1)
+            log("download timed out")
+        run_on_queue(load)
+
+    def profile(self, ctx):
+        u = ctx.get("user")
+        check("ctx", lambda: sorted(k for k, v in ctx.items() if v is not None))
+        check("user", lambda: (u.id, u.first_name, u.premium, u.bot, u.phone, u.photo, u.usernames))
+        check("full", lambda: ctx["userFull"].about if ctx.get("userFull") else None)
+        frag = get_last_fragment()
+        check("frag", lambda: (type(frag).__name__, isinstance(frag, ProfileActivity), frag.getUserProfileUserId() if hasattr(frag, "getUserProfileUserId") else None))
+
+    def mine(self, ctx):
+        dialog = ctx["dialog_id"]
+        peer = get_messages_controller().getInputPeer(dialog)
+        req = TLRPC.TL_messages_search()
+        req.peer = peer
+        req.q = ""
+        req.from_id = get_messages_controller().getInputPeer(UserConfig.getInstance(UserConfig.selectedAccount).getClientUserId())
+        req.flags |= 1
+        req.filter = TLRPC.TL_inputMessagesFilterEmpty()
+        req.limit = 100
+        class D(dynamic_proxy(RequestDelegate)):
+            def __init__(self, fn):
+                super().__init__(); self.fn = fn
+            def run(self, response, error): self.fn(response, error)
+        def done(response, error):
+            if error:
+                return log("error " + error.text)
+            ids = [m.id for m in response.messages]
+            log("found " + str(ids) + " count " + str(getattr(response, "count", None)))
+            from java.util import ArrayList
+            from java.lang import Integer
+            a = ArrayList()
+            for i in ids: a.add(Integer(i))
+            run_on_ui_thread(lambda: get_messages_controller().deleteMessages(a, None, None, dialog, 0, True, 0))
+        get_connections_manager().sendRequest(req, D(done))
+        check("fragment", lambda: (get_last_fragment().getDialogId(), get_last_fragment().getCurrentUser().first_name))
+        BulletinFactory.of(get_last_fragment()).createSimpleBulletin(1, "Done").show()
+        AndroidUtilities.runOnUIThread(lambda: get_last_fragment().presentFragment(ChatActivity.of(5)), 100)
+        check("send doc", lambda: SendMessagesHelper.prepareSendingDocument(AccountInstance.getInstance(0), "/tmp/a.txt", "/tmp/a.txt", None, "cap", "text/plain", dialog, None, None, None, None, None, True, 0, None, None, 0, False))

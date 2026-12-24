@@ -2,6 +2,8 @@ import Foundation
 import UIKit
 import SwiftSignalKit
 
+import Display
+import Postbox
 import TelegramCore
 import TelegramUIPreferences
 import Emoji
@@ -35,14 +37,14 @@ public struct ChatLookInputs {
     public var chatThemePreview: ChatTheme?
     /// The chat screen's theme picker previewing the other appearance; nil elsewhere.
     public var darkAppearancePreview: Bool?
-    /// The account's own chat (Saved Messages) has no chat theme.
     public var isAccountPeer: Bool
     /// `chatForcesBubbleFreeMode`.
     public var forcesBubbleFreeMode: Bool
     public var forcedTheme: PresentationTheme?
     public var forcedWallpaper: TelegramWallpaper?
+    public var hasCustomBackdrop: Bool
 
-    public init(base: ChatLook, autoNightModeTriggered: Bool, themeSettings: PresentationThemeSettings, chatThemes: [TelegramTheme], chatTheme: ChatTheme?, chatWallpaper: TelegramWallpaper?, chatThemePreview: ChatTheme?, darkAppearancePreview: Bool?, isAccountPeer: Bool, forcesBubbleFreeMode: Bool, forcedTheme: PresentationTheme?, forcedWallpaper: TelegramWallpaper?) {
+    public init(base: ChatLook, autoNightModeTriggered: Bool, themeSettings: PresentationThemeSettings, chatThemes: [TelegramTheme], chatTheme: ChatTheme?, chatWallpaper: TelegramWallpaper?, chatThemePreview: ChatTheme?, darkAppearancePreview: Bool?, isAccountPeer: Bool, forcesBubbleFreeMode: Bool, forcedTheme: PresentationTheme?, forcedWallpaper: TelegramWallpaper?, hasCustomBackdrop: Bool = false) {
         self.base = base
         self.autoNightModeTriggered = autoNightModeTriggered
         self.themeSettings = themeSettings
@@ -55,6 +57,7 @@ public struct ChatLookInputs {
         self.forcesBubbleFreeMode = forcesBubbleFreeMode
         self.forcedTheme = forcedTheme
         self.forcedWallpaper = forcedWallpaper
+        self.hasCustomBackdrop = hasCustomBackdrop
     }
 }
 
@@ -72,12 +75,35 @@ public struct ChatLookResolution {
     }
 }
 
-/// A chat forced into the bubble-free mode builds the mode's theme once per settings and appearance, so an update that
-/// changes neither keeps the same theme object (a new one re-themes the whole chat). One per chat (or per profile).
 public final class ChatLookCache {
-    fileprivate let forcedBubbleFreeModeTheme = Atomic<(settings: PresentationThemeSettings, autoNightModeTriggered: Bool, theme: PresentationTheme)?>(value: nil)
+    private struct Entry {
+        var settings: PresentationThemeSettings
+        var night: Bool
+        var onWallpaper: Bool
+        var isOLED: Bool
+        var theme: PresentationTheme
+    }
+
+    private let entries = Atomic<[Entry]>(value: [])
 
     public init() {
+    }
+
+    fileprivate func plainTheme(mediaBox: MediaBox, settings: PresentationThemeSettings, night: Bool, onWallpaper: Bool) -> PresentationTheme {
+        let isOLED = AyuGramOLEDMode.isEnabled
+        let known = self.entries.with { entries in
+            return entries.first(where: { $0.night == night && $0.onWallpaper == onWallpaper && $0.isOLED == isOLED && $0.settings == settings })
+        }
+        if let known {
+            return known.theme
+        }
+        let base = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: settings, autoNightModeTriggered: night)
+        let theme = ayuOLEDAdjustedTheme(onWallpaper ? bubblelessThemeOnWallpaper(base) : base)
+        let entry = Entry(settings: settings, night: night, onWallpaper: onWallpaper, isOLED: isOLED, theme: theme)
+        let _ = self.entries.modify { entries in
+            return [entry] + entries.prefix(3)
+        }
+        return theme
     }
 }
 
@@ -92,13 +118,6 @@ public func chatForcesBubbleFreeMode(peerId: EnginePeer.Id?) -> Bool {
         return false
     }
     return chatsForcedIntoBubbleFreeMode.contains(peerId)
-}
-
-/// `look` (Bubble Mode on) as the bubble-free mode shows a chat: in `theme`, with bubble-free corners, on the plain page.
-private func bubbleFreeModeLook(_ look: ChatLook, theme: PresentationTheme) -> ChatLook {
-    var corners = look.bubbleCorners
-    corners.bubbleMode = false
-    return ChatLook(theme: theme, wallpaper: bubblelessChatWallpaper(theme: theme), bubbleCorners: corners)
 }
 
 /// The chat screen's rule for a chat's theme and wallpaper: a chat theme (by emoji or a gift's), the chat's own
@@ -130,18 +149,10 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
 
     var look = inputs.base
     var themeSettings = inputs.themeSettings
-    if inputs.forcesBubbleFreeMode && look.bubbleCorners.bubbleMode {
-        // As with Bubble Mode off: the mode's own theme choice, the same auto-night trigger.
+    if inputs.forcesBubbleFreeMode && look.bubbleCorners.bubbleMode && !themeSettings.chatBubbleSettings.agentChatsKeepBubbles {
         themeSettings.chatBubbleSettings.bubbleMode = false
-        let autoNightModeTriggered = inputs.autoNightModeTriggered
-        let theme: PresentationTheme
-        if let cached = cache.forcedBubbleFreeModeTheme.with({ $0 }), cached.settings == themeSettings, cached.autoNightModeTriggered == autoNightModeTriggered {
-            theme = cached.theme
-        } else {
-            theme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
-            let _ = cache.forcedBubbleFreeModeTheme.swap((settings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, theme: theme))
-        }
-        look = bubbleFreeModeLook(look, theme: theme)
+        let theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: inputs.autoNightModeTriggered, onWallpaper: false)
+        look = ChatLook(theme: theme, wallpaper: bubblelessChatWallpaper(theme: theme), bubbleCorners: look.bubbleCorners.withPlainPage(onWallpaper: false, settings: themeSettings.chatBubbleSettings))
     }
     let modeTheme = look.theme
     var useDarkAppearance = look.theme.overallDarkAppearance
@@ -192,15 +203,9 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
                 }
             }
         } else if let darkAppearancePreview = darkAppearancePreview, !look.bubbleCorners.bubbleMode {
-            // Without bubbles the preview is the bubble-free theme of the other appearance, already
-            // recoloured; its page is set below.
             useDarkAppearance = darkAppearancePreview
-            let previewTheme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: darkAppearancePreview)
-            previewTheme.forceSync = true
-            Queue.mainQueue().after(1.0, {
-                previewTheme.forceSync = false
-            })
-            look.theme = previewTheme
+            look.theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: darkAppearancePreview, onWallpaper: false)
+            look.bubbleCorners = look.bubbleCorners.withPlainPage(onWallpaper: false, settings: themeSettings.chatBubbleSettings)
         } else if let darkAppearancePreview = darkAppearancePreview {
             useDarkAppearance = darkAppearancePreview
             let lightTheme: PresentationTheme
@@ -288,13 +293,42 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
 
     if let forcedWallpaper = inputs.forcedWallpaper {
         look.wallpaper = forcedWallpaper
-    } else if !look.bubbleCorners.bubbleMode {
-        // Without bubbles a chat's own wallpaper gives way to the plain page, and a chat theme is
-        // recoloured for it (the mode's own theme already is; recolouring twice would shift its accent).
-        if chatTheme != nil && look.theme !== modeTheme {
-            look.theme = bubblelessPresentationTheme(look.theme)
+        if !look.bubbleCorners.bubbleMode {
+            look.bubbleCorners = look.bubbleCorners.withPlainPage(onWallpaper: plainWallpaperNeedsShade(forcedWallpaper, dark: look.theme.overallDarkAppearance), settings: themeSettings.chatBubbleSettings)
         }
-        look.wallpaper = bubblelessChatWallpaper(theme: look.theme)
+    } else if !look.bubbleCorners.bubbleMode {
+        let night = darkAppearancePreview ?? inputs.autoNightModeTriggered
+        let bringsChatTheme = chatTheme != nil && look.theme !== modeTheme
+        var ownWallpaper: TelegramWallpaper?
+        if let chatWallpaper {
+            if case .emoticon = chatWallpaper {
+            } else {
+                ownWallpaper = chatWallpaper
+            }
+        }
+        if ownWallpaper == nil && inputs.forcedTheme == nil {
+            if bringsChatTheme {
+                ownWallpaper = look.theme.chat.defaultWallpaper
+            } else {
+                ownWallpaper = userChatWallpaper(themeSettings: themeSettings, autoNightModeTriggered: night)
+            }
+        }
+        let onWallpaper = inputs.hasCustomBackdrop || (ownWallpaper.map { plainWallpaperNeedsShade($0, dark: look.theme.overallDarkAppearance) } ?? false)
+        if bringsChatTheme {
+            let theme = bubblelessPresentationTheme(look.theme)
+            look.theme = ayuOLEDAdjustedTheme(onWallpaper ? bubblelessThemeOnWallpaper(theme) : theme)
+        } else if inputs.forcedTheme == nil && look.bubbleCorners.plainOnWallpaper != onWallpaper {
+            look.theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: night, onWallpaper: onWallpaper)
+        }
+        look.wallpaper = ownWallpaper ?? bubblelessChatWallpaper(theme: look.theme)
+        look.bubbleCorners = look.bubbleCorners.withPlainPage(onWallpaper: onWallpaper, settings: themeSettings.chatBubbleSettings)
+        if darkAppearancePreview != nil && inputs.forcedTheme == nil {
+            let previewTheme = look.theme
+            previewTheme.forceSync = true
+            Queue.mainQueue().after(1.0, {
+                previewTheme.forceSync = false
+            })
+        }
     } else if let chatWallpaper {
         look.wallpaper = chatWallpaper
     }

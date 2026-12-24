@@ -164,9 +164,16 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
     private var didChangeAppearance: Bool = false
     private var darkAppearanceIntensity: CGFloat = 0.8
     
+    private let initialPresentationData: PresentationData
+    private let plainPreview: PlainChatPreview
+    private var isPlainStyle: Bool = false
+    private var temporaryPhotoWallpaper: TelegramWallpaper?
+    
     init(context: AccountContext) {
         self.context = context
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        self.initialPresentationData = self.presentationData
+        self.plainPreview = PlainChatPreview(context: context)
         
         self.isDarkAppearance = self.presentationData.theme.overallDarkAppearance
         
@@ -286,6 +293,13 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 self.updateIntensity(transition: .immediate)
             }
         }
+        
+        self.plainPreview.updated = { [weak self] in
+            guard let self, self.isPlainStyle, let layout = self.validLayout?.0 else {
+                return
+            }
+            self.updateMessagesLayout(layout: layout, offset: CGPoint(x: self.validOffset ?? 0.0, y: 0.0), transition: .immediate)
+        }
     }
     
     deinit {
@@ -339,6 +353,26 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         self.action?()
     }
     
+    private func messagesPresentationData() -> PresentationData {
+        guard self.isPlainStyle, let entry = self.entry else {
+            return self.presentationData
+        }
+        let wallpaper: TelegramWallpaper
+        switch entry {
+        case let .wallpaper(value, _):
+            wallpaper = value
+        case .asset, .contextResult:
+            wallpaper = self.temporaryPhotoWallpaper ?? .image([], WallpaperSettings())
+        }
+        let night: Bool
+        if self.isDarkAppearance == self.initialPresentationData.theme.overallDarkAppearance {
+            night = self.initialPresentationData.autoNightModeTriggered
+        } else {
+            night = self.isDarkAppearance
+        }
+        return self.plainPreview.presentationData(self.presentationData, wallpaper: wallpaper, night: night)
+    }
+    
     private func switchTheme() {
         if let messageNodes = self.messageNodes {
             for messageNode in messageNodes.prefix(2) {
@@ -366,6 +400,21 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         |> take(1)
         |> deliverOnMainQueue).start(next: { [weak self] themeSettings in
             guard let strongSelf = self else {
+                return
+            }
+            if strongSelf.isPlainStyle {
+                strongSelf.plainPreview.update(themeSettings: themeSettings)
+                let presentationData = strongSelf.messagesPresentationData()
+                let theme = presentationData.theme
+                theme.forceSync = true
+                Queue.mainQueue().after(1.0, {
+                    theme.forceSync = false
+                })
+                strongSelf.presentationData = strongSelf.presentationData.withUpdated(theme: theme)
+                
+                if let (layout, _) = strongSelf.validLayout {
+                    strongSelf.updateMessagesLayout(layout: layout, offset: CGPoint(), transition: .animated(duration: 0.3, curve: .easeInOut))
+                }
                 return
             }
             var presentationData = strongSelf.presentationData
@@ -597,6 +646,11 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         self.source = source
         self.mode = mode
         self.interaction = interaction
+        if case let .peer(peer, _) = mode {
+            self.isPlainStyle = chatIsShownInPlainStyle(context: self.context, peerId: peer.id)
+        } else {
+            self.isPlainStyle = chatIsShownInPlainStyle(context: self.context, peerId: nil)
+        }
 
         self.toolbarNode.doneButtonType = arguments.toolbarDoneButtonType
         self.toolbarNode.requiredLevel = arguments.toolbarRequiredLevel
@@ -646,7 +700,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             
             var isBlurrable = true
             
-            self.nativeNode.updateBubbleTheme(bubbleTheme: presentationData.theme, bubbleCorners: presentationData.chatBubbleCorners)
+            let messagesPresentationData = self.isPlainStyle ? self.messagesPresentationData() : presentationData
+            self.nativeNode.updateBubbleTheme(bubbleTheme: messagesPresentationData.theme, bubbleCorners: messagesPresentationData.chatBubbleCorners)
 
             var isColor = false
             switch entry {
@@ -1018,6 +1073,11 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                         
                         let wallpaper: TelegramWallpaper = .image([TelegramMediaImageRepresentation(dimensions: PixelDimensions(image.size), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)], WallpaperSettings())
                         strongSelf.nativeNode.update(wallpaper: wallpaper, animated: false)
+                        
+                        strongSelf.temporaryPhotoWallpaper = wallpaper
+                        if strongSelf.isPlainStyle, let layout = strongSelf.validLayout?.0 {
+                            strongSelf.updateMessagesLayout(layout: layout, offset: CGPoint(x: strongSelf.validOffset ?? 0.0, y: 0.0), transition: .immediate)
+                        }
                     }
                 }
             }
@@ -1655,7 +1715,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
     }
     
     private func updateMessagesLayout(layout: ContainerViewLayout, offset: CGPoint, transition: ContainedViewLayoutTransition) {
-        self.nativeNode.updateBubbleTheme(bubbleTheme: self.presentationData.theme, bubbleCorners: self.presentationData.chatBubbleCorners)
+        let presentationData = self.messagesPresentationData()
+        self.nativeNode.updateBubbleTheme(bubbleTheme: presentationData.theme, bubbleCorners: presentationData.chatBubbleCorners)
         
         var bottomInset: CGFloat = 132.0
         if let mode = self.mode, case let .peer(peer, _) = mode {
@@ -1672,9 +1733,9 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         var peers = EngineSimpleDictionary<EnginePeer.Id, EngineRawPeer>()
         var messages = EngineSimpleDictionary<EngineMessage.Id, EngineRawMessage>()
         
-        let replyAuthor = self.presentationData.strings.Appearance_ThemePreview_Chat_2_ReplyName
+        let replyAuthor = presentationData.strings.Appearance_ThemePreview_Chat_2_ReplyName
         
-        var messageAuthor: EngineRawPeer = TelegramUser(id: peerId, accessHash: nil, firstName: self.presentationData.strings.Appearance_PreviewReplyAuthor, lastName: "", username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: .preset(.blue), backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        var messageAuthor: EngineRawPeer = TelegramUser(id: peerId, accessHash: nil, firstName: presentationData.strings.Appearance_PreviewReplyAuthor, lastName: "", username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: .preset(.blue), backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
         let otherAuthor = TelegramUser(id: otherPeerId, accessHash: nil, firstName: replyAuthor, lastName: "", username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: .preset(.blue), backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
         peers[otherPeerId] = otherAuthor
         
@@ -1684,7 +1745,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             messageAuthor = peer._asPeer()
             
             let replyMessageId = EngineMessage.Id(peerId: peerId, namespace: 0, id: 3)
-            messages[replyMessageId] = EngineRawMessage(stableId: 3, stableVersion: 0, id: replyMessageId, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: messageAuthor, text: self.presentationData.strings.WallpaperPreview_ChannelReplyText, attributes: [], media: [], peers: peers, associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
+            messages[replyMessageId] = EngineRawMessage(stableId: 3, stableVersion: 0, id: replyMessageId, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: messageAuthor, text: presentationData.strings.WallpaperPreview_ChannelReplyText, attributes: [], media: [], peers: peers, associatedMessages: EngineSimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
             messageAttributes = [ReplyMessageAttribute(messageId: replyMessageId, threadMessageId: nil, quote: nil, isQuote: false, innerSubject: nil)]
         }
         
@@ -1693,7 +1754,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         var topMessageText = ""
         var bottomMessageText = ""
         var serviceMessageText: String?
-        var currentWallpaper: TelegramWallpaper = self.presentationData.chatWallpaper
+        var currentWallpaper: TelegramWallpaper = presentationData.chatWallpaper
         if let entry = self.entry, case let .wallpaper(wallpaper, _) = entry {
             currentWallpaper = wallpaper
         }
@@ -1784,23 +1845,23 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             bottomInset += 44.0
         }
         
-        let theme = self.presentationData.theme
+        let theme = presentationData.theme
                    
         if !bottomMessageText.isEmpty {
             let message1 = EngineRawMessage(stableId: 2, stableVersion: 0, id: EngineMessage.Id(peerId: peerId, namespace: 0, id: 2), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66001, flags: [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[otherPeerId], text: bottomMessageText, attributes: [], media: [], peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
-            items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message1)], theme: theme, strings: self.presentationData.strings, wallpaper: currentWallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
+            items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message1)], theme: theme, strings: presentationData.strings, wallpaper: currentWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: presentationData.chatBubbleCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
         }
     
         
         let message2 = EngineRawMessage(stableId: 1, stableVersion: 0, id: EngineMessage.Id(peerId: peerId, namespace: 0, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66000, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[peerId], text: topMessageText, attributes: messageAttributes, media: [], peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
-        items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message2)], theme: theme, strings: self.presentationData.strings, wallpaper: currentWallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
+        items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message2)], theme: theme, strings: presentationData.strings, wallpaper: currentWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: presentationData.chatBubbleCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
         
         if let serviceMessageText {
             let attributedText = convertMarkdownToAttributes(NSAttributedString(string: serviceMessageText))
             let entities = generateChatInputTextEntities(attributedText)
             
             let message3 = EngineRawMessage(stableId: 0, stableVersion: 0, id: EngineMessage.Id(peerId: peerId, namespace: 0, id: 0), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 66002, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: peers[peerId], text: "", attributes: [], media: [TelegramMediaAction(action: .customText(text: attributedText.string, entities: entities, additionalAttributes: nil))], peers: peers, associatedMessages: messages, associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
-            items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message3)], theme: theme, strings: self.presentationData.strings, wallpaper: currentWallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
+            items.append(self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message3)], theme: theme, strings: presentationData.strings, wallpaper: currentWallpaper, fontSize: presentationData.chatFontSize, chatBubbleCorners: presentationData.chatBubbleCorners, dateTimeFormat: presentationData.dateTimeFormat, nameOrder: presentationData.nameDisplayOrder, forcedResourceStatus: nil, tapMessage: nil, clickThroughMessage: nil, backgroundNode: self.nativeNode, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: false, rank: nil, rankRole: nil, isGiftMessageComposerPreview: false, activateGiftMessageInput: nil))
         }
         
         let params = ListViewItemLayoutParams(width: layout.size.width, leftInset: layout.safeInsets.left, rightInset: layout.safeInsets.right, availableHeight: layout.size.height)

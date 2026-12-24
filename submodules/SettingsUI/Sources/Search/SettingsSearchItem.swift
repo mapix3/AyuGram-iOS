@@ -15,6 +15,7 @@ import ChatListSearchItemHeader
 import EdgeEffect
 import ComponentFlow
 import ComponentDisplayAdapters
+import SGStrings
 
 extension SettingsSearchableItemIcon {
     func image() -> UIImage? {
@@ -120,7 +121,7 @@ private enum SettingsSearchEntry: Comparable, Identifiable {
     
     static func == (lhs: SettingsSearchEntry, rhs: SettingsSearchEntry) -> Bool {
         if case let .result(lhsIndex, lhsItem, _) = lhs {
-            if case let .result(rhsIndex, rhsItem, _) = rhs, lhsIndex == rhsIndex, lhsItem.id == rhsItem.id {
+            if case let .result(rhsIndex, rhsItem, _) = rhs, lhsIndex == rhsIndex, lhsItem.id == rhsItem.id, lhsItem.icon == rhsItem.icon {
                 return true
             }
         }
@@ -140,6 +141,7 @@ private struct SettingsSearchContainerTransition {
     let insertions: [ListViewInsertItem]
     let updates: [ListViewUpdateItem]
     let isSearching: Bool
+    let isEmpty: Bool
 }
 
 private func preparedSettingsSearchContainerTransition(theme: PresentationTheme, strings: PresentationStrings, from fromEntries: [SettingsSearchEntry], to toEntries: [SettingsSearchEntry], interaction: SettingsSearchInteraction, isSearching: Bool, forceUpdate: Bool) -> SettingsSearchContainerTransition {
@@ -149,7 +151,7 @@ private func preparedSettingsSearchContainerTransition(theme: PresentationTheme,
     let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(theme: theme, strings: strings, interaction: interaction), directionHint: nil) }
     let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(theme: theme, strings: strings, interaction: interaction), directionHint: nil) }
     
-    return SettingsSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching)
+    return SettingsSearchContainerTransition(deletions: deletions, insertions: insertions, updates: updates, isSearching: isSearching, isEmpty: isSearching && toEntries.isEmpty)
 }
 
 private enum SettingsSearchRecentEntryStableId: Hashable {
@@ -255,6 +257,8 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
     private let recentListNode: ListView
     
     private let edgeEffectView: EdgeEffectView
+    private let emptyTextNode: ImmediateTextNode
+    private var emptyTextLayout: (size: CGSize, insets: UIEdgeInsets)?
     
     private var enqueuedTransitions: [SettingsSearchContainerTransition] = []
     private var enqueuedRecentTransitions: [(SettingsSearchContainerRecentTransition, Bool)] = []
@@ -302,13 +306,21 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
         
         self.edgeEffectView = EdgeEffectView()
         
+        self.emptyTextNode = ImmediateTextNode()
+        self.emptyTextNode.maximumNumberOfLines = 0
+        self.emptyTextNode.textAlignment = .center
+        self.emptyTextNode.isUserInteractionEnabled = false
+        self.emptyTextNode.isHidden = true
+        
         super.init()
         
         self.backgroundColor = self.presentationData.theme.chatList.backgroundColor
         
         self.addSubnode(self.recentListNode)
         self.addSubnode(self.listNode)
+        self.addSubnode(self.emptyTextNode)
         self.view.addSubview(self.edgeEffectView)
+        self.updateEmptyText()
         
         let interaction = SettingsSearchInteraction(
             openItem: { item in
@@ -344,7 +356,7 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
             |> mapToSignal { query -> Signal<(String, [SettingsSearchableItem])?, NoError> in
                 if let query = query, !query.isEmpty {
                     let results = searchSettingsItems(items: searchableItems, query: query)
-                    let faqResults = searchSettingsItems(items: faqSearchableItems, query: query)
+                    let faqResults = searchSettingsItems(items: faqSearchableItems, query: query, allowPartial: false)
                     let finalResults: [SettingsSearchableItem]
                     //if faqResults.first?.id == .faq(1) {
                     //    finalResults = faqResults + results
@@ -436,14 +448,16 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
             }
             var entries: [SettingsSearchEntry] = []
             if let (_, items) = queryAndFoundItems {
-                var previousIcon: SettingsSearchableItemIcon?
+                var images: [(icon: SettingsSearchableItemIcon, image: UIImage?)] = []
                 for item in items {
-                    var image: UIImage?
-                    if previousIcon != item.icon {
+                    let image: UIImage?
+                    if let known = images.first(where: { $0.icon == item.icon }) {
+                        image = known.image
+                    } else {
                         image = item.icon.image()
+                        images.append((item.icon, image))
                     }
                     entries.append(.result(index: entries.count, item: item, icon: image))
-                    previousIcon = item.icon
                 }
             }
             
@@ -486,9 +500,25 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
         self.listNode.backgroundColor = theme.chatList.backgroundColor
         self.recentListNode.backgroundColor = theme.chatList.backgroundColor
         self.recentListNode.verticalScrollIndicatorColor = theme.list.scrollIndicatorColor
+        self.updateEmptyText()
+    }
+    
+    private func updateEmptyText() {
+        self.emptyTextNode.attributedText = NSAttributedString(string: i18n("Ayu.Search.Empty", self.presentationData.strings.baseLanguageCode), font: Font.regular(17.0), textColor: self.presentationData.theme.list.freeTextColor)
+        self.layoutEmptyText()
+    }
+    
+    private func layoutEmptyText() {
+        guard let (size, insets) = self.emptyTextLayout else {
+            return
+        }
+        let textSize = self.emptyTextNode.updateLayout(CGSize(width: max(1.0, size.width - insets.left - insets.right - 48.0), height: .greatestFiniteMagnitude))
+        let visibleHeight = max(textSize.height, size.height - insets.top - insets.bottom)
+        self.emptyTextNode.frame = CGRect(origin: CGPoint(x: floor((size.width - textSize.width) * 0.5), y: insets.top + floor((visibleHeight - textSize.height) * 0.5)), size: textSize)
     }
     
     public override func searchTextUpdated(text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty {
             self.searchQuery.set(.single(nil))
         } else {
@@ -516,6 +546,7 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
             let isSearching = transition.isSearching
             self.listNode.transaction(deleteIndices: transition.deletions, insertIndicesAndItems: transition.insertions, updateIndicesAndItems: transition.updates, options: options, updateSizeAndInsets: nil, updateOpaqueState: nil, completion: { [weak self] _ in
                 self?.listNode.isHidden = !isSearching
+                self?.emptyTextNode.isHidden = !transition.isEmpty
             })
         }
     }
@@ -569,6 +600,9 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
                 self.dequeueTransition()
             }
         }
+        
+        self.emptyTextLayout = (layout.size, insets)
+        self.layoutEmptyText()
         
         let edgeEffectHeight: CGFloat = insets.bottom + 8.0
         let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - edgeEffectHeight), size: CGSize(width: layout.size.width, height: edgeEffectHeight))

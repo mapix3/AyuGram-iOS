@@ -1,0 +1,198 @@
+__id__ = "live"
+__name__ = "Live"
+__version__ = "1.0"
+
+from base_plugin import BasePlugin, MethodHook
+from android_utils import log
+from client_utils import get_last_fragment
+from hook_utils import find_class, get_private_field
+from android.app import Activity
+from android.content import Context
+from android.view import Gravity, MotionEvent, View, WindowManager
+from android.widget import FrameLayout, ImageView, LinearLayout, TextView
+from java import dynamic_proxy, jclass
+from org.telegram.messenger import AndroidUtilities, R
+from org.telegram.ui import ChatActivity, DialogsActivity, LaunchActivity, ProfileActivity
+from org.telegram.ui.ActionBar import ActionBar, BaseFragment, Theme
+from org.telegram.ui.Components import ChatActivityEnterView, LayoutHelper, SizeNotifierFrameLayout
+
+Click = jclass("android.view.View$OnClickListener")
+Touch = jclass("android.view.View$OnTouchListener")
+
+
+class Pressed(dynamic_proxy(Click)):
+    def __init__(self, action):
+        super().__init__()
+        self.action = action
+
+    def onClick(self, view):
+        self.action(view)
+
+
+class Watched(dynamic_proxy(Touch)):
+    def __init__(self, taken):
+        super().__init__()
+        self.taken = taken
+
+    def onTouch(self, view, event):
+        if event.getAction() == MotionEvent.ACTION_DOWN:
+            log("touch " + str(int(event.getX())))
+        return self.taken()
+
+
+class Menu(ActionBar.ActionBarMenuOnItemClick):
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def onItemClick(self, identifier):
+        log(self.name + " item " + str(identifier))
+
+
+class After(MethodHook):
+    def __init__(self, action):
+        self.action = action
+
+    def after_hooked_method(self, param):
+        self.action(param)
+
+
+class Before(MethodHook):
+    def __init__(self, action):
+        self.action = action
+
+    def before_hooked_method(self, param):
+        self.action(param)
+
+
+def check(name, value, wanted):
+    log(("ok " if value == wanted else "BAD ") + name + ("" if value == wanted else " got " + repr(value) + " want " + repr(wanted)))
+
+
+class Live(BasePlugin):
+    def on_plugin_load(self):
+        self.steps = []
+        self.eats = False
+        method = lambda owner, name, *types: owner.getClass().getDeclaredMethod(name, *types)
+        self.hook_method(method(ChatActivity, "createView", Context), After(self.chat))
+        self.hook_all_constructors(ChatActivityEnterView, After(self.entry))
+        for name in ("onFragmentCreate", "onResume", "onPause", "onFragmentDestroy"):
+            self.hook_all_methods(ChatActivity, name, After(lambda param, name=name: self.stepped(name)))
+        self.hook_all_methods(BaseFragment, "onResume", After(lambda param: log("base resumed " + param.thisObject.getClass().getSimpleName())))
+        self.hook_all_methods(ProfileActivity, "createActionBarMenu", After(self.profile))
+        self.hook_all_methods(DialogsActivity, "createView", After(self.dialogs))
+        self.hook_all_methods(LaunchActivity, "onCreate", After(lambda param: log("launched " + str(param.thisObject is LaunchActivity.instance))))
+        self.hook_all_methods(ChatActivity, "fillMessageMenu", After(self.fill))
+        self.hook_all_methods(ChatActivity, "processSelectedOption", Before(self.option))
+
+    def stepped(self, name):
+        self.steps.append(name)
+        if name == "onFragmentDestroy":
+            log("closed")
+
+    def round(self, context, icon, text, action):
+        button = ImageView(context)
+        button.setScaleType(ImageView.ScaleType.CENTER)
+        button.setImageResource(icon)
+        button.setBackground(Theme.createSimpleSelectorCircleDrawable(AndroidUtilities.dp(56), Theme.getColor(Theme.key_chats_actionBackground), Theme.getColor(Theme.key_chats_actionPressedBackground)))
+        button.setContentDescription(text)
+        button.setOnClickListener(Pressed(action))
+        return button
+
+    def entry(self, param):
+        self.steps.append("enter")
+        enter = param.thisObject
+        check("enter args", (len(param.args), param.args[1] is param.args[2].getFragmentView(), param.args[2].getDialogId()), (5, True, 555))
+        attach = get_private_field(enter, "attachLayout")
+        self.quick = self.round(enter.getContext(), R.drawable.msg_emoji_smiles, "Quick", lambda view: log("quick"))
+        attach.addView(self.quick, 0, LayoutHelper.createLinear(48, 48))
+        check("tray", (attach.indexOfChild(self.quick), attach.getChildCount(), self.quick.getParent() is attach), (0, 1, True))
+        self.wide = TextView(enter.getContext())
+        self.wide.setText("Hint above the input")
+        enter.addView(self.wide, LayoutHelper.createFrame(-1, 36, Gravity.BOTTOM, 0, 0, 0, 51))
+
+    def chat(self, param):
+        self.steps.append("createView")
+        fragment = param.thisObject
+        content = param.getResult()
+        check("content", (content is fragment.getFragmentView(), get_private_field(fragment, "contentView") is content, isinstance(content, SizeNotifierFrameLayout)), (True, True, True))
+        check("same fragment", (get_last_fragment() is fragment, fragment.getParentActivity() is LaunchActivity.instance, fragment.getCurrentUser().id), (True, True, 555))
+        enter = fragment.getChatActivityEnterView()
+        check("enter", (enter is get_private_field(fragment, "chatActivityEnterView"), enter.getHeight() == AndroidUtilities.dp(51)), (True, True))
+        check("list", (content.indexOfChild(get_private_field(fragment, "chatListView")) >= 0, get_private_field(fragment, "chatListView").getChildCount()), (True, 0))
+        self.fab = self.round(fragment.getContext(), R.drawable.msg_send, "Send", lambda view: log("fab " + str(fragment.getDialogId())))
+        content.addView(self.fab, LayoutHelper.createFrame(56, 56, Gravity.BOTTOM | Gravity.RIGHT, 0, 0, 14, 65))
+        self.tree = content
+        content.setDelegate(self.delegate())
+        menu = fragment.getActionBar().createMenu()
+        menu.addItem(5, R.drawable.msg_settings)
+        fragment.getActionBar().setActionBarMenuOnItemClick(Menu("chat"))
+        header = get_private_field(fragment, "headerItem")
+        header.addSubItem(7, R.drawable.msg_copy, "Copy id")
+        header.addSubItem(8, R.drawable.msg_delete, "Wipe").setOnClickListener(Pressed(lambda view: log("wipe")))
+        header.hideSubItem(99)
+
+    def delegate(self):
+        class Resized(dynamic_proxy(SizeNotifierFrameLayout.SizeNotifierFrameLayoutDelegate)):
+            def onSizeChanged(self, keyboard, wide):
+                log("keyboard " + str(round(keyboard / AndroidUtilities.density)) + " " + str(wide))
+        return Resized()
+
+    def profile(self, param):
+        other = get_private_field(param.thisObject, "otherItem")
+        item = other.addSubItem(11, R.drawable.msg_info, "Show id")
+        item.setOnClickListener(Pressed(lambda view: log("profile id " + str(param.thisObject.getDialogId()))))
+
+    def dialogs(self, param):
+        old = param.getResult()
+        wrapper = FrameLayout(param.args[0])
+        wrapper.addView(old, LayoutHelper.createFrame(-1, -1))
+        note = TextView(param.args[0])
+        note.setText("On top")
+        wrapper.addView(note, LayoutHelper.createFrame(-2, -2, Gravity.TOP | Gravity.LEFT, 10, 120, 0, 0))
+        param.setResult(wrapper)
+        param.thisObject.getActionBar().createMenu().addItem(3, "Filter").setOnClickListener(Pressed(lambda view: log("filter")))
+
+    def fill(self, param):
+        message, icons, items, options = param.args
+        check("menu", (message.getId(), param.thisObject.getDialogId(), 3 in options, len(icons) == len(items) == len(options)), (77, 555, True, True))
+        icons.add(R.drawable.msg_copy)
+        items.add("Copy raw")
+        options.add(4242)
+
+    def option(self, param):
+        if param.args[0] == 4242:
+            log("raw " + str(get_private_field(param.thisObject, "selectedObject").getId()))
+            param.setResult(None)
+
+    def report(self):
+        log("steps " + ",".join(self.steps))
+        self.steps.clear()
+
+    def overlay(self):
+        activity = get_last_fragment().getParentActivity()
+        manager = activity.getSystemService(Context.WINDOW_SERVICE)
+        self.params = WindowManager.LayoutParams(-2, -2, 2, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3)
+        self.params.gravity = Gravity.TOP | Gravity.LEFT
+        self.params.x, self.params.y = 30, 60
+        self.bubble = TextView(activity)
+        self.bubble.setText("Bubble")
+        self.bubble.setOnTouchListener(Watched(lambda: self.eats))
+        manager.addView(self.bubble, self.params)
+        root = activity.getWindow().getDecorView()
+        check("decor", (root is activity.findViewById(0x01020002), activity.getWindow() is activity.getWindow(), self.bubble.getRootView() is root), (True, True, True))
+        cover = View(activity)
+        cover.setOnTouchListener(Watched(lambda: False))
+        root.addView(cover, LayoutHelper.createFrame(-1, -1))
+        self.manager = manager
+
+    def drag(self):
+        self.params.x, self.params.y = 90, 150
+        self.manager.updateViewLayout(self.bubble, self.params)
+
+    def drop(self):
+        self.manager.removeView(self.bubble)
+        check("dropped", (self.bubble.getParent(), self.bubble.isAttachedToWindow()), (None, False))
+
+    def state(self):
+        log("attached " + str(self.fab.isAttachedToWindow()) + " " + str(self.fab.getWidth()) + " " + str(self.tree.getPaddingTop() // AndroidUtilities.dp(1)))

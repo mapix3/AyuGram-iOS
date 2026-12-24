@@ -142,7 +142,7 @@ public final class MessageReactionButtonsNode: ASDisplayNode {
         }
         if chatMessageBubblelessReactionsAreGlass(bubbleMode: presentationData.chatBubbleCorners.bubbleMode, isInsideOutgoingBubble: isInsideOutgoingBubble) {
             reactionColors.isGlass = true
-            reactionColors.deselectedBackground = 0
+            reactionColors.deselectedBackground = presentationData.chatBubbleCorners.plainOnWallpaper ? selectDateFillStaticColor(theme: presentationData.theme.theme, wallpaper: presentationData.theme.wallpaper).argb : 0
             reactionColors.deselectedStarsBackground = 0
             reactionColors.deselectedForeground = presentationData.theme.theme.list.itemPrimaryTextColor.argb
             let incomingColors = bubbleColorComponents(theme: presentationData.theme.theme, incoming: true, wallpaper: !presentationData.theme.wallpaper.isEmpty)

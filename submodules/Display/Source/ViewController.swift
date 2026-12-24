@@ -84,6 +84,14 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
 }
 
 @objc open class ViewController: UIViewController, ContainableController {
+    public enum Stage {
+        case appeared
+        case disappeared
+        case laidOut(ContainedViewLayoutTransition)
+    }
+
+    public static var stageObserver: ((ViewController, Stage) -> Void)?
+
     public struct NavigationLayout {
         public var navigationFrame: CGRect
         public var defaultContentHeight: CGFloat
@@ -574,6 +582,7 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
         if self.automaticallyControlPresentationContextLayout {
             self.presentationContext.containerLayoutUpdated(layout, transition: transition)
         }
+        ViewController.stageObserver?(self, .laidOut(transition))
     }
     
     open func navigationStackConfigurationUpdated(next: [ViewController]) {
@@ -737,6 +746,7 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
         self.activeInputView = self.activeInputViewCandidate
         
         super.viewDidDisappear(animated)
+        ViewController.stageObserver?(self, .disappeared)
     }
     
     open func viewWillLeaveNavigation() {
@@ -746,6 +756,7 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
         self.activeInputView = nil
         
         super.viewDidAppear(animated)
+        ViewController.stageObserver?(self, .appeared)
     }
     
     open func dismiss(completion: (() -> Void)? = nil) {

@@ -72,6 +72,7 @@ swift_library(
         "//submodules/Markdown",
         "//submodules/StatisticsUI",
         "//submodules/SettingsUI",
+        "//submodules/ScreenCaptureDetection",
         "//submodules/TelegramUI/Components/PeerInfo/VerifyAlertController",
         "//submodules/TelegramUI/Components/ButtonComponent",
         "//submodules/WebUI",

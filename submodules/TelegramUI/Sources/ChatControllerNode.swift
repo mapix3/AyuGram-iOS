@@ -317,7 +317,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var floatingTopicsPanelContainer: ChatControllerTitlePanelNodeContainer
     private var floatingTopicsPanel: (view: ComponentView<ChatSidePanelEnvironment>, component: ChatFloatingTopicsPanel)?
-    private var headerPanelsView: ComponentView<Empty>?
+    private(set) var headerPanelsView: ComponentView<Empty>?
     private var footerPanelsView: ComponentView<Empty>?
     
     private var topBackgroundEdgeEffectNode: WallpaperEdgeEffectNode?

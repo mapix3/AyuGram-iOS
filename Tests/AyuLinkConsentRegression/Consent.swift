@@ -69,4 +69,53 @@ Config.providerIndex = gemini
 precondition(Config.current.key == "replacement")
 editor(false).tap("Ayu.AIKeyDelete")
 precondition(Config.current.key.isEmpty && !Config.hasKey(for: providers[gemini]))
-print("Browser origin policy and assistant consent: passed")
+
+Config.providerIndex = 0
+precondition(AyuGramServer.isEnabled && AyuGramServer.url("/check")?.absoluteString == AyuGramServer.address + "/check")
+precondition(Config.current.refusal(locale: "en") == nil)
+final class Silence: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        return true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        return request
+    }
+
+    override func startLoading() {
+    }
+
+    override func stopLoading() {
+    }
+}
+
+let silence = URLSessionConfiguration.ephemeral
+silence.protocolClasses = [Silence.self]
+let session = URLSession(configuration: silence)
+
+func request(_ address: String) -> (task: URLSessionTask, finished: DispatchSemaphore) {
+    let finished = DispatchSemaphore(value: 0)
+    let task = session.dataTask(with: URL(string: address)!, completionHandler: { _, _, error in
+        precondition((error as? URLError)?.code == .cancelled)
+        finished.signal()
+    })
+    AyuGramServer.start(task)
+    return (task, finished)
+}
+
+let relayed = request(AyuGramServer.address + "/check")
+let direct = request("https://api.openai.com/v1/models")
+precondition(relayed.task.state == .running && direct.task.state == .running)
+AyuGramServer.setEnabled(false)
+precondition(relayed.finished.wait(timeout: .now() + 10.0) == .success)
+precondition(request(AyuGramServer.address + "/check").finished.wait(timeout: .now() + 10.0) == .success)
+precondition(direct.task.state == .running)
+direct.task.cancel()
+precondition(direct.finished.wait(timeout: .now() + 10.0) == .success)
+precondition(!AyuGramServer.isEnabled && AyuGramServer.url("/check") == nil)
+precondition(Config.current.refusal(locale: "en") == "Ayu.Server.AI")
+Config.providerIndex = initial
+precondition(Config.current.refusal(locale: "en") == "Ayu.AINeedKey")
+AyuGramServer.setEnabled(true)
+precondition(AyuGramServer.isEnabled)
+print("Browser origin policy, server switch and assistant consent: passed")

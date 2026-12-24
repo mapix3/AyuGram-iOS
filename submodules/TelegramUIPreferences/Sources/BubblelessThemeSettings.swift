@@ -16,6 +16,8 @@ public extension PresentationThemeSettings {
             switch self.theme {
                 case .builtin(.night), .builtin(.nightAccent):
                     return .builtin(.neutralNight)
+                case let .cloud(theme) where theme.theme.settings?.first.map({ $0.baseTheme == .night || $0.baseTheme == .tinted }) ?? false:
+                    return .builtin(.neutralNight)
                 default:
                     return .builtin(.neutral)
             }

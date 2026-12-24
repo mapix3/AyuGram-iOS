@@ -7,6 +7,7 @@ public struct AyuGramTabBarLayoutSettings: Codable, Equatable {
     public var heightOffset: Double = 0.0
     public var lift: Double = 0.0
     public var hideNews: Bool = false
+    public var newYearIcons: Bool = true
 
     public init() {}
 
@@ -24,10 +25,11 @@ public struct AyuGramTabBarLayoutSettings: Codable, Equatable {
         self.heightOffset = AyuGramTabBarLayout.clampHeight(try container.decodeIfPresent(Double.self, forKey: .heightOffset) ?? 0.0)
         self.lift = AyuGramTabBarLayout.clampLift(try container.decodeIfPresent(Double.self, forKey: .lift) ?? 0.0)
         self.hideNews = try container.decodeIfPresent(Bool.self, forKey: .hideNews) ?? false
+        self.newYearIcons = try container.decodeIfPresent(Bool.self, forKey: .newYearIcons) ?? true
     }
 
     public var isDefault: Bool {
-        return self.order == AyuGramTabBarLayout.defaultOrder && self.titles.isEmpty && self.heightOffset == 0.0 && self.lift == 0.0 && !self.hideNews
+        return self.order == AyuGramTabBarLayout.defaultOrder && self.titles.isEmpty && self.heightOffset == 0.0 && self.lift == 0.0 && !self.hideNews && self.newYearIcons
     }
 }
 

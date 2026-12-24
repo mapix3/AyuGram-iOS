@@ -189,7 +189,7 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
                         imageCorners = chatMessageBubbleImageContentCorners(relativeContentPosition: relativePosition, normalRadius: layoutConstants.image.defaultCornerRadius, mergedRadius: layoutConstants.image.mergedCornerRadius, mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
                     }
                     
-                    maxTextWidth = constrainedSize.width - bubbleInsets.left + bubbleInsets.right - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 40.0
+                    maxTextWidth = constrainedSize.width - bubbleInsets.left + bubbleInsets.right - layoutConstants.text.bubbleInsets.left - layoutConstants.text.bubbleInsets.right - 40.0 - (isBubblelessCard && !item.hidesIncomingStatus ? 56.0 : 0.0)
                 } else {
                     maxTextWidth = constrainedSize.width - imageSize.width - bubbleInsets.left + bubbleInsets.right - layoutConstants.text.bubbleInsets.right
                     
@@ -244,7 +244,7 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
                     case .linear(_, .None), .linear(_, .Neighbour(true, _, _)):
                         if selectedMedia?.venue != nil || activeLiveBroadcastingTimeout != nil {
                             if incoming {
-                                statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .BubbleIncoming
+                                statusType = item.hidesIncomingStatus ? nil : .BubbleIncoming
                             } else {
                                 if item.message.flags.contains(.Failed) {
                                     statusType = .BubbleOutgoing(.Failed)
@@ -256,7 +256,7 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                         } else {
                             if incoming {
-                                statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .ImageIncoming
+                                statusType = item.hidesIncomingStatus ? nil : .ImageIncoming
                             } else {
                                 if item.message.flags.contains(.Failed) {
                                     statusType = .ImageOutgoing(.Failed)
@@ -337,7 +337,7 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
 
                         imageFrame = baseImageFrame.offsetBy(dx: bubbleInsets.left, dy: bubbleInsets.top)
                         
-                        statusFrame = CGRect(origin: CGPoint(x: boundingWidth - statusSize.width - layoutConstants.text.bubbleInsets.right, y: layoutSize.height - statusSize.height - 5.0 - 4.0), size: statusSize)
+                        statusFrame = CGRect(origin: CGPoint(x: boundingWidth - statusSize.width - (isBubblelessCard ? chatMessageBubblelessCardTextInset : layoutConstants.text.bubbleInsets.right), y: layoutSize.height - statusSize.height - 5.0 - 4.0), size: statusSize)
                     } else {
                         layoutSize = CGSize(width: max(imageLayoutSize.width, statusSize.width + bubbleInsets.left + bubbleInsets.right + layoutConstants.image.statusInsets.left + layoutConstants.image.statusInsets.right), height: imageLayoutSize.height)
                         statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - bubbleInsets.right - layoutConstants.image.statusInsets.right - statusSize.width, y: layoutSize.height -  bubbleInsets.bottom - layoutConstants.image.statusInsets.bottom - statusSize.height), size: statusSize)

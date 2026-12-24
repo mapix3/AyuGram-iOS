@@ -586,7 +586,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 var subtitleColor = primaryTextColor
                 // Without bubbles the gift sits on the plain page: its title takes the text colour and the rest the
                 // secondary one, as a message's do, instead of white on a tinted plate.
-                let isBubbleless = item.bubbleStyle == .bubblelessService
+                let isBubbleless = item.bubbleStyle == .bubblelessService && item.presentationData.chatBubbleCorners.standsOnPlainPage
                 if isBubbleless {
                     primaryTextColor = item.presentationData.theme.theme.list.itemPrimaryTextColor
                     subtitleColor = item.presentationData.theme.theme.list.itemSecondaryTextColor

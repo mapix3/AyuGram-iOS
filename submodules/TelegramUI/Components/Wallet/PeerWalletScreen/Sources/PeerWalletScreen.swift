@@ -15,6 +15,8 @@ import PlainButtonComponent
 import WalletContext
 import WalletCardComponent
 import WalletGiftStickerMediaComponent
+import UndoUI
+import SGStrings
 
 private final class PeerWalletTransitionSource {
     weak var view: UIView?
@@ -51,6 +53,7 @@ private final class PeerWalletOverlayComponent: Component {
     final class State: ComponentState {
         var peer: EnginePeer
         private(set) var card: WalletCard?
+        private(set) var history: AyuGramWalletHistory?
         var balance: Int64? { self.card?.balance }
         var address: String? { self.card?.address }
         var stickers: [WalletContext.CardSticker] = []
@@ -100,6 +103,13 @@ private final class PeerWalletOverlayComponent: Component {
             guard self.card != card else { return }
             let previous = self.card
             self.card = card
+            if previous?.address != card?.address {
+                self.history?.updated = nil
+                self.history = card.flatMap { AyuGramWalletHistory(engine: context.engine, address: $0.address) }
+                self.history?.updated = { [weak self] in
+                    self?.updated(transition: .immediate)
+                }
+            }
             self.stickers = (card?.stickers ?? []).compactMap {
                 WalletContext.CardSticker(serverSticker: $0, backgroundNftAddress: card?.backgroundNft?.address)
             }
@@ -159,6 +169,7 @@ private final class PeerWalletOverlayComponent: Component {
         private var isDismissing = false
         private let card = ComponentView<Empty>()
         private let sendButton = ComponentView<Empty>()
+        private var historyView: AyuGramPeerWalletHistoryView?
         private var dismissAction: (() -> Void)?
         private weak var state: State?
         private let stickerPlayback = WalletGiftStickerPlayback()
@@ -460,11 +471,42 @@ private final class PeerWalletOverlayComponent: Component {
         private func setNoticeVisible(_ visible: Bool, duration: Double) {
             guard self.noticeVisible != visible else { return }
             self.noticeVisible = visible
-            guard let noticeView = self.notice.view else { return }
             let alpha: CGFloat = visible ? 1.0 : 0.0
-            let previousAlpha = noticeView.layer.presentation()?.opacity ?? noticeView.layer.opacity
-            noticeView.alpha = alpha
-            noticeView.layer.animateAlpha(from: CGFloat(previousAlpha), to: alpha, duration: duration)
+            for view in [self.notice.view, self.historyView] {
+                guard let view else { continue }
+                let previousAlpha = view.layer.presentation()?.opacity ?? view.layer.opacity
+                view.alpha = alpha
+                view.layer.animateAlpha(from: CGFloat(previousAlpha), to: alpha, duration: duration)
+            }
+            if visible {
+                self.historyView?.activate()
+            }
+        }
+
+        private func updateHistory(component: PeerWalletOverlayComponent, history: AyuGramWalletHistory?, environment: EnvironmentType, frame: CGRect?) {
+            guard let history, let frame else {
+                self.historyView?.removeFromSuperview()
+                self.historyView = nil
+                return
+            }
+            let historyView: AyuGramPeerWalletHistoryView
+            if let current = self.historyView {
+                historyView = current
+            } else {
+                historyView = AyuGramPeerWalletHistoryView(frame: frame)
+                historyView.alpha = self.noticeVisible ? 1.0 : 0.0
+                self.historyView = historyView
+                self.insertSubview(historyView, belowSubview: self.cardContainer)
+                if self.noticeVisible {
+                    historyView.activate()
+                }
+            }
+            let controller = environment.controller
+            historyView.selected = { item in
+                (controller() as? PeerWalletScreen)?.openTransaction(item, context: component.context)
+            }
+            historyView.frame = frame
+            historyView.update(context: component.context, theme: environment.theme, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat, history: history, size: frame.size)
         }
 
         func animateIn(source: PeerWalletTransitionSource?) {
@@ -607,7 +649,12 @@ private final class PeerWalletOverlayComponent: Component {
                 environment: {},
                 containerSize: CGSize(width: cardWidth, height: cardHeightLimit)
             )
-            let cardCenterY = max(cardTopLimit + cardSize.height * 0.5, min(availableSize.height * 0.5, buttonTop - 24.0 - cardSize.height * 0.5))
+            let historyTop = floor(cardTopLimit + cardSize.height + 16.0)
+            let historyHeight = buttonTop - 16.0 - historyTop
+            let showsHistory = state.history != nil && historyHeight >= AyuGramPeerWalletHistoryView.minimumHeight
+            let cardCenterY = showsHistory ? cardTopLimit + cardSize.height * 0.5 : max(cardTopLimit + cardSize.height * 0.5, min(availableSize.height * 0.5, buttonTop - 24.0 - cardSize.height * 0.5))
+            let historyWidth = min(430.0, max(1.0, contentWidth - 32.0))
+            self.updateHistory(component: component, history: state.history, environment: environment, frame: showsHistory ? CGRect(x: floor(centerX - historyWidth * 0.5), y: historyTop, width: historyWidth, height: historyHeight) : nil)
             if let cardView = self.card.view {
                 if cardView.superview == nil {
                     self.cardEdgeView.addSubview(cardView)
@@ -757,6 +804,62 @@ public final class PeerWalletScreen: ViewControllerComponentContainer {
             guard let self, let navigationController else { return }
             navigationController.setViewControllers(navigationController.viewControllers.filter { $0 !== self }, animated: false)
         })
+    }
+
+    fileprivate func openTransaction(_ item: AyuGramWalletHistory.Item, context: AccountContext) {
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let strings = presentationData.strings
+        let locale = strings.baseLanguageCode
+        let transaction = item.transaction
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        let copy: (String, String) -> Void = { [weak self] value, text in
+            UIPasteboard.general.string = value
+            self?.present(UndoOverlayController(
+                presentationData: presentationData,
+                content: .copy(text: text),
+                position: .bottom,
+                action: { _ in
+                    return false
+                }
+            ), in: .current)
+        }
+        var items: [ActionSheetItem] = []
+        if let comment = transaction.comment {
+            items.append(ActionSheetTextItem(title: comment, font: .large, parseMarkdown: false))
+            items.append(ActionSheetButtonItem(title: i18n("Ayu.WalletHistory.CopyComment", locale), action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                copy(comment, i18n("Ayu.WalletHistory.CommentCopied", locale))
+            }))
+        } else if transaction.commentEncrypted {
+            items.append(ActionSheetTextItem(title: i18n("Ayu.WalletHistory.Encrypted", locale), parseMarkdown: false))
+        }
+        switch transaction.peer {
+        case let .user(_, address, _), let .channel(_, address, _), let .address(address, _):
+            let address = WalletContext.transferAddress(from: address, preserveBounce: true) ?? address
+            items.append(ActionSheetButtonItem(title: strings.Wallet_CopyAddress, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                copy(address, strings.Wallet_TonAddressCopied)
+            }))
+        default:
+            break
+        }
+        if let hash = transaction.transactionHash.flatMap({ Data(base64Encoded: $0) }), hash.count == 32 {
+            let explorerUrl = WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).explorerUrl
+            let url = (explorerUrl.hasSuffix("/") ? explorerUrl : explorerUrl + "/") + "transaction/" + hash.map { String(format: "%02x", $0) }.joined()
+            items.append(ActionSheetButtonItem(title: strings.Wallet_ViewInExplorer, action: { [weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: strings.Common_Cancel, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present(actionSheet, in: .window(.root))
     }
 
     fileprivate func finish(animated: Bool, completion: (() -> Void)? = nil) {

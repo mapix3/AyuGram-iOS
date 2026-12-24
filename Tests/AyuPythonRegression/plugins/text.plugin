@@ -1,0 +1,142 @@
+__id__ = "text"
+__name__ = "Text"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy, jclass
+from android.text import Html, SpannableStringBuilder, Spanned, TextUtils, InputFilter
+from android.text.style import StyleSpan, ForegroundColorSpan, URLSpan, RelativeSizeSpan, BulletSpan, CharacterStyle
+from android.widget import EditText, LinearLayout
+from client_utils import get_last_fragment
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+def marks(text):
+    return sorted((text.getSpanStart(item), text.getSpanEnd(item), type(item).__name__) for item in text.getSpans(0, text.length(), CharacterStyle))
+
+
+class TextPlugin(BasePlugin):
+    def on_plugin_load(self):
+        one = Html.fromHtml("<b>Bold</b> and <i>it<u>al</u>ic</i>\n  text<br>next")
+        eq("inline", str(one), "Bold and italic text\nnext")
+        eq("marks", marks(one), [(0, 4, "StyleSpan"), (9, 15, "StyleSpan"), (11, 13, "UnderlineSpan")])
+        eq("paragraphs", str(Html.fromHtml("<p>a</p><p>b</p>")), "a\n\nb\n\n")
+        eq("compact", str(Html.fromHtml("<p>a</p><p>b</p>", Html.FROM_HTML_MODE_COMPACT)), "a\nb\n")
+        eq("entities", str(Html.fromHtml("a &lt;b&gt; &amp; &quot;c&quot; &#8364;")), 'a <b> & "c" \u20ac')
+        font = Html.fromHtml('<font color="#ff0000">red</font> <span style="color:#00ff00;text-decoration:line-through">g</span>')
+        eq("font", [(type(item).__name__, item.getForegroundColor()) for item in font.getSpans(0, 5, ForegroundColorSpan)], [("ForegroundColorSpan", -65536), ("ForegroundColorSpan", -16711936)])
+        head = Html.fromHtml("<h1>Title</h1>text <small>s</small><sup>2</sup>")
+        eq("heading", (str(head), [item.getSizeChange() for item in head.getSpans(0, head.length(), RelativeSizeSpan)]), ("Title\n\ntext s2", [1.5, 0.8]))
+        items = Html.fromHtml("<ul><li>a</li><li>b</li></ul>")
+        eq("list", (str(items), len(items.getSpans(0, items.length(), BulletSpan))), ("a\n\nb\n\n", 2))
+        link = Html.fromHtml('see <a href="https://t.me/x">this</a>')
+        eq("link", [(item.getURL(), link.getSpanStart(item), link.getSpanEnd(item)) for item in link.getSpans(0, link.length(), URLSpan)], [("https://t.me/x", 4, 8)])
+        eq("html", Html.toHtml(one), '<p dir="ltr"><b>Bold</b> and <i>it</i><u><i>al</i></u><i>ic</i> text<br>\nnext</p>\n')
+        eq("escape", Html.escapeHtml("a<b & c"), "a&lt;b &amp; c")
+        text = SpannableStringBuilder("hello world")
+        bold = StyleSpan(1)
+        text.setSpan(bold, 0, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.insert(0, ">> ")
+        eq("insert", (str(text), text.getSpanStart(bold), text.getSpanEnd(bold)), (">> hello world", 3, 8))
+        text.replace(3, 8, "HI")
+        eq("replace", (str(text), text.getSpanStart(bold), text.getSpanEnd(bold)), (">> HI world", 3, 5))
+        text.delete(3, 5)
+        eq("delete", (str(text), text.getSpanStart(bold)), (">>  world", -1))
+        grows = SpannableStringBuilder("ab")
+        span = ForegroundColorSpan(-1)
+        grows.setSpan(span, 0, 2, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        grows.append("cd")
+        eq("grows", (grows.getSpanStart(span), grows.getSpanEnd(span), grows.getSpanFlags(span)), (0, 4, 18))
+        near = SpannableStringBuilder("abcd")
+        near.setSpan(StyleSpan(1), 0, 2, 33)
+        near.setSpan(StyleSpan(2), 2, 4, 33)
+        eq("near", ([item.getStyle() for item in near.getSpans(0, 2, StyleSpan)], near.nextSpanTransition(0, 4, StyleSpan), len(near.getSpans(0, 4, jclass("java.lang.Object")))), ([1], 2, 2))
+        joined = TextUtils.concat("a ", near, " z")
+        eq("concat", (str(joined), marks(joined)), ("a abcd z", [(2, 4, "StyleSpan"), (4, 6, "StyleSpan")]))
+        eq("template", str(TextUtils.expandTemplate("^1 and ^2 ^^", "x", "y")), "x and y ^")
+        splitter = TextUtils.SimpleStringSplitter(":")
+        splitter.setString("a:b:c")
+        eq("split", list(splitter), ["a", "b", "c"])
+
+        class Images(dynamic_proxy(Html.ImageGetter)):
+            def getDrawable(self, source):
+                log("image " + source)
+                return None
+        eq("image", str(Html.fromHtml("a<img src='x.png'>b", Images(), None)), "a\ufffcb")
+
+        class Tags(dynamic_proxy(Html.TagHandler)):
+            def handleTag(self, opening, tag, output, reader):
+                if tag == "mark":
+                    output.append("[" if opening else "]")
+        eq("tags", str(Html.fromHtml("a<mark>b</mark>", None, Tags())), "a[b]")
+        context = get_last_fragment().getParentActivity()
+        field = EditText(context)
+        field.setFilters([InputFilter.LengthFilter(4), InputFilter.AllCaps()])
+        field.setText("abcdefgh")
+        eq("filter", str(field.getText()), "ABCD")
+
+        class Digits(dynamic_proxy(InputFilter)):
+            def filter(self, source, start, end, dest, dstart, dend):
+                return "".join(char for char in str(source)[start:end] if char.isdigit())
+        field = EditText(context)
+        field.setFilters([Digits()])
+        field.setText("a1b2")
+        eq("digits", str(field.getText()), "12")
+        field.append("x3")
+        eq("append", str(field.getText()), "123")
+        self.watch(context)
+
+    def watch(self, context):
+        from android.text import TextWatcher, Selection
+        from android.text.method import DigitsKeyListener, PasswordTransformationMethod
+        from org.telegram.ui.ActionBar import AlertDialog
+        seen = []
+
+        class Watcher(dynamic_proxy(TextWatcher)):
+            def beforeTextChanged(self, s, start, count, after):
+                seen.append(("before", str(s), start, count, after))
+
+            def onTextChanged(self, s, start, before, count):
+                seen.append(("on", str(s), start, before, count))
+
+            def afterTextChanged(self, s):
+                seen.append(("after", str(s)))
+                if "!" in str(s):
+                    s.replace(0, s.length(), str(s).replace("!", ""))
+        field = EditText(context)
+        field.addTextChangedListener(Watcher())
+        field.setText("abc")
+        eq("watch", seen, [("before", "", 0, 0, 3), ("on", "abc", 0, 0, 3), ("after", "abc")])
+        eq("cursor", (field.getSelectionStart(), field.getSelectionEnd()), (0, 0))
+        field.setSelection(field.length())
+        field.getText().insert(field.getSelectionStart(), "de")
+        eq("inserted", (str(field.getText()), field.getSelectionStart()), ("abcde", 5))
+        Selection.setSelection(field.getText(), 1, 3)
+        eq("selection", (field.getSelectionStart(), field.getSelectionEnd(), field.hasSelection()), (1, 3, True))
+        field.getText().replace(field.getSelectionStart(), field.getSelectionEnd(), "XY")
+        eq("over", str(field.getText()), "aXYde")
+        field.append("!")
+        eq("fixed", str(field.getText()), "aXYde")
+        digits = EditText(context)
+        digits.setKeyListener(DigitsKeyListener.getInstance("0123456789"))
+        eq("keys", digits.getInputType(), 2)
+        secret = EditText(context)
+        secret.setTransformationMethod(PasswordTransformationMethod.getInstance())
+        moves = []
+
+        class Mine(EditText):
+            def onSelectionChanged(self, start, end):
+                moves.append((start, end))
+        mine = Mine(context)
+        mine.setText("a\U0001f600b")
+        self.fields = [field, digits, secret, mine]
+        self.seen, self.moves = seen, moves
+        box = LinearLayout(context)
+        for item in self.fields:
+            box.addView(item)
+        AlertDialog.Builder(context).setView(box).show()
+
+    def report(self):
+        log("fields " + repr([str(item.getText()) for item in self.fields]) + repr([(item.getSelectionStart(), item.getSelectionEnd()) for item in self.fields]) + repr(self.moves) + repr(self.seen[-3:]))

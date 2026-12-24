@@ -64,7 +64,7 @@ enum AyuGramPluginStorageTests {
         ] {
             let archive = try AyuGramPluginResources()
             do {
-                try archive.unpack(entries) { _, _ in preconditionFailure("Expected preflight rejection") }
+                try archive.unpack(entries) { _ in preconditionFailure("Expected preflight rejection") }
                 preconditionFailure("Invalid resource manifest accepted")
             } catch {
                 precondition((error as? CocoaError)?.code == .fileReadCorruptFile)
@@ -79,9 +79,10 @@ enum AyuGramPluginStorageTests {
         let folder = archive.root
         let contents = ["Sample/plugin.json": "{}", "Sample/files/label.txt": "Hello"]
         let entries = [("Sample/", 0)] + contents.map { ($0.key, $0.value.utf8.count) }
-        try archive.unpack(entries) { name, target in
-            guard let text = contents[name] else { return false }
-            return (try? text.write(to: target, atomically: true, encoding: .utf8)) != nil
+        try archive.unpack(entries) { targets in
+            for (name, target) in targets {
+                try contents[name]!.write(to: target, atomically: true, encoding: .utf8)
+            }
         }
         precondition(archive.root.lastPathComponent == "Sample")
         let label = archive.root.appendingPathComponent("files/label.txt")

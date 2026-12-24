@@ -1136,7 +1136,7 @@ public class ChatMessageDateAndStatusNode: ASDisplayNode {
                         if !arguments.presentationData.chatBubbleCorners.bubbleMode {
                             if backgroundImage != nil {
                                 staticGlassPlate = (.media, true)
-                            } else if blurredBackgroundColor != nil {
+                            } else if blurredBackgroundColor != nil, arguments.presentationData.chatBubbleCorners.standsOnPlainPage {
                                 staticGlassPlate = (.panel, arguments.presentationData.theme.theme.overallDarkAppearance)
                             }
                         }

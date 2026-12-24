@@ -767,6 +767,12 @@ private func ayuGramUploadAttachments(_ attachments: [AyuGramAttachment], ticket
 }
 
 func ayuGramSubmitScamReport(context: AccountContext, text: String, target: Int64, targetName: String, attachments: [AyuGramAttachment], completion: @escaping () -> Void) {
+    guard AyuGramServer.isEnabled else {
+        ayuGramWithServer(context: context, present: { context.sharedContext.mainWindow?.present($0, on: .root) }, cancelled: completion) {
+            ayuGramSubmitScamReport(context: context, text: text, target: target, targetName: targetName, attachments: attachments, completion: completion)
+        }
+        return
+    }
     let data = context.sharedContext.currentPresentationData.with { $0 }
     let locale = data.strings.baseLanguageCode
     let progress = OverlayStatusController(theme: data.theme, type: .loading(cancelled: nil))

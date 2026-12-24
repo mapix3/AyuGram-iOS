@@ -160,6 +160,8 @@ final class AuthorizedApplicationContext {
     private var showNewsTab: Bool
     private var showNewsTabDisposable: Disposable?
     private var ayuTabBarLayoutObserver: NSObjectProtocol?
+    private var ayuSeasonObserver: NSObjectProtocol?
+    private var ayuSeasonActive = AyuGramNewYearSeason.isActive()
     private var enablePostboxTransactionsDiposable: Disposable?
     
     init(sharedApplicationContext: SharedApplicationContext, mainWindow: Window1, context: AccountContextImpl, accountManager: AccountManager<TelegramAccountManagerTypes>, showContactsTab: Bool, showCallsTab: Bool, reinitializedNotificationSettings: @escaping () -> Void) {
@@ -868,6 +870,14 @@ final class AuthorizedApplicationContext {
         self.ayuTabBarLayoutObserver = NotificationCenter.default.addObserver(forName: AyuGramTabBarLayout.didChange, object: nil, queue: .main) { [weak self] _ in
             self?.rootController.ayuRefreshTabBar()
         }
+        self.ayuSeasonObserver = NotificationCenter.default.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            let isActive = AyuGramNewYearSeason.isActive()
+            guard let self, self.ayuSeasonActive != isActive else {
+                return
+            }
+            self.ayuSeasonActive = isActive
+            AyuGramTabBarLayout.notifyChanged()
+        }
         
         self.rootController.setForceInCallStatusBar((self.context.sharedContext as! SharedAccountContextImpl).currentCallStatusBarNode)
         if let groupCallController = self.context.sharedContext.currentGroupCallController as? VoiceChatController {
@@ -906,6 +916,9 @@ final class AuthorizedApplicationContext {
         self.showNewsTabDisposable?.dispose()
         if let ayuTabBarLayoutObserver = self.ayuTabBarLayoutObserver {
             NotificationCenter.default.removeObserver(ayuTabBarLayoutObserver)
+        }
+        if let ayuSeasonObserver = self.ayuSeasonObserver {
+            NotificationCenter.default.removeObserver(ayuSeasonObserver)
         }
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
         self.context.account.shouldBeServiceTaskMaster.set(.single(.never))

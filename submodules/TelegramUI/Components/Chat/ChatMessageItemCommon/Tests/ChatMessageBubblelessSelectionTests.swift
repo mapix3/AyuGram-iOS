@@ -23,16 +23,16 @@ final class ChatMessageBubblelessSelectionTests: XCTestCase {
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.lead(centerY: 30.0)), 30.0)
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.forwardHeader(top: 10.0, lineHeight: 18.0)), 19.0)
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.firstTextLine(top: 6.33, lineHeight: 20.4)), 6.33 + 10.5, accuracy: 0.0001)
-        XCTAssertEqual(chatMessageBubblelessCheckCenterY(.block(top: 4.0)), 21.0)
+        XCTAssertEqual(chatMessageBubblelessCheckCenterY(.block(top: 4.0)), 24.0)
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.bubble(CGRect(x: 100.0, y: 10.0, width: 200.0, height: 20.0))), 20.0)
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.bubble(CGRect(x: 100.0, y: 10.0, width: 200.0, height: 100.0))), 27.5)
         XCTAssertEqual(chatMessageBubblelessCheckCenterY(.strip(CGRect(x: 0.0, y: 0.0, width: 402.0, height: 120.0))), 60.0)
     }
 
-    // The check of a message taller than the screen stays 17pt under the visible top, level with the parked avatar,
+    // The check of a message taller than the screen stays 20pt under the visible top, level with the parked avatar,
     // and never leaves its row.
     func testStickyCheckStaysBelowTheTopAndInsideTheRow() {
-        XCTAssertEqual(chatMessageBubblelessStickyCheckY(checkY: 10.0, visibleTop: 100.0, rowHeight: 600.0), 103.0)
+        XCTAssertEqual(chatMessageBubblelessStickyCheckY(checkY: 10.0, visibleTop: 100.0, rowHeight: 600.0), 106.0)
         XCTAssertEqual(chatMessageBubblelessStickyCheckY(checkY: 200.0, visibleTop: 100.0, rowHeight: 600.0), 200.0)
         XCTAssertEqual(chatMessageBubblelessStickyCheckY(checkY: 10.0, visibleTop: 100.0, rowHeight: 120.0), 88.0)
         XCTAssertEqual(chatMessageBubblelessStickyCheckY(checkY: 10.0, visibleTop: -CGFloat.greatestFiniteMagnitude, rowHeight: 600.0), 10.0)

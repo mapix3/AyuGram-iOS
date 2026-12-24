@@ -106,8 +106,9 @@ final class ProfileScreenComponent: Component {
     let storyState: PeerExpiringStoryListContext.State?
     /// The initial data's mark files (`ProfileScreenInitialData.markFiles`): the header keeps them for its first layout.
     let markFiles: [Int64: TelegramMediaFile]
+    let isOwnPhoneCovered: Bool
 
-    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:]) {
+    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:], isOwnPhoneCovered: Bool) {
         self.context = context
         self.peerId = peerId
         self.isOpenedFromChat = isOpenedFromChat
@@ -121,6 +122,7 @@ final class ProfileScreenComponent: Component {
         self.storyListContext = storyListContext
         self.storyState = storyState
         self.markFiles = markFiles
+        self.isOwnPhoneCovered = isOwnPhoneCovered
     }
 
     static func ==(lhs: ProfileScreenComponent, rhs: ProfileScreenComponent) -> Bool {
@@ -163,6 +165,9 @@ final class ProfileScreenComponent: Component {
         if Set(lhs.markFiles.keys) != Set(rhs.markFiles.keys) {
             return false
         }
+        if lhs.isOwnPhoneCovered != rhs.isOwnPhoneCovered {
+            return false
+        }
         return true
     }
 
@@ -188,7 +193,7 @@ final class ProfileScreenComponent: Component {
     static func rowId(_ row: ProfileInfoRow) -> String {
         switch row {
         case .phone:
-            return "phone"
+            return ProfileScreenComponent.phoneRowId
         case .topicLink:
             return "topicLink"
         case .username:
@@ -279,7 +284,10 @@ final class ProfileScreenComponent: Component {
         var expandedRowIds: Set<String>
         /// The rows drawn by views of their own (business hours, location), by row id.
         var customRows: [String: ProfileInfoRowCustomContent] = [:]
+        var phoneCover: ProfileInfoCardView.Row.PhoneCover?
     }
+
+    static let phoneRowId = "phone"
 
     /// A value with its entities, in today's fonts for `fontSize`.
     static func entityText(_ text: String, entities: [MessageTextEntity], color: UIColor, linkColor: UIColor, fontSize: CGFloat, underlineLinks: Bool = true) -> NSAttributedString {
@@ -455,6 +463,9 @@ final class ProfileScreenComponent: Component {
                 if value.isEmpty {
                     cardRow.accessibilityLabel = title
                 }
+            }
+            if case .phone = row, let phoneCover = textContext.phoneCover {
+                cardRow = cardRow.coveringPhone(phoneCover, strings: strings)
             }
             return (cardRow, interaction)
         }
@@ -669,6 +680,7 @@ final class ProfileScreenComponent: Component {
         private let sectionStackView = ProfileSectionStackView()
         /// A bot's custom rows' contents (switches, providers, the affiliate program), kept across layouts by row id.
         private var botRowContents: [String: ProfileInfoRowCustomContent] = [:]
+        private let ayuPluginRowCards = AyuGramPluginRowCards()
         /// The comments' kinds by section id, for their links.
         private var stackFooters: [String: ProfileSectionFooter] = [:]
         /// The bot's about's button, for its tap.
@@ -1029,13 +1041,14 @@ final class ProfileScreenComponent: Component {
         }
 
         private var component: ProfileScreenComponent?
-        private weak var state: EmptyComponentState?
+        private(set) weak var state: EmptyComponentState?
         private weak var controller: ProfileScreen?
         /// What each info row does, and each action row's action, from the last layout.
         private var infoInteractions: [String: ProfileRowInteraction] = [:]
         private var actionRowActions: [String: ProfileAction] = [:]
         /// Rows taken into their menus: the page's layout is held until they are put back (as for the expansion loan).
         private var rowsInMenu = 0
+        private var isOwnPhoneRevealed = false
         /// The tabs were created on an initial pane: the page is scrolled to them before it shows (today's
         /// `expandTabs(animated: false)`).
         private var pinsToInitialPane = false
@@ -1123,10 +1136,7 @@ final class ProfileScreenComponent: Component {
                 self?.openRowMenu(id, extracted: extracted, gesture: gesture)
             }
             self.infoCardView.onIcon = { [weak self] id in
-                guard let self, let action = self.infoInteractions[id]?.iconAction else {
-                    return
-                }
-                self.controller?.actionRouter.perform(action, source: .none)
+                self?.infoRowIconTapped(id)
             }
             self.infoCardView.onMenuExtraction = { [weak self] _, isExtracted in
                 self?.updateRowMenuHold(isExtracted: isExtracted)
@@ -1151,10 +1161,7 @@ final class ProfileScreenComponent: Component {
                 self?.openRowMenu(id, extracted: extracted, gesture: gesture)
             }
             self.sectionStackView.onIcon = { [weak self] id in
-                guard let self, let action = self.infoInteractions[id]?.iconAction else {
-                    return
-                }
-                self.controller?.actionRouter.perform(action, source: .none)
+                self?.infoRowIconTapped(id)
             }
             self.sectionStackView.onMenuExtraction = { [weak self] _, isExtracted in
                 self?.updateRowMenuHold(isExtracted: isExtracted)
@@ -1218,8 +1225,15 @@ final class ProfileScreenComponent: Component {
                 self.avatarActions = ProfileAvatarActions(context: component.context)
             }
             self.avatarActions?.controller = self.controller
+            if !component.isOwnPhoneCovered {
+                self.isOwnPhoneRevealed = false
+            }
             if self.isLentToExpansion || self.rowsInMenu > 0 {
                 // Re-laid out when the views come back (`returnExpansionDestination`, `updateRowMenuHold`).
+                let isPhoneCovered = self.ownPhoneCover == .covered
+                for card in [self.infoCardView] + self.sectionStackView.cards {
+                    card.updateHeldPhoneCover(id: ProfileScreenComponent.phoneRowId, isCovered: isPhoneCovered)
+                }
                 return availableSize
             }
             let environment = environment[EnvironmentType.self].value
@@ -1422,7 +1436,8 @@ final class ProfileScreenComponent: Component {
                     ownerIsPremium: ownerIsPremium,
                     noteEntities: (component.data?.cachedData as? CachedUserData)?.note?.entities ?? [],
                     viewerIsPremium: component.context.isPremium,
-                    expandedRowIds: self.expandedRowIds
+                    expandedRowIds: self.expandedRowIds,
+                    phoneCover: self.ownPhoneCover
                 )
                 if content.infoRows.contains(.businessHours), let businessHours = (component.data?.cachedData as? CachedUserData)?.businessHours {
                     let rowContent = self.businessHoursContent ?? {
@@ -1471,7 +1486,6 @@ final class ProfileScreenComponent: Component {
                     infoRows[index].row.ayuLink = ayuProfileBioSwitchTitle(ayuShown: ayuBioSwitch.ayuShown, strings: environment.strings)
                 }
                 var infoInteractions = Dictionary(infoRows.map { ($0.row.id, $0.interaction) }, uniquingKeysWith: { first, _ in first })
-                let infoRowHeights = self.infoCardView.measure(rows: infoRows.map(\.row), width: cardWidth, context: component.context, theme: theme, colors: cardColors, transition: transition)
                 let encryptionKeyImage = component.data?.encryptionKeyFingerprint.flatMap { secretChatKeyImage($0, size: CGSize(width: 24.0, height: 24.0)) }
                 // The cards after the info card, as the stack draws them; their rows keep the info card's and the actions'
                 // interactions.
@@ -1587,6 +1601,11 @@ final class ProfileScreenComponent: Component {
                 self.stackFooters = stackFooters
                 self.infoInteractions = infoInteractions
                 self.actionRowActions = actionRowActions
+                var infoCardRows = infoRows.map(\.row)
+                if !self.isEditing && !snapshot.isMediaOnly {
+                    (infoCardRows, stackSections) = self.ayuPluginRowCards.merge(self.controller, isSettings: false, info: infoCardRows, sections: stackSections, width: cardWidth, colors: pageGradient != nil ? cardColors : nil)
+                }
+                let infoRowHeights = self.infoCardView.measure(rows: infoCardRows, width: cardWidth, context: component.context, theme: theme, colors: cardColors, transition: transition)
 
                 var linkedCommunity: (peer: EnginePeer, chatCount: Int?)?
                 if let linkedCommunityData = component.data?.linkedCommunityData {
@@ -3910,7 +3929,7 @@ final class ProfileScreenComponent: Component {
             guard let component = self.component else {
                 return ProfileMyProfileEditFacts()
             }
-            return ProfileMyProfileEditPage.facts(data: component.data, context: component.context, session: session, personalChannels: self.controller?.actionEnvironment.personalChannels, strings: component.presentationData.strings)
+            return ProfileMyProfileEditPage.facts(data: component.data, context: component.context, session: session, personalChannels: self.controller?.actionEnvironment.personalChannels, strings: component.presentationData.strings, isPhoneCovered: component.isOwnPhoneCovered)
         }
 
         /// My Profile's comments' texts (SI:408-478, :542).
@@ -3927,7 +3946,7 @@ final class ProfileScreenComponent: Component {
             guard let component = self.component else {
                 return nil
             }
-            return ProfileMyProfileEditPage.row(row, id: View.editRowId(row), data: component.data, context: component.context, presentationData: component.presentationData, session: self.editSession, rowsContext: c, contents: &self.editRowContents, onBirthday: { [weak self] value in
+            return ProfileMyProfileEditPage.row(row, id: View.editRowId(row), data: component.data, context: component.context, presentationData: component.presentationData, session: self.editSession, rowsContext: c, isPhoneCovered: component.isOwnPhoneCovered, contents: &self.editRowContents, onBirthday: { [weak self] value in
                 guard let self, let form = self.editSession?.myProfile else {
                     return
                 }
@@ -4599,7 +4618,37 @@ final class ProfileScreenComponent: Component {
             self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.35, curve: .slide)))
         }
 
+        private var ownPhoneCover: ProfileInfoCardView.Row.PhoneCover? {
+            guard let component = self.component, component.isOwnPhoneCovered, component.data?.peer?.id == component.context.account.peerId else {
+                return nil
+            }
+            return self.isOwnPhoneRevealed ? .revealed : .covered
+        }
+
+        private func setOwnPhoneRevealed(_ isRevealed: Bool) {
+            guard self.isOwnPhoneRevealed != isRevealed else {
+                return
+            }
+            self.isOwnPhoneRevealed = isRevealed
+            self.state?.updated(transition: .immediate)
+        }
+
+        private func infoRowIconTapped(_ id: String) {
+            if id == ProfileScreenComponent.phoneRowId, let ownPhoneCover = self.ownPhoneCover {
+                self.setOwnPhoneRevealed(ownPhoneCover == .covered)
+                return
+            }
+            guard let action = self.infoInteractions[id]?.iconAction else {
+                return
+            }
+            self.controller?.actionRouter.perform(action, source: .none)
+        }
+
         private func infoRowTapped(_ id: String, view: UIView) {
+            if id == ProfileScreenComponent.phoneRowId, self.ownPhoneCover == .covered {
+                self.setOwnPhoneRevealed(true)
+                return
+            }
             guard let controller = self.controller, let interaction = self.infoInteractions[id] else {
                 return
             }
@@ -4644,6 +4693,10 @@ final class ProfileScreenComponent: Component {
         }
 
         private func openRowMenu(_ id: String, extracted: ContextExtractedContentContainingView, gesture: ContextGesture?) {
+            if id == ProfileScreenComponent.phoneRowId, self.ownPhoneCover == .covered {
+                gesture?.cancel()
+                return
+            }
             guard let controller = self.controller, let interaction = self.infoInteractions[id], !interaction.menu.isEmpty else {
                 gesture?.cancel()
                 return

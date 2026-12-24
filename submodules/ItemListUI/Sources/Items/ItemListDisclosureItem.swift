@@ -47,7 +47,7 @@ public enum ItemListDisclosureItemDetailLabelColor {
     case destructive
 }
 
-public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemComponentAdaptor.ItemGenerator {
+public class ItemListDisclosureItem: ListViewItem, ItemListTitledItem, ListItemComponentAdaptor.ItemGenerator {
     let presentationData: ItemListPresentationData
     let systemStyle: ItemListSystemStyle
     let icon: UIImage?
@@ -67,15 +67,21 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
     let centerLabelAlignment: Bool
     let additionalDetailLabel: String?
     let additionalDetailLabelColor: ItemListDisclosureItemDetailLabelColor
+    let additionalDetailLabelMaximumNumberOfLines: Int
     public let sectionId: ItemListSectionId
     let style: ItemListStyle
     let disclosureStyle: ItemListDisclosureStyle
     let minimumLabelSpacing: CGFloat?
     let noInsets: Bool
     let action: (() -> Void)?
+    let longTapAction: (() -> Void)?
     let clearHighlightAutomatically: Bool
     public let tag: ItemListItemTag?
     public let shimmeringIndex: Int?
+    
+    public var focusTitle: String {
+        return self.title
+    }
     
     public init(
         presentationData: ItemListPresentationData,
@@ -95,12 +101,14 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
         labelStyle: ItemListDisclosureLabelStyle = .text,
         sgLabelMaximumNumberOfLines: Int = 1, centerLabelAlignment: Bool = false, additionalDetailLabel: String? = nil,
         additionalDetailLabelColor: ItemListDisclosureItemDetailLabelColor = .generic,
+        additionalDetailLabelMaximumNumberOfLines: Int = 1,
         sectionId: ItemListSectionId,
         style: ItemListStyle,
         disclosureStyle: ItemListDisclosureStyle = .arrow,
         minimumLabelSpacing: CGFloat? = nil,
         noInsets: Bool = false,
         action: (() -> Void)?,
+        longTapAction: (() -> Void)? = nil,
         clearHighlightAutomatically: Bool = true,
         tag: ItemListItemTag? = nil,
         shimmeringIndex: Int? = nil
@@ -124,12 +132,14 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
         self.centerLabelAlignment = centerLabelAlignment
         self.additionalDetailLabel = additionalDetailLabel
         self.additionalDetailLabelColor = additionalDetailLabelColor
+        self.additionalDetailLabelMaximumNumberOfLines = additionalDetailLabelMaximumNumberOfLines
         self.sectionId = sectionId
         self.style = style
         self.disclosureStyle = disclosureStyle
         self.minimumLabelSpacing = minimumLabelSpacing
         self.noInsets = noInsets
         self.action = action
+        self.longTapAction = longTapAction
         self.clearHighlightAutomatically = clearHighlightAutomatically
         self.tag = tag
         self.shimmeringIndex = shimmeringIndex
@@ -164,6 +174,8 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
                         })
                     }
                 }
+            } else {
+                assertionFailure()
             }
         }
     }
@@ -520,7 +532,7 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                 case .destructive:
                     additionalDetailColor = item.presentationData.theme.list.itemDestructiveColor
                 }
-                additionalDetailLabelInfo = makeAdditionalDetailLabelLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: additionalDetailLabel, font: detailFont, textColor: additionalDetailColor), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - detailRightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                additionalDetailLabelInfo = makeAdditionalDetailLabelLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: additionalDetailLabel, font: detailFont, textColor: additionalDetailColor), backgroundColor: nil, maximumNumberOfLines: item.additionalDetailLabelMaximumNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - detailRightInset, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
             }
             
             let verticalInset: CGFloat
@@ -968,6 +980,14 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                 }
             }
         }
+    }
+    
+    override public func longTapped() {
+        self.item?.longTapAction?()
+    }
+    
+    override public var canBeLongTapped: Bool {
+        return self.item?.longTapAction != nil
     }
     
     override public func animateInsertion(_ currentTimestamp: Double, duration: Double, options: ListViewItemAnimationOptions) {

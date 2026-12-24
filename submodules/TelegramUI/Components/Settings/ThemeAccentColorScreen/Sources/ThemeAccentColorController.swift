@@ -71,8 +71,6 @@ public final class ThemeAccentColorController: ViewController {
         self.resultMode = resultMode
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
-        // Without bubbles chats have no wallpaper, so a theme's colours are only its accent and its outgoing bubbles. A
-        // chat's own background (`.background`) keeps its tab.
         var sections: [ThemeColorSection] = [.background, .accent, .messages]
         if !self.presentationData.chatBubbleCorners.bubbleMode {
             switch mode {
@@ -164,6 +162,22 @@ public final class ThemeAccentColorController: ViewController {
     @objc private func cancelPressed() {
         self.dismiss()
     }
+    
+    private func confirmWallpaper(_ wallpaper: TelegramWallpaper?, proceed: @escaping () -> Void) {
+        guard wallpaper != nil else {
+            proceed()
+            return
+        }
+        var peerId: EnginePeer.Id?
+        if case let .peer(peer) = self.resultMode {
+            peerId = peer.id
+        }
+        confirmPlainChatWallpaper(context: self.context, peerId: peerId, present: { controller in
+            self.present(controller, in: .window(.root))
+        }, cancelled: { [weak self] in
+            self?.controllerNode.dismissed = false
+        }, proceed: proceed)
+    }
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -205,8 +219,10 @@ public final class ThemeAccentColorController: ViewController {
                 }
                 
                 if case let .peer(peer) = strongSelf.resultMode {
-                    let _ = strongSelf.context.engine.themes.setChatWallpaper(peerId: peer.id, wallpaper: coloredWallpaper, forBoth: forBoth).start()
-                    strongSelf.completion?()
+                    strongSelf.confirmWallpaper(coloredWallpaper, proceed: { [weak self] in
+                        let _ = context.engine.themes.setChatWallpaper(peerId: peer.id, wallpaper: coloredWallpaper, forBoth: forBoth).start()
+                        self?.completion?()
+                    })
                     return
                 }
                 
@@ -386,22 +402,14 @@ public final class ThemeAccentColorController: ViewController {
                         }
                     }))
                 } else if case .background = strongSelf.mode {
-                    let autoNightModeTriggered = strongSelf.presentationData.autoNightModeTriggered
-                    let _ = (updatePresentationThemeSettingsInteractively(accountManager: strongSelf.context.sharedContext.accountManager) { current in
-                        var updated = current
-                        let themeReference: PresentationThemeReference
-                        if autoNightModeTriggered {
-                            themeReference = current.automaticThemeSwitchSetting.theme
-                        } else {
-                            themeReference = current.theme
-                        }
-                        updated.themeSpecificChatWallpapers[themeReference.index] = coloredWallpaper
-                        return updated
-                    } |> deliverOnMainQueue).start(completed: {
-                        if let strongSelf = self {
-                            strongSelf.completion?()
-                            strongSelf.dismiss()
-                        }
+                    strongSelf.confirmWallpaper(coloredWallpaper, proceed: { [weak self] in
+                        let _ = (storeChatWallpaper(accountManager: context.sharedContext.accountManager, autoNightModeTriggered: autoNightModeTriggered, wallpaper: coloredWallpaper)
+                        |> deliverOnMainQueue).start(completed: {
+                            if let strongSelf = self {
+                                strongSelf.completion?()
+                                strongSelf.dismiss()
+                            }
+                        })
                     })
                 }
             }

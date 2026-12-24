@@ -23,6 +23,20 @@ public enum AyuGramSettingsBackup {
     private static let maxFiles = 4096
     private static let fileDirectories = ["AyuGramAppearance", "AyuBadges", "AyuFonts", "AyuRoundDesign", "AyuCustomIcon"]
 
+    private static let messageStyleKey = "ayugram.messageStyle.v1"
+    private static let messageStyles = 0 ... 2
+
+    public static var messageStyle: Int32? {
+        get {
+            return (UserDefaults.standard.object(forKey: messageStyleKey) as? NSNumber)?.int32Value
+        }
+        set {
+            UserDefaults.standard.set(newValue.map { Int($0) }, forKey: messageStyleKey)
+        }
+    }
+
+    public static var messageStyleRestored: ((Int32) -> Void)?
+
     private static let portableSimpleKeys: Set<SGSimpleSettings.Keys> = [
         .showTabNames, .startTelescopeWithRearCam, .accountColorsSaturation, .uploadSpeedBoost, .downloadSpeedBoost,
         .bottomTabStyle, .rememberLastFolder, .sendLargePhotos, .outgoingPhotoQuality, .disableSwipeToRecordStory,
@@ -53,7 +67,7 @@ public enum AyuGramSettingsBackup {
         "ayu.glass.opacity.v1", "ayu.legacySettingsLayout.v1", "ayugram.adaptiveIcons.enabled",
         "ayugram.adaptiveIcons.custom", "ayugram.adaptiveIcons.accent", "ayugram.oledMode.enabled",
         "ayuGram.profileExtras.showBubbles", "ayuGram.power.cap60", "ayuGram.power.backgroundPause",
-        "ayuGram.power.lowPowerAsHeat", "ayuGram.power.thermalAdaptive"
+        "ayuGram.power.lowPowerAsHeat", "ayuGram.power.thermalAdaptive", messageStyleKey
     ]
 
     private static let portableFlags: [String: Set<String>] = [
@@ -61,7 +75,7 @@ public enum AyuGramSettingsBackup {
             "ghostQuickToggle", "disableAds", "assistantBubble", "disableLiquidGlass", "androidInterface", "virtualKeyboard",
             "disableGreetingSticker", "dimDeletedMessages", "repeatMessage", "profileV2", "chatListV2",
             "legacyPlayer", "lyricsRomanization", "musicLinkCards", "musicIsland", "linkedPostMedia", "localEdit",
-            "stripMediaMetadata", "randomFileNames", "cleanTrackingLinks", "blurAppSwitcher", "noVoiceAutoplay",
+            "stripMediaMetadata", "randomFileNames", "cleanTrackingLinks", "blurAppSwitcher", "hidePhoneWhileRecording", "noVoiceAutoplay",
             "rememberPlaybackSpeed", "playerKeepScreenOn", "disableHaptics", "accentPerAccount", "hidePaidReactionGlow",
             "translateInputButton"
         ],
@@ -115,6 +129,10 @@ public enum AyuGramSettingsBackup {
         let maximum = key == "ayugram.adaptiveIcons.custom" || key == "ayugram.adaptiveIcons.accent" ? Double(UInt32.max) : Double(Int32.max)
         guard let number = value as? NSNumber, number.doubleValue.isFinite,
               number.doubleValue >= Double(Int32.min), number.doubleValue <= maximum else { return nil }
+        if key == messageStyleKey {
+            guard let style = Int(exactly: number.doubleValue), messageStyles.contains(style) else { return nil }
+            return style
+        }
         return number
     }
 
@@ -361,6 +379,7 @@ public enum AyuGramSettingsBackup {
     public static func apply(_ payload: [String: Any]) -> AyuGramSettingsBackupSummary {
         var settings = 0
         var files = 0
+        var restoresMessageStyle = false
         let accepted = acceptedFiles(payload)
         for (section, defaults, isGroup) in [("standard", UserDefaults.standard, false), ("group", groupDefaults, true)] {
             guard let values = payload[section] as? [String: Any], let defaults else { continue }
@@ -368,6 +387,9 @@ public enum AyuGramSettingsBackup {
                 guard let imported = portableValue(value, key: key, group: isGroup, merging: defaults) else { continue }
                 defaults.set(imported, forKey: key)
                 settings += 1
+                if key == messageStyleKey {
+                    restoresMessageStyle = true
+                }
             }
         }
         if let base = applicationSupport {
@@ -389,6 +411,9 @@ public enum AyuGramSettingsBackup {
         AyuGramSending.reloadFromStore()
         AyuGramTabBarLayout.reloadFromStore()
         AyuGramNotificationRules.reloadFromStore()
+        if restoresMessageStyle, let messageStyle {
+            messageStyleRestored?(messageStyle)
+        }
         NotificationCenter.default.post(name: AyuGramSettings.didChange, object: nil)
         return AyuGramSettingsBackupSummary(settings: settings, files: files, skippedFiles: skipped)
     }

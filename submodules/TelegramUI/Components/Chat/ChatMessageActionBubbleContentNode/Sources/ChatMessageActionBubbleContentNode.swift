@@ -868,7 +868,7 @@ public class ChatMessageActionBubbleContentNode: ChatMessageBubbleContentNode {
 
                                 animation.animator.updateFrame(layer: strongSelf.backgroundColorNode.layer, frame: CGRect(origin: CGPoint(), size: image.size), completion: nil)
                                 
-                                if item.bubbleStyle == .bubblelessService {
+                                if item.bubbleStyle == .bubblelessService && item.presentationData.chatBubbleCorners.standsOnPlainPage {
                                     // Without bubbles service text stands on the plain page, without a plate.
                                     strongSelf.hidesPlateWithoutBubbles = true
                                     strongSelf.backgroundNode?.isHidden = true

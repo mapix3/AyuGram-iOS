@@ -19,6 +19,7 @@ public enum ChatListNodeEntryId: Hashable {
     case Notice
     case additionalCategory(Int)
     case TopPeer(EnginePeer.Id)
+    case PluginRows
 }
 
 public enum ChatListNodeEntrySortIndex: Comparable {
@@ -446,6 +447,7 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
     case SectionHeader(presentationData: ChatListPresentationData, displayHide: Bool)
     case AdditionalCategory(index: Int, id: Int, title: String, image: UIImage?, appearance: ChatListNodeAdditionalCategory.Appearance, selected: Bool, presentationData: ChatListPresentationData)
     case TopPeer(index: Int, peer: ChatListNodeTopPeer)
+    case PluginRows(index: EngineChatList.Item.Index, revision: Int, presentationData: ChatListPresentationData)
     
     public var sortIndex: ChatListNodeEntrySortIndex {
         switch self {
@@ -469,6 +471,8 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
             return .additionalCategory(index)
         case let .TopPeer(index, _):
             return .topPeer(index)
+        case let .PluginRows(index, _, _):
+            return .index(index)
         }
     }
     
@@ -502,6 +506,8 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
             return .additionalCategory(id)
         case let .TopPeer(_, peer):
             return .TopPeer(peer.selectedPeer.id)
+        case .PluginRows:
+            return .PluginRows
         }
     }
     
@@ -539,6 +545,12 @@ public enum ChatListNodeEntry: Comparable, Identifiable {
             case let .ContactEntry(contactEntry):
                 if case .ContactEntry(contactEntry) = rhs {
                     return true
+                } else {
+                    return false
+                }
+            case let .PluginRows(lhsIndex, lhsRevision, lhsPresentationData):
+                if case let .PluginRows(rhsIndex, rhsRevision, rhsPresentationData) = rhs {
+                    return lhsIndex == rhsIndex && lhsRevision == rhsRevision && lhsPresentationData === rhsPresentationData
                 } else {
                     return false
                 }

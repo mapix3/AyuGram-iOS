@@ -15,6 +15,7 @@
 #import <SSZipArchive/SSZipCommon.h>
 #else
 #import <ZipArchive/SSZipCommon.h>
+#import <ZipArchive/AyuUnzip.h>
 #endif
 
 NS_ASSUME_NONNULL_BEGIN

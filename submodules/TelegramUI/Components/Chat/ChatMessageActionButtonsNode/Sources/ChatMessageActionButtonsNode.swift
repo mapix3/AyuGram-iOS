@@ -250,7 +250,7 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
     /// Bubble mode off: the button as a capsule captured from glass, in place of the plate, its mask and the wallpaper
     /// views behind it.
     /// The title and icons are laid out as on the plate, except the type icon, which moves to the capsule's right end.
-    fileprivate func applyGlass(width: CGFloat, button: ReplyMarkupButton, customInfo: ChatMessageActionButtonsNode.CustomInfo?, theme: ChatPresentationThemeData, attributedTitle: NSAttributedString, titleLayout: TextNodeLayout, titleConstrainedSize: CGSize, iconImage: UIImage?, tintColor: UIColor?, emojiIconSize: CGSize, emojiIconSpacing: CGFloat, titleColor: UIColor, context: AccountContext, message: EngineMessage, title: String, animation: ListViewItemUpdateAnimation) {
+    fileprivate func applyGlass(width: CGFloat, plateColor: UIColor?, button: ReplyMarkupButton, customInfo: ChatMessageActionButtonsNode.CustomInfo?, theme: ChatPresentationThemeData, attributedTitle: NSAttributedString, titleLayout: TextNodeLayout, titleConstrainedSize: CGSize, iconImage: UIImage?, tintColor: UIColor?, emojiIconSize: CGSize, emojiIconSpacing: CGFloat, titleColor: UIColor, context: AccountContext, message: EngineMessage, title: String, animation: ListViewItemUpdateAnimation) {
         let height = chatMessageBubblelessGlassCapsuleHeight
         let capsuleFrame = CGRect(origin: CGPoint(), size: CGSize(width: max(0.0, width), height: height))
         
@@ -285,7 +285,7 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
         case .success:
             glassTint = .color(theme.theme.list.freeTextSuccessColor.withMultipliedAlpha(chatMessageBubblelessGlassTintAlpha))
         case .none:
-            glassTint = .panel
+            glassTint = plateColor.flatMap { .color($0) } ?? .panel
         }
         glassView.update(size: capsuleFrame.size, cornerRadius: height * 0.5, isDark: theme.theme.overallDarkAppearance, tint: glassTint, updateFrame: { view, frame in
             animation.animator.updateFrame(layer: view.layer, frame: frame, completion: nil)
@@ -596,7 +596,7 @@ private final class ChatMessageActionButtonNode: ASDisplayNode {
                     }
                     
                     if isGlass {
-                        node.applyGlass(width: width, button: button, customInfo: customInfo, theme: theme, attributedTitle: attributedTitle, titleLayout: titleSize, titleConstrainedSize: CGSize(width: max(44.0, constrainedWidth - minimumSideInset - minimumSideInset - customIconSpaceWidth), height: CGFloat.greatestFiniteMagnitude), iconImage: iconImage, tintColor: tintColor, emojiIconSize: emojiIconSize, emojiIconSpacing: emojiIconSpacing, titleColor: titleColor, context: context, message: message, title: title, animation: animation)
+                        node.applyGlass(width: width, plateColor: bubbleCorners.plainOnWallpaper ? selectDateFillStaticColor(theme: theme.theme, wallpaper: theme.wallpaper) : nil, button: button, customInfo: customInfo, theme: theme, attributedTitle: attributedTitle, titleLayout: titleSize, titleConstrainedSize: CGSize(width: max(44.0, constrainedWidth - minimumSideInset - minimumSideInset - customIconSpaceWidth), height: CGFloat.greatestFiniteMagnitude), iconImage: iconImage, tintColor: tintColor, emojiIconSize: emojiIconSize, emojiIconSpacing: emojiIconSpacing, titleColor: titleColor, context: context, message: message, title: title, animation: animation)
                         // The title node only measures: it stays out of the hierarchy, its layout kept for the next pass.
                         node.titleNode = titleApply()
                         return node

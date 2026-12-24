@@ -132,7 +132,7 @@ public class ChatMessageFileBubbleContentNode: ChatMessageBubbleContentNode {
                 switch preparePosition {
                 case .linear(_, .None), .linear(_, .Neighbour(true, _, _)):
                     if incoming {
-                        statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .BubbleIncoming
+                        statusType = item.hidesIncomingStatus ? nil : .BubbleIncoming
                     } else {
                         if item.message.flags.contains(.Failed) {
                             statusType = .BubbleOutgoing(.Failed)

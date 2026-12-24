@@ -125,14 +125,14 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
             let bottomItem: PeerInfoScreenItem?
             if i == items.count - 1 {
                 bottomItem = nil
-            } else if items[i + 1] is PeerInfoScreenCommentItem {
+            } else if ayuIsPlainItem(items[i + 1]) {
                 bottomItem = nil
             } else {
                 bottomItem = items[i + 1]
             }
             
             let itemHeight = itemNode.update(context: context, width: width, safeInsets: safeInsets, presentationData: presentationData, item: item, topItem: topItem, bottomItem: bottomItem, hasCorners: hasCorners, transition: itemTransition)
-            self.ayuApplyPlateCorners(itemNode: itemNode, theme: presentationData.theme, isTop: topItem == nil && !(item is PeerInfoScreenHeaderItem) && !(item is PeerInfoScreenCommentItem), isBottom: bottomItem == nil && !(item is PeerInfoScreenHeaderItem) && !(item is PeerInfoScreenCommentItem), hasCorners: hasCorners)
+            self.ayuApplyPlateCorners(itemNode: itemNode, theme: presentationData.theme, isTop: topItem == nil && !(item is PeerInfoScreenHeaderItem) && !ayuIsPlainItem(item), isBottom: bottomItem == nil && !(item is PeerInfoScreenHeaderItem) && !ayuIsPlainItem(item), hasCorners: hasCorners)
             let itemFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: width, height: itemHeight))
             itemTransition.updateFrame(node: itemNode, frame: itemFrame)
             if wasAdded {
@@ -141,7 +141,7 @@ final class PeerInfoScreenItemSectionContainerNode: ASDisplayNode {
                 alphaTransition.updateAlpha(node: itemNode, alpha: 1.0)
             }
             
-            if item is PeerInfoScreenCommentItem {
+            if ayuIsPlainItem(item) {
             } else {
                 contentWithBackgroundHeight += itemHeight
             }

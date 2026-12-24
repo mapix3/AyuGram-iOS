@@ -49,6 +49,13 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Set up Python for plugins
+        id: python311
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11'
+          update-environment: false
+
       - name: Check CI helpers
         run: python -m unittest discover -s ci/tests -p 'test_*.py' -v
 
@@ -121,6 +128,8 @@ jobs:
 
       - name: Check AyuGram regressions
         if: ${{ matrix.variant == 'custom' }}
+        env:
+          AYUGRAM_PYTHON311: ${{ steps.python311.outputs.python-path }}
         run: python ci/ayugram_regressions.py
 
       - name: Restore Bazel cache
@@ -140,6 +149,7 @@ jobs:
           APP_BUNDLE_ID: ${{ secrets.APP_BUNDLE_ID }}
           AYUGRAM_VARIANT: ${{ matrix.variant }}
           AYUGRAM_CONFIGURATION: ${{ inputs.configuration || 'release_arm64' }}
+          AYUGRAM_PYTHON311: ${{ steps.python311.outputs.python-path }}
         run: AYUGRAM_BAZEL_CACHE="$HOME/telegram-bazel-cache" python -u ci/ayugram_ci.py --source . --ci ci --output artifacts
 
       - name: Save Bazel cache

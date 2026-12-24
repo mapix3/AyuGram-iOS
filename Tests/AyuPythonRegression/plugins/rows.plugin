@@ -1,0 +1,177 @@
+__id__ = "rows"
+__name__ = "Rows"
+__version__ = "1.0"
+
+from base_plugin import BasePlugin, MethodHook, MenuItemData, MenuItemType
+from android_utils import log
+from hook_utils import find_class, get_private_field, set_private_field
+from android.view import View
+from java import dynamic_proxy, jclass
+from java.lang import Integer
+from org.telegram.messenger import R
+from org.telegram.ui import ProfileActivity
+from org.telegram.ui.Cells import HeaderCell, ShadowSectionCell, TextCell, TextCheckCell, TextDetailCell, TextInfoPrivacyCell
+from org.telegram.ui.Components import RecyclerListView, UItem
+
+ListAdapter = jclass("org.telegram.ui.ProfileActivity$ListAdapter")
+SettingsActivity = jclass("org.telegram.ui.SettingsActivity")
+SettingCell = jclass("org.telegram.ui.SettingsActivity$SettingCell")
+DialogsAdapter = jclass("org.telegram.ui.Adapters.DialogsAdapter")
+DialogsActivity = jclass("org.telegram.ui.DialogsActivity")
+
+
+class After(MethodHook):
+    def __init__(self, action):
+        self.action = action
+
+    def after_hooked_method(self, param):
+        self.action(param)
+
+
+class Before(MethodHook):
+    def __init__(self, action):
+        self.action = action
+
+    def before_hooked_method(self, param):
+        self.action(param)
+
+
+def check(name, value, wanted):
+    log(("ok " if value == wanted else "BAD ") + name + ("" if value == wanted else " got " + repr(value) + " want " + repr(wanted)))
+
+
+class Rows(BasePlugin):
+    def on_plugin_load(self):
+        self.idRow = self.checkRow = self.noteRow = self.shadeRow = -1
+        self.checked = False
+        self.detailed = False
+        self.extra = False
+        self.passes = 0
+        method = lambda owner, name: owner.getClass().getDeclaredMethod(name)
+        self.hook_method(method(ProfileActivity, "updateRowsIds"), After(self.counted))
+        self.hook_method(ListAdapter.getClass().getDeclaredMethod("getItemViewType", Integer.TYPE), After(self.typed))
+        self.hook_all_methods(ListAdapter, "onCreateViewHolder", Before(self.created))
+        self.hook_all_methods(ListAdapter, "onBindViewHolder", Before(self.bound))
+        self.hook_all_methods(ProfileActivity, "processOnClickOrPress", Before(self.clicked))
+        self.hook_all_methods(SettingsActivity, "fillItems", After(self.filled))
+        self.hook_all_methods(SettingsActivity, "onClick", Before(self.chosen))
+        self.hook_all_methods(DialogsAdapter, "getItemCount", After(self.grown))
+        self.hook_all_methods(DialogsAdapter, "getItemViewType", Before(self.shifted))
+        self.hook_all_methods(DialogsAdapter, "onCreateViewHolder", Before(self.headed))
+        self.hook_all_methods(DialogsAdapter, "onBindViewHolder", Before(self.topped))
+        self.hook_all_methods(DialogsActivity, "onItemClick", After(lambda param: log("chat row " + str(param.args[1]))))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.DRAWER_MENU, text="Open rows", icon="msg_info", on_click=lambda context: log("drawer " + str(context["dialog_id"]))))
+
+    def push(self, activity, position):
+        for field in activity.getClass().getDeclaredFields():
+            name = field.getName()
+            if name.endswith("Row") and not (self.extra and name.startswith("ayu")) and field.getType() == Integer.TYPE:
+                field.setAccessible(True)
+                value = field.getInt(activity)
+                if value >= position:
+                    field.setInt(activity, value + 1)
+        set_private_field(activity, "rowCount", get_private_field(activity, "rowCount") + 1)
+        return position
+
+    def counted(self, param):
+        activity = param.thisObject
+        self.passes += 1
+        self.fragment = activity
+        self.idRow = self.push(activity, get_private_field(activity, "usernameRow") + 1)
+        if self.extra:
+            self.shadeRow = self.checkRow = self.noteRow = -1
+            return
+        self.shadeRow = self.push(activity, get_private_field(activity, "infoSectionRow") + 1)
+        self.noteRow = self.push(activity, self.shadeRow)
+        self.checkRow = self.push(activity, self.noteRow)
+        self.noteRow, self.shadeRow = self.checkRow + 1, self.checkRow + 2
+
+    def typed(self, param):
+        position = param.args[0]
+        kind = {self.idRow: 2, self.checkRow: 4242, self.noteRow: 26, self.shadeRow: 7}.get(position)
+        if kind is not None:
+            param.setResult(Integer(kind))
+
+    def created(self, param):
+        if param.args[1] == 4242:
+            cell = TextCheckCell(param.args[0].getContext())
+            param.setResult(RecyclerListView.Holder(cell))
+
+    def bound(self, param):
+        holder, position = param.args[0], param.args[1]
+        if position == self.idRow:
+            holder.itemView.setTextAndValue("ID " + ("again" if self.detailed else "555"), "Telegram ID", False)
+        elif position == self.checkRow:
+            holder.itemView.setTextAndCheck("Keep", self.checked, True)
+        elif position == self.noteRow:
+            holder.itemView.setText("Stays on this phone")
+        else:
+            return
+        self.owner = get_private_field(param.thisObject, "this$0")
+        param.setResult(None)
+
+    def clicked(self, param):
+        position, view = param.args[0], param.args[1]
+        if position == self.checkRow:
+            self.checked = not self.checked
+            view.setChecked(self.checked)
+            log("kept " + str(self.checked))
+            param.setResult(True)
+        elif position == self.idRow:
+            log("id row")
+            param.setResult(True)
+
+    def filled(self, param):
+        items = param.args[0]
+        self.titles = [str(item.text) for item in items if item.text]
+        place = next(index for index, item in enumerate(items) if item.text == "Language")
+        items.add(place + 1, SettingCell.Factory.of(9001, -65536, -16711936, R.drawable.msg_info, "Plugins corner", "From a plugin"))
+        items.add(UItem.asHeader("Lab"))
+        items.add(UItem.asCheck(9002, "Try it").setChecked(self.checked))
+        items.add(UItem.asShadow("Only here"))
+
+    def chosen(self, param):
+        item = param.args[0]
+        log("setting " + str(item.id))
+        if item.id == 9002:
+            self.checked = not self.checked
+            param.thisObject.listView.adapter.update(True)
+        param.setResult(None)
+
+    def grown(self, param):
+        param.setResult(param.getResult() + 1)
+
+    def shifted(self, param):
+        if param.args[0] == 0:
+            param.setResult(77)
+        else:
+            param.args[0] = param.args[0] - 1
+
+    def headed(self, param):
+        if param.args[1] == 77:
+            param.setResult(RecyclerListView.Holder(TextCell(param.args[0].getContext())))
+
+    def topped(self, param):
+        if param.args[1] == 0:
+            param.args[0].itemView.setTextAndIcon("Pinned by a plugin", R.drawable.msg_pin, False)
+            param.setResult(None)
+
+    def report(self):
+        activity = self.fragment
+        check("rowCount", get_private_field(activity, "rowCount"), 14)
+        check("native rows", [get_private_field(activity, name) for name in ("infoHeaderRow", "phoneRow", "usernameRow", "birthdayRow", "infoSectionRow", "addToContactsRow")], [0, 1, 2, 5, 7, 11])
+        check("own rows", [self.idRow, self.checkRow, self.noteRow, self.shadeRow], [3, 8, 9, 10])
+        check("missing rows", get_private_field(activity, "languageRow"), -1)
+        check("outer class", self.owner is activity, True)
+        check("adapter", get_private_field(activity, "listAdapter").getItemCount(), 14)
+
+    def again(self):
+        self.detailed = True
+        get_private_field(self.fragment, "listAdapter").notifyDataSetChanged()
+
+    def fewer(self):
+        self.extra = True
+        self.fragment.updateListAnimated(False)
+
+    def titled(self):
+        check("titles", self.titles, ["Notifications", "Language", "FAQ"])

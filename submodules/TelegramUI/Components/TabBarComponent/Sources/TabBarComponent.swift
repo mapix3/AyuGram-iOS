@@ -1275,6 +1275,7 @@ private final class ItemComponent: Component {
         private var animationIcon: ComponentView<Empty>?
         private let title = ComponentView<Empty>()
         private var badge: TabBarBadgeView?
+        private var hatView: UIImageView?
         
         private var component: ItemComponent?
         private weak var state: EmptyComponentState?
@@ -1313,6 +1314,32 @@ private final class ItemComponent: Component {
             if let animationIconView = self.animationIcon?.view as? LottieComponent.View {
                 animationIconView.playOnce()
             }
+        }
+        
+        private func updateHat(iconFrame: CGRect?, isDark: Bool, transition: ComponentTransition) {
+            guard let iconFrame else {
+                if let hatView = self.hatView {
+                    self.hatView = nil
+                    hatView.removeFromSuperview()
+                }
+                return
+            }
+            let hatView: UIImageView
+            var hatTransition = transition
+            if let current = self.hatView {
+                hatView = current
+            } else {
+                hatTransition = hatTransition.withAnimation(.none)
+                hatView = UIImageView()
+                self.hatView = hatView
+            }
+            hatView.image = AyuGramNewYearIcons.hatImage(dark: isDark)
+            if let badgeView = self.badge {
+                self.contextContainerView.contentView.insertSubview(hatView, belowSubview: badgeView)
+            } else {
+                self.contextContainerView.contentView.addSubview(hatView)
+            }
+            hatTransition.setFrame(view: hatView, frame: AyuGramNewYearIcons.hatFrame(iconCenter: CGPoint(x: iconFrame.midX, y: iconFrame.midY)))
         }
         
         func update(component: ItemComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
@@ -1400,13 +1427,16 @@ private final class ItemComponent: Component {
             // (a 38.33pt image around the 32.33pt chats glyph), so UIKit's badge overlaps the drawing by 2pt.
             let animationIconHalfWidth: CGFloat = 27.0 * 0.5 + 3.0
             var iconMaxX: CGFloat = floor(availableSize.width * 0.5) + animationIconHalfWidth
+            var hatIconFrame: CGRect?
 
             switch component.item.content {
             case let .tabBarItem(tabBarItem):
                 title = AyuGramTabBarLayout.customTitle(for: tabBarItem) ?? tabBarItem.title ?? " "
                 badgeValue = tabBarItem.badgeValue
 
-                if let animationName = tabBarItem.animationName {
+                let seasonalImage = AyuGramNewYearIcons.image(for: tabBarItem)
+                let showsHat = AyuGramNewYearIcons.showsHat(for: tabBarItem)
+                if seasonalImage == nil, let animationName = tabBarItem.animationName {
                     if let imageIcon = self.imageIcon {
                         self.imageIcon = nil
                         imageIcon.view?.removeFromSuperview()
@@ -1440,6 +1470,7 @@ private final class ItemComponent: Component {
                         containerSize: CGSize(width: floor(48.0 * animationScale), height: floor(48.0 * animationScale))
                     )
                     let iconFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - iconSize.width) * 0.5), y: iconY(regular: -4.0, height: iconSize.height)), size: iconSize).offsetBy(dx: tabBarItem.animationOffset.x, dy: tabBarItem.animationOffset.y)
+                    hatIconFrame = showsHat ? iconFrame : nil
                     iconMaxX = iconFrame.midX + animationIconHalfWidth
                     if let animationIconView = animationIcon.view {
                         if animationIconView.superview == nil {
@@ -1467,7 +1498,7 @@ private final class ItemComponent: Component {
                         self.imageIcon = imageIcon
                     }
 
-                    let iconImage = component.isSelected ? tabBarItem.selectedImage : tabBarItem.image
+                    let iconImage = seasonalImage ?? (component.isSelected ? tabBarItem.selectedImage : tabBarItem.image)
                     let iconSize = imageIcon.update(
                         transition: iconTransition,
                         component: AnyComponent(Image(
@@ -1478,7 +1509,8 @@ private final class ItemComponent: Component {
                         environment: {},
                         containerSize: CGSize(width: 100.0, height: 100.0)
                     )
-                    let iconFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - iconSize.width) * 0.5), y: imageIconY(regular: 3.0, height: iconSize.height)), size: iconSize)
+                    let iconFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - iconSize.width) * 0.5), y: imageIconY(regular: seasonalImage == nil ? 3.0 : 5.0, height: iconSize.height)), size: iconSize)
+                    hatIconFrame = showsHat ? iconFrame : nil
                     iconMaxX = iconFrame.maxX
                     if let imageIconView = imageIcon.view {
                         if imageIconView.superview == nil {
@@ -1578,6 +1610,8 @@ private final class ItemComponent: Component {
                     }
                 }
             }
+
+            self.updateHat(iconFrame: hatIconFrame, isDark: component.theme.overallDarkAppearance, transition: transition)
 
             // `_UITabBarItemData`'s stacked title: 10pt medium, semibold when selected (its state 2).
             let titleFont = component.isSelected ? Font.semibold(10.0) : Font.medium(10.0)

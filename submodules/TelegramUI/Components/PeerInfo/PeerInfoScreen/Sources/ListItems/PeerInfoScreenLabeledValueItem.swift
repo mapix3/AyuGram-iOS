@@ -15,6 +15,8 @@ import ComponentFlow
 import ButtonComponent
 import ComponentDisplayAdapters
 import TextNodeWithEntities
+import SettingsUI
+import SGStrings
 
 enum PeerInfoScreenLabeledValueTextColor {
     case primary
@@ -33,6 +35,13 @@ enum PeerInfoScreenLabeledValueLeftIcon {
 enum PeerInfoScreenLabeledValueIcon {
     case qrCode
     case premiumGift
+    case showPhone
+    case hidePhone
+}
+
+enum PeerInfoScreenLabeledValuePhoneCover {
+    case covered
+    case revealed
 }
 
 private struct TextLinkItemSource: Equatable {
@@ -75,6 +84,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
     let textBehavior: PeerInfoScreenLabeledValueTextBehavior
     let leftIcon: PeerInfoScreenLabeledValueLeftIcon?
     let icon: PeerInfoScreenLabeledValueIcon?
+    let phoneCover: PeerInfoScreenLabeledValuePhoneCover?
     let action: ((ASDisplayNode, Promise<Bool>?) -> Void)?
     let longTapAction: ((ASDisplayNode) -> Void)?
     let linkItemAction: ((TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void)?
@@ -96,6 +106,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
         textBehavior: PeerInfoScreenLabeledValueTextBehavior = .singleLine,
         leftIcon: PeerInfoScreenLabeledValueLeftIcon? = nil,
         icon: PeerInfoScreenLabeledValueIcon? = nil,
+        phoneCover: PeerInfoScreenLabeledValuePhoneCover? = nil,
         action: ((ASDisplayNode, Promise<Bool>?) -> Void)?,
         longTapAction: ((ASDisplayNode) -> Void)? = nil,
         linkItemAction: ((TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void)? = nil,
@@ -116,6 +127,7 @@ final class PeerInfoScreenLabeledValueItem: PeerInfoScreenItem {
         self.textBehavior = textBehavior
         self.leftIcon = leftIcon
         self.icon = icon
+        self.phoneCover = phoneCover
         self.action = action
         self.longTapAction = longTapAction
         self.linkItemAction = linkItemAction
@@ -191,6 +203,9 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
     private var linkItemProgressDisposable: Disposable?
     
     private var isExpanded: Bool = false
+    
+    private var phoneCoverTapLocation: CGPoint?
+    private var phoneDustRevealTimestamp: Double?
     
     override init() {
         var bringToFrontForHighlightImpl: (() -> Void)?
@@ -438,7 +453,54 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
         self.item?.requestLayout(true)
     }
     
+    private func preparePhoneCover(_ cover: PeerInfoScreenLabeledValuePhoneCover?) {
+        guard cover == .covered, let phoneDustRevealTimestamp = self.phoneDustRevealTimestamp else {
+            return
+        }
+        self.phoneDustRevealTimestamp = nil
+        if CACurrentMediaTime() - phoneDustRevealTimestamp < 0.9 * UIView.animationDurationFactor() {
+            self.spoilerTextNode?.removeFromSupernode()
+            self.spoilerTextNode = nil
+            self.textNode.attributedText = nil
+            let _ = self.textNode.updateLayoutInfo(CGSize(width: 1.0, height: 1.0))
+        }
+    }
+    
+    private func applyPhoneCover(_ cover: PeerInfoScreenLabeledValuePhoneCover?, previous: PeerInfoScreenLabeledValuePhoneCover?, animatesDust: Bool) {
+        let tapLocation = self.phoneCoverTapLocation
+        self.phoneCoverTapLocation = nil
+        guard let cover, let dustNode = self.textNode.dustNode else {
+            self.phoneDustRevealTimestamp = nil
+            if cover == nil && previous == .covered {
+                self.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
+            }
+            return
+        }
+        dustNode.textNode = self.spoilerTextNode
+        switch cover {
+        case .covered:
+            dustNode.update(revealed: false)
+        case .revealed:
+            guard !dustNode.isRevealed else {
+                return
+            }
+            let dustSize = dustNode.bounds.size
+            if previous == .covered && animatesDust && dustSize.width > 0.0 && dustSize.height > 0.0 {
+                var location = CGPoint(x: dustSize.width, y: dustSize.height / 2.0)
+                if let tapLocation {
+                    let mapped = self.view.convert(tapLocation, to: dustNode.view)
+                    location = CGPoint(x: max(0.0, min(dustSize.width, mapped.x)), y: max(0.0, min(dustSize.height, mapped.y)))
+                }
+                dustNode.revealAtLocation(location)
+                self.phoneDustRevealTimestamp = CACurrentMediaTime()
+            } else {
+                dustNode.update(revealed: true, animated: previous == .covered)
+            }
+        }
+    }
+    
     @objc private func iconPressed() {
+        self.phoneCoverTapLocation = nil
         self.item?.iconAction?()
     }
     
@@ -511,6 +573,9 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                             item.linkItemAction?(gesture == .tap ? .tap : .longTap, linkItem.item, self.linkHighlightingNode ?? self, self.linkHighlightingNode?.rects.first, progressValue)
                         } else if case .longTap = gesture {
                             item.longTapAction?(self)
+                        } else if case .tap = gesture, case .covered = item.phoneCover {
+                            self.phoneCoverTapLocation = location
+                            item.action?(self.contextSourceNode, nil)
                         } else if case .tap = gesture {
                             var linkItem: TextLinkItemSource?
                             if let attributedText = self.textNode.attributedText {
@@ -557,6 +622,7 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
         self.context = context
         self.validLayout = (width, safeInsets, presentationData, item, topItem, bottomItem, hasCorners)
         
+        let previousPhoneCover = self.item?.phoneCover
         self.item = item
         self.theme = presentationData.theme
         
@@ -597,6 +663,10 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                 iconImage = UIImage(bundleImageName: "Settings/QrIcon")
             case .premiumGift:
                 iconImage = UIImage(bundleImageName: "Premium/Gift")
+            case .showPhone:
+                iconImage = OwnPhoneCoverIcon.show
+            case .hidePhone:
+                iconImage = OwnPhoneCoverIcon.hide
             }
             self.iconNode.image = generateTintedImage(image: iconImage, color: presentationData.theme.list.itemAccentColor)
             self.iconNode.isHidden = false
@@ -606,6 +676,10 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                 self.iconButtonNode.accessibilityLabel = presentationData.strings.InviteLink_QRCode_Share
             case .premiumGift:
                 self.iconButtonNode.accessibilityLabel = presentationData.strings.Profile_SendGift
+            case .showPhone:
+                self.iconButtonNode.accessibilityLabel = i18n("Ayu.HidePhoneRecording.Show", presentationData.strings.baseLanguageCode)
+            case .hidePhone:
+                self.iconButtonNode.accessibilityLabel = i18n("Ayu.HidePhoneRecording.Hide", presentationData.strings.baseLanguageCode)
             }
             self.iconButtonNode.accessibilityTraits = .button
         } else {
@@ -623,8 +697,9 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
             placeholderColor: presentationData.theme.list.mediaPlaceholderColor,
             attemptSynchronous: false
         )
-        self.textNode.spoilerColor = presentationData.theme.list.itemPrimaryTextColor
-                
+        self.textNode.spoilerColor = item.phoneCover != nil ? textColorValue : presentationData.theme.list.itemPrimaryTextColor
+        self.preparePhoneCover(item.phoneCover)
+        
         var text = item.text
         let maxNumberOfLines: Int
         switch item.textBehavior {
@@ -632,7 +707,11 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
             maxNumberOfLines = 1
             self.textNode.maximumNumberOfLines = maxNumberOfLines
             self.textNode.cutout = nil
-            self.textNode.attributedText = NSAttributedString(string: item.text, font: Font.regular(17.0), textColor: textColorValue)
+            let attributedText = NSMutableAttributedString(attributedString: NSAttributedString(string: item.text, font: Font.regular(17.0), textColor: textColorValue))
+            if item.phoneCover != nil {
+                attributedText.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler), value: true as NSNumber, range: NSRange(location: 0, length: attributedText.length))
+            }
+            self.textNode.attributedText = attributedText
             
             let fontSize: CGFloat = 15.0
             
@@ -784,7 +863,7 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
         }
         textTransition.updateFrame(node: self.textNode, frame: textFrame)
         
-        if item.handleSpoilers {
+        if item.handleSpoilers || item.phoneCover != nil {
             let spoilerTextNode: ImmediateTextNodeWithEntities
             if let current = self.spoilerTextNode {
                 spoilerTextNode = current
@@ -822,14 +901,15 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
             
             self.textNode.dustNode?.textNode = nil
         }
-        
+        self.applyPhoneCover(item.phoneCover, previous: previousPhoneCover, animatesDust: context.sharedContext.energyUsageSettings.fullTranslucency)
         
         transition.updateFrame(node: self.additionalTextNode, frame: additionalTextFrame)
         
         let iconButtonFrame = CGRect(x: width - safeInsets.right - height, y: 0.0, width: height, height: height)
         transition.updateFrame(node: self.iconButtonNode, frame: iconButtonFrame)
         if let iconSize = self.iconNode.image?.size {
-            transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: width - sideInsetRight - iconSize.width + 5.0, y: floorToScreenPixels((height - iconSize.height) / 2.0)), size: iconSize))
+            let iconRightOffset: CGFloat = item.phoneCover != nil ? 2.0 : 5.0
+            transition.updateFrame(node: self.iconNode, frame: CGRect(origin: CGPoint(x: width - sideInsetRight - iconSize.width + iconRightOffset, y: floorToScreenPixels((height - iconSize.height) / 2.0)), size: iconSize))
         }
         
         if additionalTextSize.height > 0.0 {
@@ -906,7 +986,10 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
         
         self.activateArea.frame = CGRect(origin: CGPoint(), size: CGSize(width: width, height: height))
         self.activateArea.accessibilityLabel = item.label
-        self.activateArea.accessibilityValue = item.text
+        self.activateArea.accessibilityValue = item.phoneCover == .covered ? i18n("Ayu.HidePhoneRecording.Covered", presentationData.strings.baseLanguageCode) : item.text
+        if previousPhoneCover != nil && item.phoneCover != nil && previousPhoneCover != item.phoneCover && UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .layoutChanged, argument: self.activateArea.view)
+        }
         // Activation runs the tap's own path (`item.action`); a row without one is static text. The long-press menu and
         // the text's links become custom actions when VoiceOver asks (`accessibilityElements`).
         if let action = item.action {
@@ -1068,7 +1151,7 @@ private final class PeerInfoScreenLabeledValueItemNode: PeerInfoScreenItemNode {
                         break
                     }
                 }
-                if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler)], let dustNode = self.textNode.dustNode, !dustNode.isRevealed {
+                if item.phoneCover == nil, let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler)], let dustNode = self.textNode.dustNode, !dustNode.isRevealed {
                     rects = nil
                     textNode = nil
                     

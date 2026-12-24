@@ -1,0 +1,661 @@
+import io
+import math
+from base_plugin import BasePlugin
+from android.graphics import Bitmap, BitmapFactory, BitmapShader, BlurMaskFilter, Canvas, Color, ColorMatrix, ColorMatrixColorFilter, CornerPathEffect, DashPathEffect, LinearGradient, Matrix, Paint, Path, PathMeasure, Picture, PorterDuff, PorterDuffColorFilter, PorterDuffXfermode, RadialGradient, Rect, RectF, Region, Shader, SweepGradient, Typeface
+from android.graphics.drawable import BitmapDrawable, ClipDrawable, ColorDrawable, Drawable, GradientDrawable, InsetDrawable, LayerDrawable, RippleDrawable, ShapeDrawable, StateListDrawable
+from android.graphics.drawable.shapes import OvalShape, RoundRectShape
+from android.text import Layout, SpannableStringBuilder, StaticLayout, TextPaint, TextUtils
+from android.text.style import ForegroundColorSpan, ImageSpan, RelativeSizeSpan, ReplacementSpan
+from android.view import Gravity, View
+from android.widget import FrameLayout, ImageView, LinearLayout, TextView
+from android.content.res import ColorStateList
+from androidx.core.graphics import ColorUtils, PathParser
+from java import jarray, jfloat, jint
+from java.io import ByteArrayOutputStream
+from org.telegram.messenger import AndroidUtilities, R, SvgHelper
+from org.telegram.ui.ActionBar import BaseFragment
+
+__id__ = "drawing"
+__name__ = "Drawing"
+__description__ = "Canvas, drawables and layouts"
+__author__ = "@tests"
+__version__ = "1.0"
+__min_version__ = "11.12.0"
+
+RED = Color.RED
+BLUE = Color.BLUE
+GREEN = Color.GREEN
+
+
+def blank(width=10, height=10):
+    bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    return bitmap, Canvas(bitmap)
+
+
+def brush(color, **extra):
+    paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.setColor(color)
+    for name, value in extra.items():
+        getattr(paint, "set" + name)(value)
+    return paint
+
+
+def close(first, second, limit=0.01):
+    if isinstance(first, (list, tuple)):
+        return len(first) == len(second) and all(close(one, two, limit) for one, two in zip(first, second))
+    return abs(first - second) <= limit
+
+
+def shade(color):
+    return Color.alpha(color), Color.red(color), Color.green(color), Color.blue(color)
+
+
+class Dot(Drawable):
+    def __init__(self, color):
+        super().__init__()
+        self.paint = brush(color)
+        self.turns = 0
+
+    def draw(self, canvas):
+        bounds = self.getBounds()
+        canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), bounds.width() / 2, self.paint)
+
+    def getIntrinsicWidth(self):
+        return 30
+
+    def getIntrinsicHeight(self):
+        return 30
+
+    def setAlpha(self, value):
+        self.paint.setAlpha(value)
+
+    def getOpacity(self):
+        return -3
+
+
+class Badge(ReplacementSpan):
+    def getSize(self, paint, text, start, end, metrics):
+        return 40
+
+    def draw(self, canvas, text, start, end, x, top, y, bottom, paint):
+        canvas.drawRect(x, top, x + 40, bottom, brush(GREEN))
+
+
+class Meter(View):
+    def __init__(self, context):
+        super().__init__(context)
+        self.paint = brush(RED)
+        self.share = 0.5
+
+    def onDraw(self, canvas):
+        canvas.drawRect(0, 0, self.getWidth() * self.share, self.getHeight(), self.paint)
+
+    def setShare(self, value):
+        self.share = value
+        self.invalidate()
+
+
+class Fancy(TextView):
+    def onDraw(self, canvas):
+        canvas.drawColor(BLUE)
+        super().onDraw(canvas)
+        canvas.drawCircle(5, 5, 3, brush(RED))
+
+
+class Plain(TextView):
+    def onDraw(self, canvas):
+        canvas.drawColor(GREEN)
+
+
+class Screen(BaseFragment):
+    def createView(self, context):
+        self.actionBar.setTitle("Drawing")
+        box = LinearLayout(context)
+        box.setOrientation(LinearLayout.VERTICAL)
+        self.meter = Meter(context)
+        box.addView(self.meter, LinearLayout.LayoutParams(-1, AndroidUtilities.dp(20)))
+        self.fancy = Fancy(context)
+        self.fancy.setText("fancy")
+        box.addView(self.fancy)
+        self.plain = Plain(context)
+        self.plain.setText("plain")
+        box.addView(self.plain)
+        self.dot = ImageView(context)
+        self.drawable = Dot(RED)
+        self.dot.setImageDrawable(self.drawable)
+        box.addView(self.dot)
+        self.photo = ImageView(context)
+        self.bitmap, canvas = blank(6, 6)
+        canvas.drawColor(RED)
+        self.photo.setImageBitmap(self.bitmap)
+        box.addView(self.photo)
+        self.glow = TextView(context)
+        self.glow.setText("gradient text")
+        self.glow.getPaint().setShader(LinearGradient(0, 0, 100, 0, RED, BLUE, Shader.TileMode.CLAMP))
+        box.addView(self.glow)
+        self.crossed = TextView(context)
+        self.crossed.setText("old price")
+        self.crossed.setPaintFlags(self.crossed.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG)
+        box.addView(self.crossed)
+        self.card = FrameLayout(context)
+        self.card.setBackground(LayerDrawable([ColorDrawable(RED), InsetDrawable(ColorDrawable(BLUE), 2)]))
+        box.addView(self.card, LinearLayout.LayoutParams(60, 60))
+        self.tagged = TextView(context)
+        text = SpannableStringBuilder("a # b")
+        icon = R.drawable.msg_info
+        text.setSpan(ImageSpan(context, icon), 2, 3, 0)
+        self.tagged.setText(text)
+        box.addView(self.tagged)
+        self.badge = TextView(context)
+        text = SpannableStringBuilder("new item")
+        text.setSpan(Badge(), 0, 3, 0)
+        self.badge.setText(text)
+        box.addView(self.badge)
+        self.fragmentView = box
+        return box
+
+
+class DrawingPlugin(BasePlugin):
+    def check(self, name, value, expected=True):
+        self.total += 1
+        same = value == expected or isinstance(expected, (float, list, tuple)) and close(value, expected)
+        self.log(name + " = " + ("ok" if same else "FAIL " + repr(value) + " instead of " + repr(expected)))
+
+    def on_plugin_load(self):
+        self.total = 0
+        for name in ("shapes", "state", "sources", "masks", "colors", "geometry", "curves", "words", "layouts", "pixels", "drawables", "views", "vectors", "recorded"):
+            try:
+                getattr(self, name)()
+            except Exception as error:
+                import traceback
+                self.log(name + " = FAIL " + traceback.format_exc())
+        self.log("total = " + str(self.total))
+        self.screen = Screen()
+        from client_utils import get_last_fragment
+        from android_utils import run_on_ui_thread
+        run_on_ui_thread(lambda: get_last_fragment().presentFragment(self.screen))
+
+    def shapes(self):
+        bitmap, canvas = blank()
+        canvas.drawRect(1.0, 1.0, 4.0, 4.0, brush(RED))
+        self.check("rect inside", bitmap.getPixel(2, 2), RED)
+        self.check("rect outside", bitmap.getPixel(4, 4), 0)
+        canvas.drawCircle(7, 7, 2, brush(BLUE))
+        self.check("circle", (bitmap.getPixel(7, 7), bitmap.getPixel(5, 5)), (BLUE, 0))
+        canvas.drawRoundRect(RectF(0, 0, 10, 10), 5, 5, brush(GREEN))
+        self.check("round rect", (bitmap.getPixel(0, 0), bitmap.getPixel(5, 0)), (0, GREEN))
+        bitmap, canvas = blank()
+        canvas.drawLine(0, 5, 10, 5, brush(RED, StrokeWidth=2.0))
+        self.check("line", (bitmap.getPixel(3, 4), bitmap.getPixel(3, 5), bitmap.getPixel(3, 7)), (RED, RED, 0))
+        bitmap, canvas = blank()
+        canvas.drawRect(Rect(2, 2, 8, 8), brush(RED, Style=Paint.Style.STROKE, StrokeWidth=2.0))
+        self.check("stroke", (bitmap.getPixel(1, 5), bitmap.getPixel(5, 5)), (RED, 0))
+        bitmap, canvas = blank(20, 4)
+        dashed = brush(RED, Style=Paint.Style.STROKE, StrokeWidth=2.0)
+        dashed.setPathEffect(DashPathEffect([4.0, 4.0], 0))
+        canvas.drawLine(0, 2, 20, 2, dashed)
+        self.check("dash", [bitmap.getPixel(x, 2) != 0 for x in (1, 5, 9, 13)], [True, False, True, False])
+        bitmap, canvas = blank()
+        canvas.drawArc(RectF(0, 0, 10, 10), 0, 90, True, brush(RED))
+        self.check("arc", (bitmap.getPixel(7, 7), bitmap.getPixel(2, 7), bitmap.getPixel(7, 2)), (RED, 0, 0))
+        bitmap, canvas = blank()
+        canvas.drawPoint(5, 5, brush(RED, StrokeWidth=4.0))
+        self.check("point", (bitmap.getPixel(4, 4), bitmap.getPixel(8, 8)), (RED, 0))
+
+    def state(self):
+        bitmap, canvas = blank()
+        first = canvas.save()
+        canvas.translate(4, 0)
+        canvas.clipRect(0, 0, 2, 2)
+        canvas.drawColor(RED)
+        self.check("clipped", (bitmap.getPixel(4, 0), bitmap.getPixel(6, 0), bitmap.getPixel(3, 0)), (RED, 0, 0))
+        canvas.drawColor(BLUE)
+        self.check("state survives reading", (bitmap.getPixel(5, 1), bitmap.getPixel(7, 7)), (BLUE, 0))
+        self.check("clip bounds", str(canvas.getClipBounds()), str(Rect(0, 0, 2, 2)))
+        canvas.restore()
+        self.check("save count", (first, canvas.getSaveCount()), (1, 1))
+        canvas.drawRect(0, 9, 10, 10, brush(GREEN))
+        self.check("restored", (bitmap.getPixel(0, 9), bitmap.getPixel(5, 1)), (GREEN, BLUE))
+        self.check("rejected", (canvas.quickReject(20, 20, 30, 30, Canvas.EdgeType.AA), canvas.quickReject(RectF(1, 1, 2, 2), Canvas.EdgeType.AA)), (True, False))
+        bitmap, canvas = blank(40, 40)
+        canvas.save()
+        canvas.scale(2, 2)
+        for index in range(1500):
+            canvas.drawRect(index % 20, index // 20 % 20, index % 20 + 1, index // 20 % 20 + 1, brush(RED if index % 2 else BLUE))
+        canvas.restore()
+        self.check("many commands", (bitmap.getPixel(0, 0), bitmap.getPixel(2, 0), bitmap.getPixel(39, 39)), (BLUE, RED, RED))
+        bitmap, canvas = blank()
+        canvas.save()
+        canvas.rotate(90, 5, 5)
+        canvas.drawRect(0, 0, 10, 2, brush(RED))
+        canvas.restoreToCount(1)
+        self.check("rotated", (bitmap.getPixel(9, 5), bitmap.getPixel(5, 0)), (RED, 0))
+        canvas.setMatrix(Matrix())
+        canvas.drawRect(0, 0, 1, 1, brush(BLUE))
+        self.check("matrix reset", bitmap.getPixel(0, 0), BLUE)
+        bitmap, canvas = blank()
+        path = Path()
+        path.addCircle(5, 5, 3, Path.Direction.CW)
+        canvas.save()
+        canvas.clipOutPath(path)
+        canvas.drawColor(RED)
+        canvas.restore()
+        self.check("clip out", (bitmap.getPixel(5, 5), bitmap.getPixel(0, 0)), (0, RED))
+
+    def sources(self):
+        source, canvas = blank(4, 4)
+        canvas.drawColor(RED)
+        target, canvas = blank()
+        canvas.drawBitmap(source, 2, 2, None)
+        source.eraseColor(BLUE)
+        self.check("source changed later", (target.getPixel(3, 3), source.getPixel(0, 0)), (RED, BLUE))
+        canvas.drawBitmap(source, Rect(0, 0, 2, 2), RectF(6, 6, 10, 10), Paint(Paint.FILTER_BITMAP_FLAG))
+        self.check("source part", (target.getPixel(9, 9), target.getPixel(5, 5)), (BLUE, RED))
+        matrix = Matrix()
+        matrix.setScale(2, 2)
+        matrix.postTranslate(1, 1)
+        target, canvas = blank()
+        canvas.drawBitmap(source, matrix, None)
+        self.check("bitmap matrix", (target.getPixel(8, 8), target.getPixel(9, 9), target.getPixel(0, 0)), (BLUE, 0, 0))
+        faded = Paint()
+        faded.setAlpha(128)
+        target, canvas = blank()
+        canvas.drawBitmap(source, 0, 0, faded)
+        self.check("bitmap alpha", Color.alpha(target.getPixel(1, 1)), 128)
+        tinted = Paint()
+        tinted.setColorFilter(PorterDuffColorFilter(GREEN, PorterDuff.Mode.SRC_IN))
+        target, canvas = blank()
+        canvas.drawBitmap(source, 0, 0, tinted)
+        self.check("bitmap tint", target.getPixel(1, 1), GREEN)
+        shape = source.extractAlpha()
+        target, canvas = blank()
+        canvas.drawBitmap(shape, 0, 0, brush(RED))
+        self.check("alpha bitmap", (shape.getConfig() == Bitmap.Config.ALPHA_8, target.getPixel(1, 1)), (True, RED))
+        source.recycle()
+        try:
+            canvas.drawBitmap(source, 0, 0, None)
+            self.check("recycled", False)
+        except Exception as error:
+            self.check("recycled", "recycled bitmap" in str(error))
+
+    def masks(self):
+        photo, canvas = blank()
+        canvas.drawColor(RED)
+        round_photo, canvas = blank()
+        paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.drawARGB(0, 0, 0, 0)
+        canvas.drawCircle(5, 5, 5, paint)
+        paint.setXfermode(PorterDuffXfermode(PorterDuff.Mode.SRC_IN))
+        canvas.drawBitmap(photo, Rect(0, 0, 10, 10), Rect(0, 0, 10, 10), paint)
+        self.check("round photo", (round_photo.getPixel(5, 5), round_photo.getPixel(0, 0)), (RED, 0))
+        shaded, canvas = blank()
+        paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.setShader(BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP))
+        canvas.drawRoundRect(RectF(0, 0, 10, 10), 5, 5, paint)
+        self.check("bitmap shader", (shaded.getPixel(5, 5), shaded.getPixel(0, 0)), (RED, 0))
+        layered, canvas = blank()
+        canvas.drawColor(BLUE)
+        level = canvas.saveLayer(0, 0, 10, 10, None)
+        canvas.drawColor(RED)
+        clear = Paint()
+        clear.setXfermode(PorterDuffXfermode(PorterDuff.Mode.CLEAR))
+        canvas.drawRect(0, 0, 5, 10, clear)
+        canvas.restoreToCount(level)
+        self.check("layer hole", (layered.getPixel(2, 2), layered.getPixel(7, 7)), (BLUE, RED))
+        layered, canvas = blank()
+        canvas.saveLayerAlpha(0, 0, 10, 10, 128)
+        canvas.drawColor(RED)
+        canvas.drawColor(RED)
+        canvas.restore()
+        self.check("layer alpha", shade(layered.getPixel(5, 5)), (128, 255, 0, 0))
+        canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+        self.check("cleared", layered.getPixel(5, 5), 0)
+
+    def colors(self):
+        bitmap, canvas = blank(100, 2)
+        paint = Paint()
+        paint.setShader(LinearGradient(0, 0, 100, 0, [RED, GREEN, BLUE], [0.0, 0.5, 1.0], Shader.TileMode.CLAMP))
+        canvas.drawPaint(paint)
+        self.check("linear", [shade(bitmap.getPixel(x, 0))[index] > 240 for x, index in ((0, 1), (50, 2), (99, 3))], [True, True, True])
+        bitmap, canvas = blank(21, 21)
+        paint.setShader(RadialGradient(10.5, 10.5, 10, RED, BLUE, Shader.TileMode.CLAMP))
+        canvas.drawPaint(paint)
+        self.check("radial", (bitmap.getPixel(10, 10), bitmap.getPixel(0, 0)), (RED, BLUE))
+        paint.setShader(RadialGradient(4.5, 10.5, 0, 10.5, 10.5, 10, [RED, BLUE], None, Shader.TileMode.CLAMP))
+        canvas.drawPaint(paint)
+        self.check("two circles", (bitmap.getPixel(4, 10), bitmap.getPixel(20, 10), Color.red(bitmap.getPixel(2, 10)) < Color.red(bitmap.getPixel(8, 10))), (RED, BLUE, True))
+        paint.setShader(SweepGradient(10.5, 10.5, [RED, BLUE], None))
+        canvas.drawPaint(paint)
+        self.check("sweep", (Color.red(bitmap.getPixel(20, 11)) > 230, Color.blue(bitmap.getPixel(20, 9)) > 230), (True, True))
+        gray = ColorMatrix()
+        gray.setSaturation(0)
+        source, canvas = blank(2, 2)
+        canvas.drawColor(RED)
+        target, canvas = blank(2, 2)
+        paint = Paint()
+        paint.setColorFilter(ColorMatrixColorFilter(gray))
+        canvas.drawBitmap(source, 0, 0, paint)
+        alpha, red, green, blue = shade(target.getPixel(0, 0))
+        self.check("gray", (alpha, red == green == blue, 50 <= red <= 58), (255, True, True))
+        solid = brush(RED)
+        solid.setColorFilter(PorterDuffColorFilter(BLUE, PorterDuff.Mode.SRC_ATOP))
+        canvas.drawRect(0, 0, 2, 2, solid)
+        self.check("solid filter", target.getPixel(1, 1), BLUE)
+        self.check("composite", ColorUtils.compositeColors(ColorUtils.setAlphaComponent(RED, 128), BLUE), Color.argb(255, 128, 0, 127))
+        self.check("blend", ColorUtils.blendARGB(Color.BLACK, Color.WHITE, 0.5), Color.rgb(127, 127, 127))
+        self.check("parse", (Color.parseColor("#80ff0000"), Color.parseColor("green")), (Color.argb(128, 255, 0, 0), -16711936))
+        hsv = [0.0, 0.0, 0.0]
+        Color.colorToHSV(Color.rgb(0, 128, 0), hsv)
+        self.check("hsv", (hsv[0], hsv[1], Color.HSVToColor([240.0, 1.0, 1.0])), (120.0, 1.0, BLUE))
+        self.check("luminance", ColorUtils.calculateLuminance(Color.WHITE), 1.0)
+        states = ColorStateList([[16842912], []], [RED, BLUE])
+        self.check("state colors", (states.getColorForState([16842912], 0), states.getDefaultColor()), (RED, BLUE))
+
+    def geometry(self):
+        box = Rect(0, 0, 10, 20)
+        box.inset(1, 2)
+        self.check("inset", (box.left, box.top, box.right, box.bottom, box.width(), box.height()), (1, 2, 9, 18, 8, 16))
+        self.check("intersect", (box.intersect(5, 5, 30, 30), box.toShortString()), (True, "[5,5][9,18]"))
+        self.check("contains", (box.contains(5, 5), box.contains(9, 9), Rect.intersects(box, Rect(9, 0, 10, 40))), (True, False, False))
+        area = RectF(0.0, 0.0, 1.0, 1.0)
+        area.union(4.0, 5.0)
+        self.check("union", (area.right, area.bottom, area.centerX()), (4.0, 5.0, 2.0))
+        matrix = Matrix()
+        matrix.postScale(2, 3)
+        matrix.postTranslate(10, 20)
+        matrix.preTranslate(1, 1)
+        values = [1.0, 2.0]
+        matrix.mapPoints(values)
+        self.check("map", values, [14.0, 29.0])
+        back = Matrix()
+        self.check("invert", matrix.invert(back), True)
+        back.mapPoints(values)
+        self.check("map back", values, [1.0, 2.0])
+        cells = [0.0] * 9
+        matrix.getValues(cells)
+        self.check("values", (cells[Matrix.MSCALE_X], cells[Matrix.MTRANS_X], cells[Matrix.MTRANS_Y]), (2.0, 12.0, 23.0))
+        matrix.setRectToRect(RectF(0, 0, 10, 20), RectF(0, 0, 100, 100), Matrix.ScaleToFit.CENTER)
+        box = RectF(0, 0, 10, 20)
+        matrix.mapRect(box)
+        self.check("fit", (box.left, box.top, box.right, box.bottom), (25.0, 0.0, 75.0, 100.0))
+        self.check("poly", matrix.setPolyToPoly([0.0, 0.0, 10.0, 0.0], 0, [0.0, 0.0, 0.0, 10.0], 0, 2), True)
+        point = [5.0, 0.0]
+        matrix.mapPoints(point)
+        self.check("poly map", point, [0.0, 5.0])
+        region = Region(0, 0, 10, 10)
+        region.op(Rect(5, 0, 10, 10), Region.Op.DIFFERENCE)
+        self.check("region", (region.contains(2, 2), region.contains(7, 7), region.getBounds().width()), (True, False, 5))
+        round_path = Path()
+        round_path.addCircle(5, 5, 5, Path.Direction.CW)
+        self.check("region path", (region.setPath(round_path, Region(0, 0, 10, 10)), region.contains(5, 5), region.contains(0, 0), region.isComplex()), (True, True, False, True))
+
+    def curves(self):
+        path = Path()
+        path.moveTo(0, 0)
+        path.lineTo(30, 0)
+        path.lineTo(30, 40)
+        measure = PathMeasure(path, False)
+        self.check("length", measure.getLength(), 70.0)
+        position, tangent = [0.0, 0.0], [0.0, 0.0]
+        measure.getPosTan(50, position, tangent)
+        self.check("position", position + tangent, [30.0, 20.0, 0.0, 1.0])
+        part = Path()
+        measure.getSegment(10, 50, part, True)
+        self.check("segment", PathMeasure(part, False).getLength(), 40.0)
+        circle = Path()
+        circle.addCircle(50, 50, 10, Path.Direction.CW)
+        self.check("circle length", abs(PathMeasure(circle, True).getLength() - 2 * math.pi * 10) < 0.05)
+        bounds = RectF()
+        circle.computeBounds(bounds, True)
+        self.check("bounds", (bounds.left, bounds.top, bounds.right, bounds.bottom), (40.0, 40.0, 60.0, 60.0))
+        ring, hole = Path(), Path()
+        ring.addCircle(5, 5, 5, Path.Direction.CW)
+        hole.addCircle(5, 5, 2, Path.Direction.CW)
+        self.check("op", ring.op(hole, Path.Op.DIFFERENCE), True)
+        bitmap, canvas = blank()
+        canvas.drawPath(ring, brush(RED))
+        self.check("ring", (bitmap.getPixel(5, 5), bitmap.getPixel(5, 1)), (0, RED))
+        even = Path()
+        even.addRect(0, 0, 10, 10, Path.Direction.CW)
+        even.addRect(3, 3, 7, 7, Path.Direction.CW)
+        even.setFillType(Path.FillType.EVEN_ODD)
+        bitmap, canvas = blank()
+        canvas.drawPath(even, brush(RED))
+        self.check("even odd", (bitmap.getPixel(5, 5), bitmap.getPixel(1, 1)), (0, RED))
+        corner = Path()
+        corner.moveTo(0, 0)
+        corner.lineTo(10, 0)
+        corner.lineTo(10, 10)
+        corner.lineTo(0, 10)
+        corner.close()
+        paint = brush(RED)
+        paint.setPathEffect(CornerPathEffect(4))
+        bitmap, canvas = blank()
+        canvas.drawPath(corner, paint)
+        self.check("corners", (bitmap.getPixel(0, 0), bitmap.getPixel(5, 0)), (0, RED))
+
+    def words(self):
+        paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        paint.setTextSize(20.0)
+        self.check("measure", paint.measureText("abcd"), 40.0)
+        self.check("measure part", paint.measureText("abcd", 1, 3), 20.0)
+        bounds = Rect()
+        paint.getTextBounds("abcd", 0, 4, bounds)
+        self.check("text bounds", (bounds.left, bounds.width(), bounds.bottom, bounds.top < 0), (0, 40, 0, True))
+        metrics = paint.getFontMetrics()
+        self.check("metrics", (metrics.ascent, metrics.descent, paint.getFontSpacing()), (-18.0, 5.0, 23.0))
+        used = [0.0]
+        self.check("break", (paint.breakText("abcdefgh", True, 35.0, used), used[0]), (3, 30.0))
+        widths = [0.0] * 4
+        self.check("widths", (paint.getTextWidths("ab d", widths), widths), (4, [10.0, 10.0, 5.0, 10.0]))
+        paint.setLetterSpacing(0.1)
+        self.check("spacing", paint.measureText("ab"), 24.0)
+        paint.setLetterSpacing(0)
+        paint.setTextAlign(Paint.Align.CENTER)
+        bitmap, canvas = blank(60, 30)
+        paint.setColor(RED)
+        canvas.drawText("ab", 30, 25, paint)
+        self.check("centered", (bitmap.getPixel(22, 20), bitmap.getPixel(41, 20), bitmap.getPixel(10, 20)), (RED, 0, 0))
+        self.check("ellipsize", TextUtils.ellipsize("abcdefghij", TextPaint(paint), 60.0, TextUtils.TruncateAt.END), "abcde\u2026")
+        self.check("typeface", (Typeface.create("sans-serif-medium", Typeface.NORMAL).getWeight(), Typeface.DEFAULT_BOLD.isBold(), Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC).isItalic()), (500, True, True))
+
+    def layouts(self):
+        paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+        paint.setTextSize(20.0)
+        layout = StaticLayout("one two three", paint, 80, Layout.Alignment.ALIGN_CENTER, 1.0, 0.0, False)
+        self.check("lines", (layout.getLineCount(), layout.getHeight(), layout.getLineStart(1), layout.getLineEnd(0)), (2, 46, 8, 8))
+        self.check("line place", (layout.getLineWidth(0), layout.getLineLeft(0), layout.getLineBaseline(1)), (65.0, 7.5, 41))
+        self.check("offsets", (layout.getLineForOffset(9), layout.getLineForVertical(30), layout.getPrimaryHorizontal(2)), (1, 1, 27.5))
+        layout = StaticLayout.Builder.obtain("one two three", 0, 13, paint, 80).setMaxLines(1).setEllipsize(TextUtils.TruncateAt.END).build()
+        self.check("cut", (layout.getLineCount(), layout.getEllipsisCount(0)), (1, 6))
+        text = SpannableStringBuilder("big small")
+        text.setSpan(RelativeSizeSpan(2.0), 0, 3, 0)
+        text.setSpan(ForegroundColorSpan(RED), 4, 9, 0)
+        layout = StaticLayout(text, paint, 400, Layout.Alignment.ALIGN_NORMAL, 1.0, 0.0, False)
+        self.check("spans", (layout.getHeight(), layout.getLineWidth(0)), (46, 115.0))
+        bitmap, canvas = blank(130, 46)
+        layout.draw(canvas)
+        self.check("span colors", (bitmap.getPixel(2, 30), bitmap.getPixel(68, 33)), (Color.BLACK, RED))
+        self.check("desired", Layout.getDesiredWidth("abc", paint), 30.0)
+        text = SpannableStringBuilder("x tag")
+        text.setSpan(Badge(), 2, 5, 0)
+        layout = StaticLayout(text, paint, 400, Layout.Alignment.ALIGN_NORMAL, 1.0, 0.0, False)
+        bitmap, canvas = blank(80, 30)
+        layout.draw(canvas)
+        self.check("replaced", (layout.getLineWidth(0), bitmap.getPixel(20, 10), bitmap.getPixel(56, 10)), (55.0, GREEN, 0))
+
+    def pixels(self):
+        bitmap = Bitmap.createBitmap([RED, GREEN, BLUE, 0], 2, 2, Bitmap.Config.ARGB_8888)
+        self.check("from pixels", (bitmap.getPixel(1, 0), bitmap.getPixel(0, 1)), (GREEN, BLUE))
+        values = jarray(jint)([0] * 4)
+        bitmap.getPixels(values, 0, 2, 0, 0, 2, 2)
+        self.check("get pixels", list(values), [RED, GREEN, BLUE, 0])
+        bitmap.setPixel(1, 1, Color.WHITE)
+        canvas = Canvas(bitmap)
+        canvas.drawPoint(0.5, 0.5, brush(BLUE, StrokeWidth=1.0))
+        self.check("mixed writes", (bitmap.getPixel(1, 1), bitmap.getPixel(0, 0)), (Color.WHITE, BLUE))
+        out = ByteArrayOutputStream()
+        self.check("compress", bitmap.compress(Bitmap.CompressFormat.PNG, 100, out), True)
+        data = out.toByteArray()
+        again = BitmapFactory.decodeByteArray(data, 0, len(data))
+        self.check("decoded", (again.getWidth(), again.getPixel(1, 0)), (2, GREEN))
+        big = Bitmap.createScaledBitmap(bitmap, 4, 4, False)
+        self.check("scaled", (big.getWidth(), big.getPixel(3, 0)), (4, GREEN))
+        part = Bitmap.createBitmap(big, 2, 0, 2, 2)
+        self.check("part", (part.getWidth(), part.getPixel(0, 0)), (2, GREEN))
+        turn = Matrix()
+        turn.postRotate(90)
+        turned = Bitmap.createBitmap(bitmap, 0, 0, 2, 2, turn, True)
+        self.check("turned", (turned.getPixel(1, 0), turned.getPixel(1, 1)), (BLUE, GREEN))
+        copy = bitmap.copy(Bitmap.Config.ARGB_8888, True)
+        copy.eraseColor(RED)
+        self.check("copy", (copy.getPixel(1, 1), bitmap.getPixel(1, 1), copy.sameAs(bitmap)), (RED, Color.WHITE, False))
+        try:
+            bitmap.getPixel(5, 5)
+            self.check("range", False)
+        except Exception:
+            self.check("range", True)
+
+    def drawables(self):
+        shape = GradientDrawable()
+        shape.setShape(GradientDrawable.OVAL)
+        shape.setColor(RED)
+        bitmap, canvas = blank()
+        shape.setBounds(0, 0, 10, 10)
+        shape.draw(canvas)
+        self.check("oval", (bitmap.getPixel(5, 5), bitmap.getPixel(0, 0)), (RED, 0))
+        shape = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, [RED, BLUE])
+        shape.setBounds(0, 0, 100, 2)
+        bitmap, canvas = blank(100, 2)
+        shape.draw(canvas)
+        self.check("gradient", (Color.red(bitmap.getPixel(0, 0)) > 240, Color.blue(bitmap.getPixel(99, 0)) > 240), (True, True))
+        layers = LayerDrawable([ColorDrawable(RED), ColorDrawable(BLUE)])
+        layers.setLayerInset(1, 3, 3, 3, 3)
+        layers.setBounds(0, 0, 10, 10)
+        bitmap, canvas = blank()
+        layers.draw(canvas)
+        self.check("layers", (bitmap.getPixel(1, 1), bitmap.getPixel(5, 5)), (RED, BLUE))
+        layers.setAlpha(128)
+        bitmap, canvas = blank()
+        layers.draw(canvas)
+        self.check("layers alpha", (Color.alpha(bitmap.getPixel(5, 5)), Color.blue(bitmap.getPixel(5, 5))), (128, 255))
+        states = StateListDrawable()
+        states.addState([16842919], ColorDrawable(RED))
+        states.addState([], ColorDrawable(BLUE))
+        states.setBounds(0, 0, 10, 10)
+        bitmap, canvas = blank()
+        states.draw(canvas)
+        states.setState([16842919])
+        states.setBounds(5, 0, 10, 10)
+        states.draw(canvas)
+        self.check("states", (bitmap.getPixel(1, 1), bitmap.getPixel(7, 7)), (BLUE, RED))
+        clip = ClipDrawable(ColorDrawable(RED), Gravity.LEFT, ClipDrawable.HORIZONTAL)
+        clip.setLevel(5000)
+        clip.setBounds(0, 0, 10, 10)
+        bitmap, canvas = blank()
+        clip.draw(canvas)
+        self.check("clip level", (bitmap.getPixel(4, 4), bitmap.getPixel(5, 5)), (RED, 0))
+        ring = ShapeDrawable(OvalShape())
+        ring.getPaint().setColor(GREEN)
+        ring.setBounds(0, 0, 10, 10)
+        bitmap, canvas = blank()
+        ring.draw(canvas)
+        self.check("shape", (bitmap.getPixel(5, 5), bitmap.getPixel(0, 0)), (GREEN, 0))
+        photo, canvas = blank(4, 4)
+        canvas.drawColor(RED)
+        picture = BitmapDrawable(None, photo)
+        picture.setColorFilter(PorterDuffColorFilter(BLUE, PorterDuff.Mode.SRC_IN))
+        picture.setBounds(0, 0, 10, 10)
+        bitmap, canvas = blank()
+        picture.draw(canvas)
+        self.check("bitmap drawable", (picture.getIntrinsicWidth(), bitmap.getPixel(9, 9)), (4, BLUE))
+        bitmap, canvas = blank(30, 30)
+        dot = Dot(RED)
+        dot.setBounds(0, 0, 30, 30)
+        dot.draw(canvas)
+        self.check("own drawable", (bitmap.getPixel(15, 15), bitmap.getPixel(0, 0)), (RED, 0))
+
+    def views(self):
+        from org.telegram.messenger import ApplicationLoader
+        context = ApplicationLoader.applicationContext
+        box = LinearLayout(context)
+        box.setOrientation(LinearLayout.HORIZONTAL)
+        box.setGravity(Gravity.CENTER_VERTICAL)
+        box.setBackgroundColor(BLUE)
+        box.setPadding(3, 3, 3, 3)
+        photo, canvas = blank(10, 10)
+        canvas.drawColor(RED)
+        image = ImageView(context)
+        image.setScaleType(ImageView.ScaleType.FIT_XY)
+        image.setImageBitmap(photo)
+        box.addView(image, LinearLayout.LayoutParams(20, 20))
+        label = TextView(context)
+        label.setTextSize(0, 20.0)
+        label.setTextColor(GREEN)
+        label.setText("ab cd")
+        params = LinearLayout.LayoutParams(-2, -2)
+        params.leftMargin = 4
+        box.addView(label, params)
+        box.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        self.check("measured", (box.getMeasuredWidth(), box.getMeasuredHeight(), label.getMeasuredWidth()), (75, 32, 45))
+        box.layout(0, 0, box.getMeasuredWidth(), box.getMeasuredHeight())
+        self.check("placed", (image.getLeft(), image.getTop(), label.getLeft()), (3, 6, 27))
+        bitmap = Bitmap.createBitmap(box.getWidth(), box.getHeight(), Bitmap.Config.ARGB_8888)
+        box.draw(Canvas(bitmap))
+        self.check("drawn view", (bitmap.getPixel(10, 15), bitmap.getPixel(28, 20), bitmap.getPixel(74, 0)), (RED, GREEN, BLUE))
+        cache = box.getDrawingCache()
+        self.check("drawing cache", cache.getPixel(10, 15), RED)
+        row = LinearLayout(context)
+        left, right = View(context), View(context)
+        row.addView(left, LinearLayout.LayoutParams(0, 10, 1.0))
+        row.addView(right, LinearLayout.LayoutParams(0, 10, 3.0))
+        row.measure(View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        self.check("weights", (left.getMeasuredWidth(), right.getMeasuredWidth()), (25, 75))
+        frame = FrameLayout(context)
+        corner = View(context)
+        frame.addView(corner, FrameLayout.LayoutParams(10, 10, Gravity.RIGHT | Gravity.BOTTOM))
+        frame.measure(View.MeasureSpec.makeMeasureSpec(50, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(60, View.MeasureSpec.EXACTLY))
+        frame.layout(0, 0, 50, 60)
+        self.check("gravity", (corner.getLeft(), corner.getTop()), (40, 50))
+
+    def vectors(self):
+        def box(path):
+            bounds = RectF()
+            path.computeBounds(bounds, True)
+            return [round(value, 2) for value in (bounds.left, bounds.top, bounds.right, bounds.bottom)]
+        self.check("path rect", PathParser.createPathFromPathData("M0 0h10v10H0z").isRect(None), True)
+        self.check("path arc", box(PathParser.createPathFromPathData("M0 5a5 5 0 1010 0z")), [0, 5, 10, 10])
+        self.check("path turned arc", close(box(PathParser.createPathFromPathData("M0 0A20 10 90 0 1 0 40")), [0, 0, 10, 40], 0.1), True)
+        nodes = PathParser.createNodesFromPathData("M.5.5l1-1,2e1 3")
+        self.check("path nodes", [(str(node.mType), [float(value) for value in node.mParams]) for node in nodes], [("M", [0.5, 0.5]), ("l", [1.0, -1.0, 20.0, 3.0])])
+        self.check("path smooth", box(SvgHelper.doPath("M0 0C0 10 10 10 10 0S20-10 20 0")), [0, -10, 20, 10])
+        self.check("packed path", str(SvgHelper.decompress([218, 5, 71, 131])), "Ma5-7,3z")
+        text = '''<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 20 10">
+<style>.b{fill:#00f}</style><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="red"/><stop offset="1" stop-color="red"/></linearGradient><linearGradient id="h" xlink:href="#g"/></defs>
+<rect width="5" height="10" fill="url(#h)"/><g transform="translate(5)" class="b"><rect width="5" height="10"/><g fill="none"><rect x="5" width="5" height="10"/></g></g><path fill="lime" fill-opacity=".5" d="M15 0h5v10h-5z"/></svg>'''
+        bitmap = SvgHelper.getBitmap(text, 40, 40, False)
+        self.check("svg size", (bitmap.getWidth(), bitmap.getHeight()), (40, 20))
+        self.check("svg colors", [shade(bitmap.getPixel(x, 10)) for x in (5, 15, 25, 35)], [(255, 255, 0, 0), (255, 0, 0, 255), (0, 0, 0, 0), (128, 0, 255, 0)])
+        self.check("svg white", shade(SvgHelper.getBitmap(text, 20, 20, True).getPixel(2, 5)), (255, 255, 255, 255))
+        picture = SvgHelper.getDrawable(text)
+        self.check("svg drawable", (picture.getIntrinsicWidth(), picture.getIntrinsicHeight()), (20, 10))
+        bitmap, canvas = blank(20, 10)
+        picture.setBounds(0, 0, 20, 10)
+        picture.setColor(GREEN)
+        picture.draw(canvas)
+        self.check("svg tint", (bitmap.getPixel(2, 5), bitmap.getPixel(12, 5)), (GREEN, 0))
+        bitmap, canvas = blank(20, 20)
+        picture = SvgHelper.getDrawableByPath("M0 0h10v10H0z", 20, 20)
+        picture.setBounds(0, 0, 20, 20)
+        picture.draw(canvas)
+        self.check("svg path drawable", (bitmap.getPixel(5, 5), bitmap.getPixel(15, 15)), (Color.BLACK, 0))
+        self.check("svg broken", SvgHelper.getBitmap("<svg", 10, 10, False), None)
+
+    def recorded(self):
+        picture = Picture()
+        canvas = picture.beginRecording(10, 10)
+        canvas.drawRect(0, 0, 5, 5, brush(RED))
+        picture.endRecording()
+        bitmap, canvas = blank(20, 20)
+        canvas.drawPicture(picture, Rect(0, 0, 20, 20))
+        self.check("picture", (bitmap.getPixel(8, 8), bitmap.getPixel(12, 12)), (RED, 0))

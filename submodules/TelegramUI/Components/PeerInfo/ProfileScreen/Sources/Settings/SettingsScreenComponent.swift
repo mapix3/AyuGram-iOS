@@ -28,15 +28,17 @@ final class SettingsScreenComponent: Component {
     let context: AccountContext
     let data: PeerInfoScreenData?
     let presentationData: PresentationData
+    let isOwnPhoneCovered: Bool
 
-    init(context: AccountContext, data: PeerInfoScreenData?, presentationData: PresentationData) {
+    init(context: AccountContext, data: PeerInfoScreenData?, presentationData: PresentationData, isOwnPhoneCovered: Bool) {
         self.context = context
         self.data = data
         self.presentationData = presentationData
+        self.isOwnPhoneCovered = isOwnPhoneCovered
     }
 
     static func ==(lhs: SettingsScreenComponent, rhs: SettingsScreenComponent) -> Bool {
-        return lhs.context === rhs.context && lhs.data === rhs.data && lhs.presentationData === rhs.presentationData
+        return lhs.context === rhs.context && lhs.data === rhs.data && lhs.presentationData === rhs.presentationData && lhs.isOwnPhoneCovered == rhs.isOwnPhoneCovered
     }
 
     final class View: UIView, ProfilePageCoreHost {
@@ -62,6 +64,7 @@ final class SettingsScreenComponent: Component {
         /// The Settings cards, under the header (`SettingsRowBuilder`).
         private let sectionStackView = ProfileSectionStackView()
         private var rowContents: [String: ProfileInfoRowCustomContent] = [:]
+        private let ayuPluginRowCards = AyuGramPluginRowCards()
         private var rowActions: [String: SettingsRowAction] = [:]
         private var accountMenus: [String: AccountRecordId] = [:]
         /// The bot apps' settings icons (today's `iconSignal`), loaded once per bot.
@@ -165,12 +168,12 @@ final class SettingsScreenComponent: Component {
         }
 
         /// The status line under the name: "+phone • @username", as today's Settings (Q §3).
-        static func statusText(context: AccountContext, peer: EnginePeer?) -> String {
+        static func statusText(context: AccountContext, peer: EnginePeer?, isPhoneCovered: Bool) -> String {
             guard case let .user(user) = peer else {
                 return ""
             }
             var parts: [String] = []
-            if let phone = user.phone, !phone.isEmpty {
+            if let phone = user.phone, !phone.isEmpty, !isPhoneCovered {
                 parts.append(formatPhoneNumber(context: context, number: phone))
             }
             if let username = user.addressName, !username.isEmpty {
@@ -216,7 +219,7 @@ final class SettingsScreenComponent: Component {
             let bandWidth = availableSize.width - bandInsets.left - bandInsets.right
 
             if let data = component.data, var snapshot = ProfileSnapshot(data: data, context: component.context, presentationData: component.presentationData, isOpenedFromChat: false, videoCallsEnabled: false, isMyProfile: true) {
-                snapshot.statusText = View.statusText(context: component.context, peer: data.peer)
+                snapshot.statusText = View.statusText(context: component.context, peer: data.peer, isPhoneCovered: component.isOwnPhoneCovered)
                 core.snapshot = snapshot
                 // The pattern behind the avatar on a coloured page (today's cover).
                 core.updateHeaderPattern(peer: data.peer, isSuspiciousPeer: false)
@@ -278,7 +281,7 @@ final class SettingsScreenComponent: Component {
                 var contents = self.rowContents
                 self.loadBotIcons(data.globalSettings?.bots ?? [], context: component.context)
                 let logoutTitle = component.presentationData.strings.Settings_Context_Logout
-                let rows = SettingsRowBuilder.build(sections: settingsSections(settingsFacts(data: data, context: component.context)), data: data, context: component.context, presentationData: component.presentationData, rowsContext: rowsContext, botIcons: self.botIcons, openFaq: { [weak self] anchor in
+                let rows = SettingsRowBuilder.build(sections: settingsSections(settingsFacts(data: data, context: component.context)), data: data, context: component.context, presentationData: component.presentationData, rowsContext: rowsContext, isPhoneCovered: component.isOwnPhoneCovered, botIcons: self.botIcons, openFaq: { [weak self] anchor in
                     self?.controller?.openFaq(anchor: anchor)
                 }, accountInteraction: { accountId in
                     // Today's account row's swipe: Log Out, which confirms first.
@@ -291,7 +294,8 @@ final class SettingsScreenComponent: Component {
                 self.rowActions = rows.actions
                 self.accountMenus = rows.accountMenus
                 let footerStyle = ProfileSectionStackView.FooterStyle(color: pageGradient != nil ? cardColors.label : theme.list.freeTextColor, fontSize: component.presentationData.listsFontSize.itemListBaseHeaderFontSize, linkHighlightColor: cardColors.linkHighlight)
-                stackHeight = self.sectionStackView.measure(sections: rows.sections, width: cardWidth, firstCardGap: 0.0, cardSpacing: ProfileHeaderMetrics.cardSpacing, context: component.context, theme: theme, footerStyle: footerStyle, colors: cardColors, transition: transition)
+                let sections = self.isEditing ? rows.sections : self.ayuPluginRowCards.merge(self.controller, isSettings: true, info: [], sections: rows.sections, width: cardWidth, colors: pageGradient != nil ? cardColors : nil).sections
+                stackHeight = self.sectionStackView.measure(sections: sections, width: cardWidth, firstCardGap: 0.0, cardSpacing: ProfileHeaderMetrics.cardSpacing, context: component.context, theme: theme, footerStyle: footerStyle, colors: cardColors, transition: transition)
             }
 
             var contentHeight = availableSize.height

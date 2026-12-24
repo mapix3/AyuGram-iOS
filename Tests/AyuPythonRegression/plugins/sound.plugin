@@ -1,0 +1,359 @@
+__id__ = "sound"
+__name__ = "Sound"
+import array
+import math
+import os
+import struct
+import time
+import wave
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy, jclass
+from java.io import File, FileInputStream
+from java.util import Locale, HashMap
+from android.net import Uri
+from android.os import Bundle
+from android.media import MediaPlayer, SoundPool, AudioAttributes, AudioManager, RingtoneManager, ToneGenerator, AudioTrack, AudioFormat, MediaMetadataRetriever, ThumbnailUtils, MediaRecorder
+from androidx.exifinterface.media import ExifInterface
+from android.speech.tts import TextToSpeech, UtteranceProgressListener
+from android.content import Context
+from android.view import SurfaceView, TextureView, SurfaceHolder
+from android.widget import VideoView, LinearLayout
+from android.graphics import Paint, Color
+from android.app import AlertDialog
+from org.telegram.messenger import ApplicationLoader
+from org.telegram.ui.Components import VideoPlayer
+from client_utils import get_last_fragment
+
+HOME = "/sdcard/Media"
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+def make_wav(path, seconds=0.5, rate=8000):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(array.array("h", [int(math.sin(i / 5) * 8000) for i in range(int(rate * seconds))]).tobytes())
+
+
+def make_ogg(path):
+    def page(granule, body, serial=1, order=0, kind=0):
+        segments = []
+        size = len(body)
+        while size >= 255:
+            segments.append(255)
+            size -= 255
+        segments.append(size)
+        return b"OggS\0" + bytes([kind]) + struct.pack("<qIII", granule, serial, order, 0) + bytes([len(segments)]) + bytes(segments) + body
+    tags = b"OpusTags" + struct.pack("<I", 4) + b"test" + struct.pack("<I", 2)
+    for text in ("TITLE=Песня", "artist=Кто-то"):
+        raw = text.encode()
+        tags += struct.pack("<I", len(raw)) + raw
+    with open(path, "wb") as out:
+        out.write(page(0, b"OpusHead\x01\x01" + struct.pack("<HIhB", 312, 48000, 0, 0), kind=2) + page(0, tags, order=1) + page(48000 * 3 + 312, b"\0" * 300, order=2, kind=4))
+
+
+class Done(dynamic_proxy(MediaPlayer.OnCompletionListener)):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onCompletion(self, player):
+        self.out.append(("done", player.getCurrentPosition()))
+
+
+class Ready(dynamic_proxy(MediaPlayer.OnPreparedListener)):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onPrepared(self, player):
+        self.out.append(("ready", player.getDuration()))
+        player.start()
+
+
+class Failed(dynamic_proxy(MediaPlayer.OnErrorListener)):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onError(self, player, what, extra):
+        self.out.append(("error", what))
+        return True
+
+
+class Speech(UtteranceProgressListener):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onStart(self, key):
+        self.out.append("start " + key)
+
+    def onDone(self, key):
+        self.out.append("done " + key)
+
+    def onError(self, key):
+        self.out.append("error " + key)
+
+    def onRangeStart(self, key, start, end, frame):
+        self.out.append("word " + key + " " + str(start) + " " + str(end))
+
+
+class Pane(SurfaceView):
+    def __init__(self, context, out):
+        super().__init__(context)
+        self.out = out
+        self.getHolder().addCallback(Life(self, out))
+
+
+class Life(dynamic_proxy(SurfaceHolder.Callback)):
+    def __init__(self, view, out):
+        super().__init__()
+        self.view, self.out = view, out
+
+    def surfaceCreated(self, holder):
+        self.out.append("created")
+
+    def surfaceChanged(self, holder, kind, width, height):
+        self.out.append("changed " + str(width) + "x" + str(height))
+        canvas = holder.lockCanvas()
+        canvas.drawColor(Color.RED)
+        canvas.drawCircle(50, 50, 20, Paint())
+        holder.unlockCanvasAndPost(canvas)
+
+    def surfaceDestroyed(self, holder):
+        self.out.append("destroyed")
+
+
+class Watch(dynamic_proxy(jclass("android.view.TextureView$SurfaceTextureListener"))):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onSurfaceTextureAvailable(self, texture, width, height):
+        self.out.append("texture " + str(width) + "x" + str(height))
+
+    def onSurfaceTextureDestroyed(self, texture):
+        self.out.append("texture gone")
+        return True
+
+
+class VideoDelegate(dynamic_proxy(VideoPlayer.VideoPlayerDelegate)):
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def onStateChanged(self, ready, state):
+        self.out.append((ready, state))
+
+    def onVideoSizeChanged(self, width, height, turn, ratio):
+        self.out.append((width, height))
+
+    def onError(self, player, error):
+        self.out.append(error.getMessage())
+
+
+class MediaPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.events, self.speech, self.views, self.video = [], [], [], []
+        make_wav(HOME + "/a.wav")
+        make_ogg(HOME + "/b.ogg")
+
+    def sync(self):
+        player = MediaPlayer()
+        try:
+            player.start()
+            eq("wrong state", False, True)
+        except Exception as error:
+            eq("wrong state", type(error).__name__, "IllegalStateException")
+        try:
+            player.setDataSource(HOME + "/none.mp3")
+            eq("missing file", False, True)
+        except Exception as error:
+            eq("missing file", type(error).__name__, "IOException")
+        player.setDataSource(HOME + "/a.wav")
+        player.setOnCompletionListener(Done(self.events))
+        player.setVolume(0.5, 0.25)
+        player.setLooping(False)
+        player.prepare()
+        eq("duration", (player.getDuration(), player.isPlaying(), player.getCurrentPosition()), (2000, False, 0))
+        player.start()
+        eq("playing", player.isPlaying(), True)
+        time.sleep(0.12)
+        now = player.getCurrentPosition()
+        eq("position", 100 <= now <= 400, True)
+        player.pause()
+        held = player.getCurrentPosition()
+        time.sleep(0.05)
+        eq("paused", (player.isPlaying(), player.getCurrentPosition() == held), (False, True))
+        player.seekTo(1500)
+        eq("seek", player.getCurrentPosition(), 1500)
+        player.setPlaybackParams(player.getPlaybackParams().setSpeed(1.5))
+        player.start()
+        self.player = player
+
+    def finish(self):
+        eq("completion", self.events, [("done", 2000)])
+        self.player.start()
+        eq("again", self.player.getCurrentPosition() < 200, True)
+        self.player.stop()
+        self.player.release()
+        try:
+            self.player.start()
+            eq("released", False, True)
+        except Exception as error:
+            eq("released", type(error).__name__, "IllegalStateException")
+        self.events.clear()
+        player = MediaPlayer()
+        player.setDataSource(ApplicationLoader.applicationContext, Uri.parse("https://example.org/a.mp3"), HashMap({"A": "b"}))
+        player.setOnPreparedListener(Ready(self.events))
+        player.prepareAsync()
+        self.player = player
+        bad = MediaPlayer()
+        with open(HOME + "/bad.ogg", "wb") as out:
+            out.write(b"x")
+        bad.setDataSource(FileInputStream(File(HOME + "/bad.ogg")).getFD())
+        bad.setOnErrorListener(Failed(self.events))
+        bad.prepareAsync()
+        self.bad = bad
+
+    def pool(self):
+        pool = SoundPool.Builder().setMaxStreams(2).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+        loaded = []
+
+        class Loaded(dynamic_proxy(SoundPool.OnLoadCompleteListener)):
+            def onLoadComplete(self, pool, sample, status):
+                loaded.append((sample, status))
+        pool.setOnLoadCompleteListener(Loaded())
+        first = pool.load(HOME + "/a.wav", 1)
+        second = pool.load(ApplicationLoader.applicationContext, 12345, 1)
+        eq("samples", (first, second), (1, 2))
+        streams = [pool.play(first, 1.0, 0.5, 1, 0, 1.0), pool.play(first, 1, 1, 0, -1, 1.5), pool.play(first, 1, 1, 0, 0, 1)]
+        eq("streams", all(item > 0 for item in streams), True)
+        eq("no sample", pool.play(second, 1, 1, 0, 0, 1), 0)
+        self.sound_pool, self.loaded, self.streams = pool, loaded, streams
+
+    def tones(self):
+        manager = ApplicationLoader.applicationContext.getSystemService(Context.AUDIO_SERVICE)
+        eq("manager", type(manager).__name__, "AudioManager")
+        eq("volume", (manager.getStreamVolume(AudioManager.STREAM_MUSIC), manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)), (6, 15))
+        eq("headset", (manager.isWiredHeadsetOn(), manager.isMusicActive()), (True, True))
+        eq("focus", manager.requestAudioFocus(None, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN), AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        manager.abandonAudioFocus(None)
+        tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+        eq("tone", tone.startTone(ToneGenerator.TONE_PROP_BEEP, 150), True)
+        self.tone = tone
+        RingtoneManager.getRingtone(ApplicationLoader.applicationContext, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)).play()
+        try:
+            recorder = MediaRecorder()
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            recorder.prepare()
+            eq("recorder", False, True)
+        except Exception as error:
+            eq("recorder", type(error).__name__, "RuntimeException")
+
+    def track(self):
+        size = AudioTrack.getMinBufferSize(8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        track = AudioTrack(AudioManager.STREAM_MUSIC, 8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, size, AudioTrack.MODE_STREAM)
+        track.play()
+        data = array.array("h", [int(math.sin(i / 4) * 9000) for i in range(4000)])
+        eq("written", track.write(list(data), 0, 4000), 4000)
+        eq("written bytes", track.write(data.tobytes(), 0, 8000), 8000)
+        track.stop()
+        self.stream = track
+        fixed = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().build()).setAudioFormat(AudioFormat.Builder().setSampleRate(16000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build()).setBufferSizeInBytes(64).setTransferMode(AudioTrack.MODE_STATIC).build()
+        eq("fixed", (fixed.getSampleRate(), fixed.getChannelCount()), (16000, 2))
+        fixed.write([0.5, -0.5] * 800, 0, 1600, AudioTrack.WRITE_BLOCKING)
+        fixed.play()
+        self.fixed = fixed
+
+    def talk(self):
+        ready = []
+
+        class Init(dynamic_proxy(TextToSpeech.OnInitListener)):
+            def onInit(self, status):
+                ready.append(status)
+        voice = TextToSpeech(ApplicationLoader.applicationContext, Init())
+        voice.setOnUtteranceProgressListener(Speech(self.speech))
+        eq("languages", (voice.setLanguage(Locale("ru", "RU")), voice.setLanguage(Locale("xx")), voice.isLanguageAvailable(Locale("en"))), (1, -2, 0))
+        voice.setLanguage(Locale("ru"))
+        voice.setSpeechRate(1.5)
+        voice.setPitch(0.8)
+        params = Bundle()
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.5)
+        eq("speak", voice.speak("Привет", TextToSpeech.QUEUE_FLUSH, params, "one"), TextToSpeech.SUCCESS)
+        old = HashMap()
+        old.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "two")
+        voice.speak("Пока", TextToSpeech.QUEUE_ADD, old)
+        eq("speaking", voice.isSpeaking(), True)
+        eq("voices", sorted(item.getName() for item in voice.getVoices()), ["en1", "ru1"])
+        eq("voice", voice.getVoice().getLocale().toLanguageTag(), "ru-RU")
+        eq("file", voice.synthesizeToFile("Текст", Bundle(), File(HOME + "/speech.wav"), "three"), 0)
+        self.voice, self.ready = voice, ready
+
+    def facts(self):
+        reader = MediaMetadataRetriever()
+        reader.setDataSource(HOME + "/b.ogg")
+        eq("ogg", [reader.extractMetadata(key) for key in (MediaMetadataRetriever.METADATA_KEY_DURATION, MediaMetadataRetriever.METADATA_KEY_TITLE, MediaMetadataRetriever.METADATA_KEY_ARTIST, MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO, MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO, MediaMetadataRetriever.METADATA_KEY_MIMETYPE)], ["3000", "Песня", "Кто-то", "yes", None, "audio/ogg"])
+        with open(HOME + "/v.mp4", "wb") as out:
+            out.write(b"video")
+        reader.setDataSource(ApplicationLoader.applicationContext, Uri.fromFile(File(HOME + "/v.mp4")))
+        eq("video", [reader.extractMetadata(key) for key in (9, 18, 19, 24, 17, 32)], ["5000", "640", "360", "90", "yes", "150"])
+        frame = reader.getFrameAtTime(1500000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        eq("frame", (frame.getWidth(), frame.getHeight()), (64, 36))
+        eq("cover", reader.getEmbeddedPicture(), b"jpg")
+        reader.release()
+        thumb = ThumbnailUtils.createVideoThumbnail(HOME + "/v.mp4", 1)
+        eq("thumb", thumb.getWidth(), 64)
+        square = ThumbnailUtils.extractThumbnail(thumb, 20, 20)
+        eq("square", (square.getWidth(), square.getHeight()), (20, 20))
+
+    def exif(self, folder):
+        for name in ("photo.jpg", "photo.png", "photo.webp"):
+            exif = ExifInterface(folder + "/" + name)
+            eq(name, (exif.getAttribute(ExifInterface.TAG_MAKE), exif.getAttribute("Model"), exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1), exif.getRotationDegrees(), exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME), exif.getAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS), exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0)), ("Maker", "Phone 5", 6, 90, "2024:05:06 07:08:09", "0.02", "400", 4.2))
+            place = exif.getLatLong()
+            eq(name + " place", (round(place[0], 4), round(place[1], 4), exif.getAltitude(0)), (50.4585, -30.5233, -179.5))
+        exif = ExifInterface(folder + "/photo.jpg")
+        for tag in (ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE_REF, ExifInterface.TAG_MODEL):
+            exif.setAttribute(tag, None)
+        exif.setAttribute(ExifInterface.TAG_ARTIST, "Кот")
+        exif.setAttribute(ExifInterface.TAG_ORIENTATION, "3")
+        exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, "5.5")
+        exif.saveAttributes()
+        again = ExifInterface(folder + "/photo.jpg")
+        eq("saved", (again.getAttribute("Model"), again.getLatLong(), again.getAttribute("Artist"), again.getRotationDegrees(), again.getAttribute("Make"), again.getAttributeDouble("FocalLength", 0)), (None, None, "Кот", 180, "Maker", 5.5))
+        png = ExifInterface(folder + "/photo.png")
+        png.setLatLong(-12.5, 170.25)
+        png.saveAttributes()
+        eq("png place", list(ExifInterface(folder + "/photo.png").getLatLong()), [-12.5, 170.25])
+
+    def show(self):
+        context = get_last_fragment().getParentActivity()
+        box = LinearLayout(context)
+        box.setOrientation(LinearLayout.VERTICAL)
+        self.pane = Pane(context, self.views)
+        box.addView(self.pane, LinearLayout.LayoutParams(-1, 300))
+        self.texture = TextureView(context)
+        self.texture.setSurfaceTextureListener(Watch(self.views))
+        box.addView(self.texture, LinearLayout.LayoutParams(-1, 200))
+        self.clip = VideoView(context)
+        self.clip.setVideoPath(HOME + "/v.mp4")
+        self.clip.start()
+        box.addView(self.clip, LinearLayout.LayoutParams(-1, -2))
+        dialog = AlertDialog.Builder(context)
+        dialog.setView(box)
+        self.dialog = dialog.show()
+        player = VideoPlayer()
+        player.setDelegate(VideoDelegate(self.video))
+        player.setTextureView(self.texture)
+        player.preparePlayer(Uri.fromFile(File(HOME + "/v.mp4")), "other")
+        player.setPlayWhenReady(True)
+        self.film = player

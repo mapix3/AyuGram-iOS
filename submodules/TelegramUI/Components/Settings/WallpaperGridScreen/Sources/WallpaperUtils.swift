@@ -122,23 +122,7 @@ public func uploadCustomWallpaper(context: AccountContext, wallpaper: WallpaperG
                     let _ = TelegramEngine(account: account).resources.cachedRepresentation(resource: EngineMediaResource(resource), representation: CachedScaledImageRepresentation(size: CGSize(width: 720.0, height: 720.0), mode: .aspectFit), complete: true, fetch: true).start(completed: {})
                 }
                 
-                let _ = (updatePresentationThemeSettingsInteractively(accountManager: accountManager, { current in
-                    var themeSpecificChatWallpapers = current.themeSpecificChatWallpapers
-                    let themeReference: PresentationThemeReference
-                    if autoNightModeTriggered {
-                        themeReference = current.automaticThemeSwitchSetting.theme
-                    } else {
-                        themeReference = current.theme
-                    }
-                    let accentColor = current.themeSpecificAccentColors[themeReference.index]
-                    if let accentColor = accentColor, accentColor.baseColor == .custom {
-                        themeSpecificChatWallpapers[coloredThemeIndex(reference: themeReference, accentColor: accentColor)] = wallpaper
-                    } else {
-                        themeSpecificChatWallpapers[coloredThemeIndex(reference: themeReference, accentColor: accentColor)] = nil
-                        themeSpecificChatWallpapers[themeReference.index] = wallpaper
-                    }
-                    return current.withUpdatedThemeSpecificChatWallpapers(themeSpecificChatWallpapers)
-                })).start()
+                let _ = storeChatWallpaper(accountManager: accountManager, autoNightModeTriggered: autoNightModeTriggered, wallpaper: wallpaper).start()
             }
             
             let apply: () -> Void = {

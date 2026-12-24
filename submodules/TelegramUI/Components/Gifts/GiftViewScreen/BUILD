@@ -86,6 +86,7 @@ swift_library(
         "//Swiftgram/SGStrings:SGStrings",
         "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
         "//Swiftgram/AyuGramProfileExtras:AyuGramProfileExtras",
+        "//submodules/TelegramUI/Components/Settings/WallpaperGalleryScreen",
     ],
     visibility = [
         "//visibility:public",

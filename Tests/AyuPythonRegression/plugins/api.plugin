@@ -1,0 +1,164 @@
+__id__ = "api"
+__name__ = "Api"
+import time, os, json, threading, asyncio, queue, traceback
+from base_plugin import BasePlugin, HookResult, HookStrategy, AppEvent
+from android_utils import log, run_on_ui_thread, copy_to_clipboard
+import client_utils
+from client_utils import send_request, send_message, send_text, send_photo, send_document, edit_message, get_messages_controller, get_user_config, get_messages_storage, get_connections_manager, get_file_loader, get_notification_center, get_account_instance, get_media_data_controller, get_contacts_controller, run_on_queue, GLOBAL_QUEUE, get_send_messages_helper, RequestCallback
+from hook_utils import find_class, get_private_field, get_static_private_field, set_private_field
+from file_utils import get_plugins_dir, get_cache_dir, ensure_dir_exists, write_file, read_file, list_dir, delete_file
+from org.telegram.messenger import MessagesController, UserObject, ChatObject, DialogObject, UserConfig, MessageObject, FileLoader, NotificationCenter, LocaleController, BuildVars, AndroidUtilities, ApplicationLoader, SendMessagesHelper, Utilities
+from org.telegram.tgnet import TLRPC, TLObject, SerializedData, NativeByteBuffer, ConnectionsManager
+from org.telegram.tgnet.tl import TL_account, TL_stories, TL_stars
+from java.util import ArrayList, HashMap, Date, UUID, Arrays, Collections
+from java.io import File, FileOutputStream, FileInputStream
+from java.lang import System, Thread, StringBuilder, Integer, Long, Runnable
+from java.text import SimpleDateFormat
+from java import dynamic_proxy, jarray, jbyte, cast, jclass
+from android.content import Context, Intent, ClipData
+from android.net import Uri
+from android.os import Handler, Looper, Build, Bundle
+
+def check(name, fn):
+    try:
+        value = fn()
+        log(name + " = " + repr(value)[:220])
+    except Exception as e:
+        log("FAIL " + name + ": " + type(e).__name__ + " " + str(e) + "\n" + traceback.format_exc())
+
+class T(BasePlugin):
+    def on_plugin_load(self):
+        mc = get_messages_controller()
+        check("me", lambda: get_user_config().getClientUserId())
+        check("selected", lambda: UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser().first_name)
+        check("user", lambda: UserObject.getUserName(mc.getUser(Long(555))) + "/" + UserObject.getPublicUsername(mc.getUser(555)))
+        check("chat", lambda: mc.getChat(99).title + str(ChatObject.isChannel(mc.getChat(99))) + str(ChatObject.isChannel(-99, 0)))
+        check("peer", lambda: mc.getInputPeer(555))
+        check("peer2", lambda: mc.getInputPeer(-99))
+        check("inputUser", lambda: mc.getInputUser(555).access_hash)
+        check("inputChannel", lambda: mc.getInputChannel(99))
+        check("full", lambda: mc.getUserFull(555))
+        check("dialogs", lambda: len(mc.dialogs_dict) if False else mc.getDialogs(0).size())
+        check("locale", lambda: LocaleController.getString("Cancel") + "|" + LocaleController.getString(find_class("org.telegram.messenger.R$string").OK))
+        check("build", lambda: (BuildVars.BUILD_VERSION, Build.VERSION.SDK_INT, Build.MODEL))
+        check("files", self.files)
+        check("java io", self.jio)
+        check("sb", lambda: StringBuilder("a").append("b").append(3).reverse().toString())
+        check("date", lambda: SimpleDateFormat("yyyy-MM-dd HH:mm").format(Date(0)))
+        check("arr", lambda: (Arrays.asList("b", "a"), sorted(ArrayList([3, 1])), Collections.max(ArrayList([3, 1]))))
+        check("serialize", self.serialize)
+        check("threads", self.threads)
+        check("async", lambda: asyncio.run(self.co()))
+        check("queue", self.queues)
+        check("intent", lambda: Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/x")).getData().toString())
+        check("handler", lambda: Handler(Looper.getMainLooper()).postDelayed(lambda: log("handler fired"), 50))
+        check("private", lambda: get_private_field(mc, "users") is not None)
+        check("static", lambda: get_static_private_field(find_class("org.telegram.messenger.UserConfig"), "selectedAccount"))
+        check("latch", self.latch)
+        check("send", self.sends)
+        check("msgobj", self.msgobj)
+        check("nc", self.nc)
+        check("prefs", self.prefs)
+        check("req stories", lambda: send_request(TL_stories.TL_stories_getPeerStories(), lambda r, e: log("stories " + str(e.text if e else r))))
+        check("raw", self.raw)
+        check("dialogobj", lambda: (DialogObject.isUserDialog(5), DialogObject.isChatDialog(-5), DialogObject.isEncryptedDialog(4), DialogObject.getPeerDialogId(TLRPC.TL_peerChannel())))
+
+    def raw(self):
+        cm = get_connections_manager()
+        r = TLRPC.TL_contacts_resolveUsername()
+        r.username = "durov"
+        token = cm.sendRequest(r, dynamic_proxy(find_class("org.telegram.tgnet.RequestDelegate"))() if False else Delegate(), ConnectionsManager.RequestFlagFailOnServerErrors)
+        return token
+
+    def prefs(self):
+        p = ApplicationLoader.applicationContext.getSharedPreferences("x", Context.MODE_PRIVATE)
+        p.edit().putInt("a", 5).putString("b", "q").apply()
+        return (p.getInt("a", 0), p.getString("b", ""), p.contains("c"), MessagesController.getGlobalMainSettings().getInt("fons_size", 16))
+
+    def nc(self):
+        self.obs = Obs()
+        get_notification_center().addObserver(self.obs, NotificationCenter.didReceiveNewMessages)
+        return NotificationCenter.didReceiveNewMessages
+
+    def msgobj(self):
+        m = TLRPC.TL_message()
+        m.id = 5
+        m.message = "hi there"
+        m.peer_id = TLRPC.TL_peerUser()
+        m.peer_id.user_id = 555
+        m.out = True
+        m.date = 1700000000
+        o = MessageObject(0, m, False, False)
+        return (o.getId(), o.messageText, o.isOut(), o.getDialogId(), o.isPhoto(), o.type, o.messageOwner.message, o.isFromUser())
+
+    def sends(self):
+        send_text(555, "hello")
+        send_message({"peer": 555, "message": "x", "silent": True})
+        write_file("/tmp/a.txt", "abc")
+        send_document(555, "/tmp/a.txt", caption="cap")
+        send_photo(-1000000000099 if False else -99, "/tmp/a.png", caption="**b**", parse_mode="markdown")
+        SendMessagesHelper.getInstance(0).sendMessage(SendMessagesHelper.SendMessageParams.of("direct", 555, None, None, None, True, None, None, None, True, 0, None, False))
+
+    def latch(self):
+        from java.util.concurrent import CountDownLatch, TimeUnit
+        latch = CountDownLatch(1)
+        out = []
+        req = TLRPC.TL_users_getUsers()
+        req.id.add(TLRPC.TL_inputUserSelf())
+        def done(r, e):
+            out.append(r.objects[0].first_name if r else e.text)
+            latch.countDown()
+        send_request(req, done)
+        ok = latch.await_(5, TimeUnit.SECONDS)
+        return ok, out
+
+    def queues(self):
+        q = queue.Queue()
+        threading.Thread(target=lambda: (time.sleep(0.2), q.put(7))).start()
+        return q.get(timeout=2)
+
+    async def co(self):
+        await asyncio.sleep(0.01)
+        return 42
+
+    def threads(self):
+        out = []
+        ts = [threading.Thread(target=lambda i=i: out.append(i), daemon=True) for i in range(3)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        return out
+
+    def serialize(self):
+        u = TLRPC.TL_inputPeerUser()
+        u.user_id = 5
+        u.access_hash = 6
+        d = SerializedData(u.getObjectSize())
+        u.serializeToStream(d)
+        raw = d.toByteArray()
+        s = SerializedData(raw)
+        back = TLRPC.InputPeer.TLdeserialize(s, s.readInt32(False), False)
+        return (len(raw), back.user_id, back.access_hash, type(back).__name__)
+
+    def files(self):
+        d = get_cache_dir()
+        p = os.path.join(d, "sub")
+        ensure_dir_exists(p)
+        write_file(p + "/f.txt", "привет")
+        with open(p + "/g.json", "w", encoding="utf-8") as f:
+            json.dump({"a": 1}, f)
+        return (d, read_file(p + "/f.txt"), json.load(open(p + "/g.json")), sorted(os.listdir(p)), os.path.exists(p + "/zz"), os.path.getsize(p + "/f.txt"))
+
+    def jio(self):
+        f = File(ApplicationLoader.getFilesDirFixed(), "t.bin")
+        o = FileOutputStream(f)
+        o.write(bytes([1, 2, 3]))
+        o.close()
+        return (f.exists(), f.length(), f.getName(), f.getAbsolutePath(), File(f.getParent()).isDirectory())
+
+class Delegate(dynamic_proxy(find_class("org.telegram.tgnet.RequestDelegate"))):
+    def run(self, response, error):
+        log("delegate " + str(error.text if error else response))
+
+class Obs(dynamic_proxy(NotificationCenter.NotificationCenterDelegate)):
+    def didReceivedNotification(self, id, account, args):
+        log("notif " + str(id) + " " + str(args[0]) + " " + str(args[1].get(0).messageText))

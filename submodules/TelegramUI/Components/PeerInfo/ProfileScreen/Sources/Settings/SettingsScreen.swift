@@ -18,6 +18,7 @@ import QrCode
 import NavigationExpansionTransition
 import UndoUI
 import SettingsUI
+import ScreenCaptureDetection
 import MediaEditor
 import MediaEditorScreen
 import LegacyComponents
@@ -91,6 +92,9 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
     private var accountsAndPeersValue: ((AccountContext, EnginePeer)?, [(AccountContext, EnginePeer, Int32)])?
     /// The data last delivered (today's node's `data`): the destinations read its global settings.
     private(set) var currentData: PeerInfoScreenData?
+    private var currentPresentationData: PresentationData?
+    private var ownPhoneCoverDisposable: Disposable?
+    private(set) var isOwnPhoneCovered = false
     /// Today's destinations' state (`PeerInfoScreenNode`): the Privacy screen's write-backs, the support chat, the tips
     /// channel, the FAQ's cached page, the wallet's availability refresh.
     let blockedPeers = Promise<BlockedPeersContext?>(nil)
@@ -142,7 +146,7 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
 
         super.init(
             context: context,
-            component: SettingsScreenComponent(context: context, data: nil, presentationData: presentationData),
+            component: SettingsScreenComponent(context: context, data: nil, presentationData: presentationData, isOwnPhoneCovered: false),
             navigationBarAppearance: .transparent,
             updatedPresentationData: nil
         )
@@ -215,6 +219,13 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         self.headerTapHandler = ProfileHeaderTapHandler(environment: actionEnvironment)
         self.orbitIntro.land()
 
+        self.ownPhoneCoverDisposable = ownPhoneIsCovered().startStrict(next: { [weak self] isCovered in
+            guard let self, self.isOwnPhoneCovered != isCovered else {
+                return
+            }
+            self.isOwnPhoneCovered = isCovered
+            self.updatePageComponent(transition: .immediate)
+        })
         self.startData()
 
         #if DEBUG
@@ -432,6 +443,7 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
 
     deinit {
         self.dataDisposable?.dispose()
+        self.ownPhoneCoverDisposable?.dispose()
         self.tabBarItemDisposable?.dispose()
         self.accountsAndPeersDisposable?.dispose()
         self.supportPeerDisposable.dispose()
@@ -503,13 +515,21 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
                 self.appliedBackTitleStrings = presentationData.strings
                 self.navigationItem.backBarButtonItem = UIBarButtonItem(title: presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
             }
-            self.updateComponent(component: AnyComponent(SettingsScreenComponent(context: context, data: data, presentationData: presentationData)), transition: transition)
+            self.currentPresentationData = presentationData
+            self.updatePageComponent(transition: transition)
             // Today's `ready`: on the first data, so a tab switch waits for the filled page.
             if !self.didSetReady {
                 self.didSetReady = true
                 self.readyValue.set(.single(true))
             }
         })
+    }
+
+    private func updatePageComponent(transition: ComponentTransition) {
+        guard let presentationData = self.currentPresentationData else {
+            return
+        }
+        self.updateComponent(component: AnyComponent(SettingsScreenComponent(context: self.context, data: self.currentData, presentationData: presentationData, isOwnPhoneCovered: self.isOwnPhoneCovered)), transition: transition)
     }
 
     /// The account's gifts on orbits, from the data's gifts context (as the profile's).

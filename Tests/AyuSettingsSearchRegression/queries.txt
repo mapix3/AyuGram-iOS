@@ -1,0 +1,166 @@
+ru|скрыть онлайн|toggle.online
+ru|как скрыть онлайн|toggle.online
+ru|скрывать онлайн|toggle.online
+ru|призрак онлайн|toggle.online
+ru|онлайн|toggle.online
+ru|анлайн|toggle.online
+ru|jykfqy|toggle.online
+ru|отключить рекламу|toggle.disableAds
+ru|убрать рекламу|toggle.disableAds
+ru|без рекламы|toggle.disableAds
+ru|реклама|toggle.disableAds
+ru|рекалма|toggle.disableAds
+ru|htrkfvf|toggle.disableAds
+ru|reklama|toggle.disableAds
+ru|включить режим призрака|toggle.ghost
+ru|как включить режим призрака|toggle.ghost
+ru|призрак режим|toggle.ghost
+ru|гост|toggle.ghost
+ru|невидимка|toggle.ghost
+ru|инкогнито|toggle.ghost
+ru|галочки|toggle.read
+ru|печатает|toggle.typing
+ru|сторис|toggle.stories
+ru|антиудаление|toggle.history
+ru|удаленные сообщения|link.history
+ru|удалённые сообщения|link.history
+ru|посмотреть удаленные сообщения|link.history
+ru|скриншотов|toggle.screenshots
+ru|запрет копирования|toggle.ignoreProtection
+ru|нсфв|toggle.nsfwFilter
+ru|18+|toggle.sensitiveContent
+ru|exif|toggle.stripMediaMetadata
+ru|вибрация|toggle.disableHaptics
+ru|клиент вибрация|toggle.disableHaptics
+ru|вебрация|toggle.disableHaptics
+ru|жидкое стекло|toggle.disableLiquidGlass
+ru|ликвид гласс|toggle.disableLiquidGlass
+ru|60гц|toggle.cap60
+ru|60 fps|toggle.cap60
+ru|фпс|toggle.cap60
+ru|телефон греется|toggle.thermalAdaptive
+ru|батарея|link.page.Ayu.Power.Section
+ru|сервер|toggle.server
+ru|отключить сервер|toggle.server
+ru|+1|toggle.repeatMessage
+ru|чатгпт|link.assistant
+ru|ии|link.assistant
+ru|ключ gemini|link.aiKey
+ru|свой ключ|link.aiKey
+ru|джемини|link.aiProvider
+ru|ватсап|link.importChat
+ru|перенести настройки|link.exportSettings
+ru|бэкап настроек|link.exportSettings
+ru|плагины|link.plugins
+ru|спотифай|link.spotify
+ru|фейк гео|link.fakeLocation
+ru|пип|link.floatingWindow
+ru|скрытые чаты|link.hiddenChats
+ru|скрытый чат|link.hiddenChats
+ru|изменить голос|link.voiceEffects
+ru|обновить|link.checkUpdates
+ru|эффекты|link.effects
+ru|ефекты|link.effects
+ru|профиль по id|link.openById
+ru|шрифт|row.appearance.Ayu.Font
+ru|своя иконка|row.customIcon.Ayu.CustomIcon.Title
+ru|сменить иконку|row.customIcon.Ayu.CustomIcon.Title
+ru|новогодний режим|row.appearance.Ayu.NewYearMode
+ru|новогодние иконки|row.panels.Ayu.Panels.NewYear
+uk|новорічні іконки|row.panels.Ayu.Panels.NewYear
+en|santa hat|row.panels.Ayu.Panels.NewYear
+ru|темная тема|row.appearance.Ayu.OLED
+ru|анти-капс|row.sendingSettings.Ayu.Sending.AntiCaps
+ru|запикивать мат|row.voiceEffects.Ayu.VoiceFx.Bleep
+ru|скрыть истории|row.swiftgram.Settings.Stories.Hide
+ru|скрыть реакции|row.swiftgram.Settings.HideReactions
+ru|скрыть номер|row.swiftgram.Settings.HidePhoneInSettingsUI
+ru|компактный список чатов|row.swiftgram.Settings.CompactChatList
+ru|дата регистрации|row.swiftgram.Settings.ShowRegDate
+ru|секунды в сообщениях|row.swiftgram.Settings.secondsInMessages
+ru|как|filler
+ru|прокси|empty
+ru|удалить аккаунт|empty
+ru|отмена|empty
+ru|погода|empty
+ru|йцукен|empty
+ru|щщщщщ|empty
+uk|привид|link.page.Ayu.Page.Privacy
+uk|режим привида|toggle.ghost
+uk|вимкнути рекламу|toggle.disableAds
+uk|сховати онлайн|toggle.online
+uk|приховати онлайн|toggle.online
+uk|видалених|link.history
+uk|скріншоти|toggle.screenshots
+uk|вібрація|toggle.disableHaptics
+uk|ds,hfwsz|toggle.disableHaptics
+uk|рідке скло|toggle.disableLiquidGlass
+uk|приховані чати|link.hiddenChats
+uk|панелі|link.panels
+uk|енергозбереження|link.page.Ayu.Power.Section
+uk|експорт|link.exportSettings
+uk|не турбувати|link.notificationRules
+uk|зміна голосу|link.voiceEffects
+uk|штучний інтелект|link.assistant
+uk|іконка|row.customIcon.Ayu.CustomIcon.Title
+uk|прокси|empty
+uk|погода|empty
+en|disable ads|toggle.disableAds
+en|turn off ads|toggle.disableAds
+en|no ads|toggle.disableAds
+en|how to hide online status|toggle.online
+en|don't show online|toggle.online
+en|last seen|toggle.online
+en|ghost mode|toggle.ghost
+en|hide typing|toggle.typing
+en|view deleted messages|link.history
+en|unsend|toggle.history
+en|screenshot|toggle.screenshots
+en|turn off vibration|toggle.disableHaptics
+en|liquid glass|toggle.disableLiquidGlass
+en|battery|link.page.Ayu.Power.Section
+en|picture in picture|link.floatingWindow
+en|fake location|link.fakeLocation
+en|export settings|link.exportSettings
+en|voice changer|link.voiceEffects
+en|theme|link.appearance
+en|dark mode|row.appearance.Ayu.OLED
+en|custom icon|row.customIcon.Ayu.CustomIcon.Title
+en|compact chat list|row.swiftgram.Settings.CompactChatList
+en|plugin marketplace|row.plugins.Ayu.Market.Title
+en|weather|empty
+en|proxy|empty
+en|delete account|empty
+tg-en|change language|language
+tg-en|disable notifications|notifications
+tg-en|hide phone number|privacy/phone-number
+tg-en|clear the cache|data/storage/clear-cache
+tg-en|privacy last seen|privacy/last-seen
+tg-en|dark mode|appearance/auto-night-mode
+tg-en|appearance|appearance
+tg-en|proxy|data/proxy
+tg-en|прокси|data/proxy
+tg-en|ayugram|ayugram.root
+tg-en|аюграм|ayugram.root
+tg-en|font|ayugram.row.appearance.Ayu.Font
+tg-en|ghost mode|ayugram.toggle.ghost
+tg-en|weather|empty
+ru|при|link.page.Ayu.Page.Privacy
+ru|стиль сообщений|block.messageStyle
+ru|пузыри|block.messageStyle
+ru|без пузырей|block.messageStyle
+ru|убрать пузыри|block.messageStyle
+ru|как убрать пузыри|block.messageStyle
+ru|пузырей|block.messageStyle
+ru|gepshb|block.messageStyle
+ru|ios beta|block.messageStyle
+uk|бульбашки|block.messageStyle
+uk|без бульбашок|block.messageStyle
+uk|стиль повідомлень|block.messageStyle
+en|message style|block.messageStyle
+en|bubbles|block.messageStyle
+en|no bubbles|block.messageStyle
+en|plain|block.messageStyle
+en|ios beta|block.messageStyle
+tg-en|message style|ayugram.block.messageStyle
+tg-en|без пузырей|ayugram.block.messageStyle

@@ -117,6 +117,28 @@ final class PresentationThemeSettingsStorageTests: XCTestCase {
         XCTAssertNotEqual(storedBytes(settings), masterTypicalBytes)
     }
 
+    func testTheMessageStyleAndTheShadeSurviveARoundTrip() {
+        for style in PresentationChatMessageStyle.allCases {
+            for shade in [0, 65, 100] as [Int32] {
+                var settings = typicalSettings
+                settings.chatBubbleSettings.messageStyle = style
+                settings.chatBubbleSettings.plainShade = shade
+                let decoded = EnginePreferencesEntry(settings)!.get(PresentationThemeSettings.self)!
+                XCTAssertEqual(decoded.chatBubbleSettings.messageStyle, style)
+                XCTAssertEqual(decoded.chatBubbleSettings.plainShade, shade)
+                XCTAssertEqual(decoded.chatBubbleSettings.bubbleMode, style != .plain)
+                XCTAssertTrue(decoded == settings)
+                XCTAssertEqual(storedBytes(settings) == masterTypicalBytes, style == .automatic && shade == 65)
+            }
+        }
+    }
+
+    func testMastersBytesDecodeWithTheAutomaticStyle() {
+        let decoded = EnginePreferencesEntry(data: Data(base64Encoded: masterTypicalBytes)!).get(PresentationThemeSettings.self)!
+        XCTAssertEqual(decoded.chatBubbleSettings.messageStyle, .automatic)
+        XCTAssertEqual(decoded.chatBubbleSettings.plainShade, 65)
+    }
+
     func testMastersBytesDecodeWithoutNewYork() {
         let decoded = EnginePreferencesEntry(data: Data(base64Encoded: masterTypicalBytes)!).get(PresentationThemeSettings.self)!
         XCTAssertFalse(decoded.chatBubbleSettings.serifMessageFont)

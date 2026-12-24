@@ -22,6 +22,7 @@ import PeerInfoVisualMediaPaneNode
 import SGSimpleSettings
 import AyuGramProfileExtras
 import GiftViewScreen
+import ScreenCaptureDetection
 
 /// The v2 profile (spec §4): a ComponentFlow screen fed by today's `peerInfoScreenData`. It owns the actions' plumbing
 /// (spec §4.2.3): the environment the handlers act through, the router, and the one menu presenter.
@@ -118,6 +119,8 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     /// What the rows' menus read besides the screen data: the account's number (the anonymous-number tip is not shown
     /// to a US account) and the translation settings (the bio's Translate item).
     private var accountIsFromUS = false
+    private var ownPhoneCoverDisposable: Disposable?
+    private var isOwnPhoneCovered = false
     private var translationSettings: TranslationSettings = .defaultSettings
     /// The data's `forceIsContact`, which is set on the same data object: the page compares it as a value.
     private var isContactForced = false
@@ -295,7 +298,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
 
         super.init(
             context: context,
-            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState, markFiles: initialData.markFiles),
+            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState, markFiles: initialData.markFiles, isOwnPhoneCovered: false),
             navigationBarAppearance: .transparent,
             updatedPresentationData: (initial: initialPresentationData, signal: sharedPresentationData.get())
         )
@@ -528,6 +531,18 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
                 self.updatePageComponent()
             }
         })
+
+        if peerId == context.account.peerId {
+            self.ownPhoneCoverDisposable = ownPhoneIsCovered().startStrict(next: { [weak self] isCovered in
+                guard let self, self.isOwnPhoneCovered != isCovered else {
+                    return
+                }
+                self.isOwnPhoneCovered = isCovered
+                if self.currentData != nil {
+                    self.updatePageComponent()
+                }
+            })
+        }
     }
 
     /// Opened from a reaction: the reaction rows replace block, report and the key; Delete Reaction shows when the account
@@ -558,7 +573,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.pageView?.setHeaderButtonHighlighted(kind)
     }
 
-    private var pageView: ProfileScreenComponent.View? {
+    var pageView: ProfileScreenComponent.View? {
         guard self.isNodeLoaded else {
             return nil
         }
@@ -914,7 +929,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     }
 
     private func updatePageComponent(transition: ComponentTransition = .immediate) {
-        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState)), transition: transition)
+        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState, isOwnPhoneCovered: self.isOwnPhoneCovered)), transition: transition)
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -928,6 +943,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.personalChannelsDisposable?.dispose()
         self.dataDisposable?.dispose()
         self.settingsDisposable?.dispose()
+        self.ownPhoneCoverDisposable?.dispose()
         self.reactionDisposable?.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.refreshMessageTagStatsDisposable?.dispose()

@@ -20,6 +20,13 @@ import ChatMessageStickerItemNode
 import ChatMessageAnimatedStickerItemNode
 import ChatMessageBubbleItemNode
 
+private func chatLocationIsChannelPostThread(_ chatLocation: ChatLocation) -> Bool {
+    if case let .replyThread(replyThreadMessage) = chatLocation {
+        return replyThreadMessage.isChannelPost
+    }
+    return false
+}
+
 public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible {
     public let presentationData: ChatPresentationData
     public let context: AccountContext
@@ -48,7 +55,9 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
             topicHeaderId: self.topicHeader?.id,
             merge: ChatMessageMergeFingerprint(message: self.message,
                                                accountPeerId: self.context.account.peerId,
-                                               bubbleless: !self.presentationData.chatBubbleCorners.bubbleMode),
+                                               bubbleless: !self.presentationData.chatBubbleCorners.bubbleMode,
+                                               isChannelPostThread: chatLocationIsChannelPostThread(self.chatLocation),
+                                               showsLargeEmoji: self.showsLargeEmoji),
             isSelected: self.presentationData.chatBubbleCorners.bubbleMode ? nil : chatMessageBubblelessNeighborSelection(bubbleMode: false, selected: self.selectedStates, drawsBand: self.drawsBubblelessSelectionBand)
         ))
     }
@@ -291,7 +300,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                         }
                     }
                     
-                    avatarHeader = ChatMessageAvatarHeader(timestamp: content.index.timestamp, peerId: effectiveAuthor.id, peer: EnginePeer(effectiveAuthor), messageReference: MessageReference(message), message: EngineMessage(message), presentationData: presentationData, context: context, controllerInteraction: controllerInteraction, storyStats: storyStats)
+                    avatarHeader = ChatMessageAvatarHeader(timestamp: content.index.timestamp, peerId: effectiveAuthor.id, peer: EnginePeer(effectiveAuthor), messageReference: MessageReference(message), message: EngineMessage(message), presentationData: presentationData, context: context, controllerInteraction: controllerInteraction, storyStats: storyStats, startsRun: bubbleStyle.isBubbleless && chatMessageBubblelessRepliesOutsideThread(message, isChannelPostThread: chatLocationIsChannelPostThread(chatLocation)))
                 }
             }
         }
@@ -435,7 +444,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                 }
             }
             
-            let (layout, apply) = nodeLayout(self, params, top, bottom, disableDate ? ChatMessageHeaderSpec(hasDate: false, hasTopic: false, hasBubbleAbove: dateAtBottom.hasBubbleAbove, hasBubbleBelow: dateAtBottom.hasBubbleBelow) : dateAtBottom)
+            let (layout, apply) = nodeLayout(self, params, top, bottom, disableDate ? ChatMessageHeaderSpec(hasDate: false, hasTopic: false, hasBubbleAbove: dateAtBottom.hasBubbleAbove, hasBubbleBelow: dateAtBottom.hasBubbleBelow, hasShadeAbove: dateAtBottom.hasShadeAbove, hasShadeBelow: dateAtBottom.hasShadeBelow) : dateAtBottom)
             
             node.contentSize = layout.contentSize
             node.insets = layout.insets
@@ -473,20 +482,24 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
         let bubbleless = !self.presentationData.chatBubbleCorners.bubbleMode
         let selfFingerprint = ChatMessageMergeFingerprint(message: self.message,
                                                           accountPeerId: self.context.account.peerId,
-                                                          bubbleless: bubbleless)
+                                                          bubbleless: bubbleless,
+                                                          isChannelPostThread: chatLocationIsChannelPostThread(self.chatLocation),
+                                                          showsLargeEmoji: self.showsLargeEmoji)
         let isWelcomeMessage = Namespaces.Message.allWelcomeMessages.contains(self.message.id.namespace)
 
         var mergedTop: ChatMessageMerge = .none
         var mergedBottom: ChatMessageMerge = .none
         var dateAtBottom = ChatMessageHeaderSpec(hasDate: false, hasTopic: false)
 
-        if case let .message(topDateHeaderId, _, topMerge, _) = top {
+        if case let .message(topDateHeaderId, topTopicHeaderId, topMerge, _) = top {
             if topDateHeaderId != self.dateHeader.id && !isWelcomeMessage {
                 mergedBottom = .none
             } else if bubbleless {
                 // Bubble mode off: runs merge by author and time, whatever their media (`chatMessageBubblelessMerge`).
                 mergedBottom = chatMessageBubblelessMerge(upper: selfFingerprint, lower: topMerge)
                 dateAtBottom.hasBubbleBelow = topMerge.keepsBubbleWithoutBubbleMode
+                let hasTopicHeaderBelow = topTopicHeaderId != nil && topTopicHeaderId != self.topicHeader?.id
+                dateAtBottom.hasShadeBelow = !hasTopicHeaderBelow && mergedBottom.merged && selfFingerprint.bubblelessDrawsShade && topMerge.bubblelessDrawsShade
             } else {
                 mergedBottom = chatMessageMerge(upper: selfFingerprint, lower: topMerge)
             }
@@ -507,6 +520,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                 if bubbleless {
                     mergedTop = chatMessageBubblelessMerge(upper: bottomMerge, lower: selfFingerprint)
                     dateAtBottom.hasBubbleAbove = bottomMerge.keepsBubbleWithoutBubbleMode
+                    dateAtBottom.hasShadeAbove = mergedTop.merged && selfFingerprint.bubblelessDrawsShade && bottomMerge.bubblelessDrawsShade
                 } else {
                     mergedTop = chatMessageMerge(upper: bottomMerge, lower: selfFingerprint)
                 }
@@ -535,6 +549,18 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
         return (mergedTop, mergedBottom, dateAtBottom)
     }
     
+    private var showsLargeEmoji: Bool {
+        guard self.presentationData.largeEmoji, self.message.media.isEmpty, !self.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }), case let .message(_, _, _, attributes, _) = self.content else {
+            return false
+        }
+        switch attributes.contentTypeHint {
+        case .largeEmoji, .animatedEmoji:
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Whether this item draws a selection band without bubbles, as the item nodes decide.
     private var drawsBubblelessSelectionBand: Bool {
         var isRoundVideo = false
@@ -589,7 +615,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
                         }
                     }
                     
-                    let (layout, apply) = nodeLayout(self, params, top, bottom, disableDate ? ChatMessageHeaderSpec(hasDate: false, hasTopic: false, hasBubbleAbove: dateAtBottom.hasBubbleAbove, hasBubbleBelow: dateAtBottom.hasBubbleBelow) : dateAtBottom)
+                    let (layout, apply) = nodeLayout(self, params, top, bottom, disableDate ? ChatMessageHeaderSpec(hasDate: false, hasTopic: false, hasBubbleAbove: dateAtBottom.hasBubbleAbove, hasBubbleBelow: dateAtBottom.hasBubbleBelow, hasShadeAbove: dateAtBottom.hasShadeAbove, hasShadeBelow: dateAtBottom.hasShadeBelow) : dateAtBottom)
                     Queue.mainQueue().async {
                         completion(layout, { info in
                             apply(animation, info, false)

@@ -14,6 +14,27 @@ import AlertWebpagePreviewComponent
 import UrlHandling
 import SGSimpleSettings
 
+private func ayuGramPluginLink(_ url: String, otherwise: Signal<ResolveUrlResult, NoError>) -> Signal<ResolveUrlResult, NoError> {
+    guard let openLink = AyuGramPluginHooks.openLink else {
+        return otherwise
+    }
+    return Signal<Bool, NoError> { subscriber in
+        let isAsked = openLink(url, false, { isConsumed in
+            subscriber.putNext(isConsumed)
+            subscriber.putCompletion()
+        })
+        if !isAsked {
+            subscriber.putNext(false)
+            subscriber.putCompletion()
+        }
+        return EmptyDisposable
+    }
+    |> runOn(Queue.mainQueue())
+    |> mapToSignal { isConsumed -> Signal<ResolveUrlResult, NoError> in
+        return isConsumed ? .complete() : otherwise
+    }
+}
+
 public func openUserGeneratedUrl(
     context: AccountContext,
     peerId: EnginePeer.Id?,
@@ -73,7 +94,7 @@ public func openUserGeneratedUrl(
         }
 
         var resolveSignal: Signal<ResolveUrlResult, NoError>
-        resolveSignal = context.sharedContext.resolveUrlWithProgress(context: context, peerId: peerId, url: url, skipUrlAuth: skipUrlAuth)
+        resolveSignal = ayuGramPluginLink(url, otherwise: context.sharedContext.resolveUrlWithProgress(context: context, peerId: peerId, url: url, skipUrlAuth: skipUrlAuth))
         #if DEBUG
         //resolveSignal = .single(.progress) |> then(resolveSignal |> delay(2.0, queue: .mainQueue()))
         #endif

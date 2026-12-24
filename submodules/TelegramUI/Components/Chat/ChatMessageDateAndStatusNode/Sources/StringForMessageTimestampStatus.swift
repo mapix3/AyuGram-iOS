@@ -125,7 +125,8 @@ public func stringForMessageTimestampStatus(
     strings: PresentationStrings,
     format: MessageTimestampStatusFormat = .regular,
     associatedData: ChatMessageItemAssociatedData,
-    ignoreAuthor: Bool = false
+    ignoreAuthor: Bool = false,
+    marksDeleted: Bool = true
 ) -> String {
     if let adAttribute = message.adAttribute {
         switch adAttribute.messageType {
@@ -258,6 +259,6 @@ public func stringForMessageTimestampStatus(
         }
     }
     
-    if message._asMessage().ayuHistory?.deletedAt != nil { dateText = "🗑︎ " + dateText }
+    if marksDeleted, message._asMessage().ayuHistory?.deletedAt != nil { dateText = "🗑︎ " + dateText }
     return dateText
 }

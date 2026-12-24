@@ -106,6 +106,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     private let isPremiumDisabled: Bool
 
     private var hidePhoneInSettings: Bool
+    var isOwnPhoneCovered = false
     private weak var controller: PeerInfoScreenImpl?
     private var presentationData: PresentationData?
     private var state: PeerInfoState?
@@ -1651,7 +1652,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
             // MARK: Swiftgram
             if title.isEmpty {
-                if case let .user(user) = peer, let phone = user.phone, !self.hidePhoneInSettings {
+                if case let .user(user) = peer, let phone = user.phone, !self.hidePhoneInSettings, !(self.isOwnPhoneCovered && user.id == self.context.account.peerId) {
                     title = formatPhoneNumber(context: self.context, number: phone)
                 } else if let addressName = peer.addressName {
                     title = "@\(addressName)"
@@ -1667,7 +1668,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             if self.isSettings, case let .user(user) = peer {
                 // MARK: Swiftgram
                 var formattedPhone = formatPhoneNumber(context: self.context, number: user.phone ?? "")
-                if !formattedPhone.isEmpty && self.hidePhoneInSettings {
+                if !formattedPhone.isEmpty && (self.hidePhoneInSettings || self.isOwnPhoneCovered) {
                     formattedPhone = ""
                 }
 

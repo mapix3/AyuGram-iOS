@@ -758,6 +758,7 @@ public struct AyuGramProfileVerification: Equatable {
 }
 
 public enum AyuGramProfileError: Error, Equatable {
+    case serverOff
     case network
     case unavailable
     case locked
@@ -1009,7 +1010,7 @@ public final class AyuGramProfileRelay {
         guard mediaFileName(url: url) != nil, let components = URLComponents(string: url) else {
             return nil
         }
-        return AyuGramSecurity.relayURL + components.path
+        return AyuGramServer.address + components.path
     }
 
     public var activeAccount: Int64? {
@@ -1077,6 +1078,9 @@ public final class AyuGramProfileRelay {
     }
 
     public func request(rawIds: [Int64], force: Bool = false) {
+        guard AyuGramServer.isEnabled else {
+            return
+        }
         let now = Date().timeIntervalSince1970
         var scheduled = false
         self.lock.lock()
@@ -1146,7 +1150,7 @@ public final class AyuGramProfileRelay {
 
     private func fetch(_ ids: [Int64]) {
         let key = ids.map { String($0) }.joined(separator: ",")
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/profile?ids=" + key) else {
+        guard let url = AyuGramServer.url("/profile?ids=" + key) else {
             self.finish(ids: ids, entries: nil, retry: true)
             return
         }
@@ -1432,7 +1436,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func download(background: AyuGramProfileBackground, name: String, rawId: Int64) {
-        guard let canonicalURL = AyuGramProfileRelay.canonicalMediaURL(background.url), let remote = URL(string: canonicalURL) else {
+        guard AyuGramServer.isEnabled, let canonicalURL = AyuGramProfileRelay.canonicalMediaURL(background.url), let remote = URL(string: canonicalURL) else {
             return
         }
         let now = Date().timeIntervalSince1970
@@ -1636,7 +1640,7 @@ public final class AyuGramProfileRelay {
     }
 
     private func authorizedRequest(path: String, method: String, accountId: Int64) -> URLRequest? {
-        guard accountId > 0, let url = URL(string: AyuGramSecurity.relayURL + path) else {
+        guard accountId > 0, let url = AyuGramServer.url(path) else {
             return nil
         }
         if let active = self.activeAccount, active != accountId {
@@ -1650,11 +1654,15 @@ public final class AyuGramProfileRelay {
         return request
     }
 
+    private static func refusal(_ error: AyuGramProfileError) -> AyuGramProfileError {
+        return AyuGramServer.isEnabled ? error : .serverOff
+    }
+
     private static func error(status: Int, object: [String: Any]) -> AyuGramProfileError {
         let code = (object["error"] as? String) ?? ""
         switch status {
         case 0:
-            return .network
+            return AyuGramProfileRelay.refusal(.network)
         case 503:
             return .unavailable
         case 429:
@@ -1732,7 +1740,7 @@ public final class AyuGramProfileRelay {
 
     public func loadOwn(accountId: Int64, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
         guard let request = self.authorizedRequest(path: "/profile/me", method: "GET", accountId: accountId) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         self.perform(request, accountId: accountId, completion: completion)
@@ -1740,7 +1748,7 @@ public final class AyuGramProfileRelay {
 
     public func verificationStatus(accountId: Int64, completion: @escaping (Result<Bool, AyuGramProfileError>) -> Void) {
         guard let request = self.authorizedRequest(path: "/profile/verify/status", method: "GET", accountId: accountId) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         self.session.dataTask(with: request, completionHandler: { data, response, _ in
@@ -1760,7 +1768,7 @@ public final class AyuGramProfileRelay {
 
     public func startVerification(accountId: Int64, completion: @escaping (Result<AyuGramProfileVerification, AyuGramProfileError>) -> Void) {
         guard var request = self.authorizedRequest(path: "/profile/verify/start", method: "POST", accountId: accountId) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1789,7 +1797,7 @@ public final class AyuGramProfileRelay {
     public func updateOwn(accountId: Int64, patch: AyuGramProfilePatch, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
         let body = patch.jsonObject
         guard !body.isEmpty, var request = self.authorizedRequest(path: "/profile", method: "PUT", accountId: accountId), let data = try? JSONSerialization.data(withJSONObject: body) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -1864,8 +1872,8 @@ public final class AyuGramProfileRelay {
     }
 
     public func holders(slug: String, completion: @escaping (Result<[AyuGramProfileHolder], AyuGramProfileError>) -> Void) {
-        guard AyuGramProfileNft.isValidSlug(slug), let encoded = slug.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = URL(string: AyuGramSecurity.relayURL + "/profile/holders?slug=" + encoded) else {
-            completion(.failure(.invalid))
+        guard AyuGramProfileNft.isValidSlug(slug), let encoded = slug.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = AyuGramServer.url("/profile/holders?slug=" + encoded) else {
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         let key = slug.lowercased()
@@ -1936,8 +1944,8 @@ public final class AyuGramProfileRelay {
     }
 
     public func numberHolder(number: String, completion: @escaping (Result<Int64?, AyuGramProfileError>) -> Void) {
-        guard let normalized = AyuGramProfileEntry.normalizeNumber(number), let encoded = normalized.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = URL(string: AyuGramSecurity.relayURL + "/profile/number?n=" + encoded) else {
-            completion(.success(nil))
+        guard let normalized = AyuGramProfileEntry.normalizeNumber(number), let encoded = normalized.addingPercentEncoding(withAllowedCharacters: .alphanumerics), let url = AyuGramServer.url("/profile/number?n=" + encoded) else {
+            completion(AyuGramServer.isEnabled ? .success(nil) : .failure(.serverOff))
             return
         }
         if let cached = self.cachedNumberHolder(number: normalized) {
@@ -1989,7 +1997,7 @@ public final class AyuGramProfileRelay {
 
     public func removeBackground(accountId: Int64, slot: AyuGramProfileMediaSlot = .main, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
         guard let request = self.authorizedRequest(path: slot.path, method: "DELETE", accountId: accountId) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         if slot == .list {
@@ -2002,7 +2010,7 @@ public final class AyuGramProfileRelay {
 
     public func removeAll(accountId: Int64, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
         guard let request = self.authorizedRequest(path: "/profile", method: "DELETE", accountId: accountId) else {
-            completion(.failure(.invalid))
+            completion(.failure(AyuGramProfileRelay.refusal(.invalid)))
             return
         }
         self.clearPreview(rawId: accountId)
@@ -2016,7 +2024,7 @@ public final class AyuGramProfileRelay {
     public func uploadBackground(accountId: Int64, slot: AyuGramProfileMediaSlot = .main, file: URL, mime: String, width: Int, height: Int, progress: @escaping (Double) -> Void, completion: @escaping (Result<AyuGramOwnProfile, AyuGramProfileError>) -> Void) {
         let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
         guard size > 0, var request = self.authorizedRequest(path: slot.path, method: "PUT", accountId: accountId) else {
-            completion(.failure(.badMedia))
+            completion(.failure(AyuGramProfileRelay.refusal(.badMedia)))
             return
         }
         request.timeoutInterval = 120.0
@@ -2053,7 +2061,7 @@ public final class AyuGramProfileRelay {
             }
         })
         let uploadSession = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-        uploadSession.uploadTask(with: request, fromFile: file).resume()
+        AyuGramServer.start(uploadSession.uploadTask(with: request, fromFile: file))
         uploadSession.finishTasksAndInvalidate()
     }
 }

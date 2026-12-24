@@ -1098,13 +1098,14 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 })
             })))
         }
-        if messages.count == 1 {
-            for item in AyuGramPluginManager.shared.menuItems(location: "message") {
-                actions.append(.action(ContextMenuActionItem(text: item.title, icon: { theme in
-                    generateTintedImage(image: UIImage(systemName: "puzzlepiece.extension"), color: theme.actionSheet.primaryTextColor)
+        if messages.count == 1 || messages.allSatisfy({ $0.groupingKey != nil && $0.groupingKey == message.groupingKey }) {
+            let payload: [String: Any] = ["peerId": String(message.id.peerId.toInt64()), "messageId": Int(message.id.id), "messageIds": messages.map { Int($0.id.id) }, "text": message.text, "isOutgoing": !message.flags.contains(.Incoming)]
+            for item in AyuGramPluginManager.shared.menuItems(location: "message", payload: payload) {
+                actions.append(.action(ContextMenuActionItem(text: item.title, textLayout: item.subtitle.map { ContextMenuActionItemTextLayout.secondLineWithValue($0) } ?? .twoLinesMax, icon: { theme in
+                    generateTintedImage(image: ayuGramPluginMenuImage(item), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, complete in
                     complete(.default)
-                    AyuGramPluginManager.shared.menuTapped(item, payload: ["peerId": String(message.id.peerId.toInt64()), "messageId": Int(message.id.id), "text": message.text, "isOutgoing": !message.flags.contains(.Incoming)])
+                    AyuGramPluginManager.shared.menuTapped(item, payload: payload)
                 })))
             }
         }

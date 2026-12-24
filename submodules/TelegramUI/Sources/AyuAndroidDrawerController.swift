@@ -11,6 +11,7 @@ import AccountUtils
 import AvatarNode
 import PhoneNumberFormat
 import ProfileScreen
+import ScreenCaptureDetection
 import SGSimpleSettings
 import SGProUI
 
@@ -185,6 +186,8 @@ public final class AyuAndroidDrawerOverlayView: UIView, UIGestureRecognizerDeleg
     private var accountsExpanded = false
     private var accountsDisposable: Disposable?
     private var presentationDataDisposable: Disposable?
+    private var ownPhoneCoverDisposable: Disposable?
+    private var isOwnPhoneCovered = false
     private var primaryPeer: EnginePeer?
     private var allAccounts: [(AccountContext, EnginePeer, Int32)] = []
     private var currentProgress: CGFloat = 0.0
@@ -254,6 +257,14 @@ public final class AyuAndroidDrawerOverlayView: UIView, UIGestureRecognizerDeleg
             self.presentationData = data
             self.applyTheme()
         })
+
+        self.ownPhoneCoverDisposable = ownPhoneIsCovered().startStrict(next: { [weak self] isCovered in
+            guard let self, self.isOwnPhoneCovered != isCovered else {
+                return
+            }
+            self.isOwnPhoneCovered = isCovered
+            self.updateHeaderContent()
+        })
     }
 
     required init?(coder: NSCoder) {
@@ -263,6 +274,7 @@ public final class AyuAndroidDrawerOverlayView: UIView, UIGestureRecognizerDeleg
     deinit {
         self.accountsDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
+        self.ownPhoneCoverDisposable?.dispose()
     }
 
     private func drawerWidth(for totalWidth: CGFloat) -> CGFloat {
@@ -330,7 +342,7 @@ public final class AyuAndroidDrawerOverlayView: UIView, UIGestureRecognizerDeleg
             return fake
         }
         if case let .user(user) = peer {
-            if !SGSimpleSettings.shared.hidePhoneInSettings, let phone = user.phone, !phone.isEmpty {
+            if !SGSimpleSettings.shared.hidePhoneInSettings, !self.isOwnPhoneCovered, let phone = user.phone, !phone.isEmpty {
                 return formatPhoneNumber(phone)
             }
             if let username = user.addressName, !username.isEmpty {

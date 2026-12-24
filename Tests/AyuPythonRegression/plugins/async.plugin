@@ -1,0 +1,124 @@
+__id__ = "async"
+__name__ = "Async"
+import asyncio, time, threading, inspect, traceback
+from base_plugin import BasePlugin
+from android_utils import log
+from client_utils import run_on_queue
+
+def check(name, fn):
+    try:
+        log(name + " = " + repr(fn())[:220])
+    except BaseException as e:
+        log("FAIL " + name + ": " + type(e).__name__ + " " + str(e) + "\n" + traceback.format_exc())
+
+async def work(n, d):
+    await asyncio.sleep(d)
+    return n * 2
+
+async def ticks(n):
+    for i in range(n):
+        await asyncio.sleep(0.01)
+        yield i
+
+class Session:
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+        return self
+    async def __aexit__(self, *a):
+        await asyncio.sleep(0)
+    async def get(self, x):
+        if x < 0:
+            raise ValueError("neg")
+        return x
+
+class T(BasePlugin):
+    def on_plugin_load(self):
+        check("run", lambda: asyncio.run(work(4, 0.1)))
+        check("gather", lambda: asyncio.run(self.gather()))
+        check("with", lambda: asyncio.run(self.withs()))
+        check("queue", lambda: asyncio.run(self.queue()))
+        check("timeout", lambda: asyncio.run(self.timeouts()))
+        check("cancel", lambda: asyncio.run(self.cancels()))
+        check("inspect", lambda: (inspect.iscoroutinefunction(work), inspect.iscoroutinefunction(check), asyncio.iscoroutinefunction(self.gather)))
+        check("comp", lambda: asyncio.run(self.comp()))
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.serve, daemon=True).start()
+        f = asyncio.run_coroutine_threadsafe(work(21, 0.05), self.loop)
+        check("threadsafe", lambda: f.result(timeout=3))
+        check("executor", lambda: asyncio.run(self.executor()))
+        asyncio.get_event_loop().create_task(self.background())
+
+    def serve(self):
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
+    async def background(self):
+        while True:
+            await asyncio.sleep(5)
+            log("tick")
+
+    async def executor(self):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: 5), await asyncio.to_thread(max, 1, 9)
+
+    async def comp(self):
+        a = [i async for i in ticks(3)]
+        b = [await work(i, 0) for i in range(3)]
+        c = {i: v for i, v in enumerate(await asyncio.gather(work(1, 0), work(2, 0)))}
+        return a, b, c
+
+    async def gather(self):
+        t = time.time()
+        r = await asyncio.gather(work(1, 0.3), work(2, 0.3), self.fail(), return_exceptions=True)
+        return r, round(time.time() - t, 1)
+
+    async def fail(self):
+        raise KeyError("x")
+
+    async def withs(self):
+        out = []
+        async with Session() as s, Session() as z:
+            out.append(await s.get(3) + await z.get(4))
+            try:
+                await s.get(-1)
+            except ValueError as e:
+                out.append(str(e))
+        async for i in ticks(2):
+            out.append(i)
+        return out
+
+    async def queue(self):
+        q = asyncio.Queue()
+        async def producer():
+            for i in range(3):
+                await q.put(i)
+                await asyncio.sleep(0.01)
+            await q.put(None)
+        asyncio.create_task(producer())
+        out = []
+        while (item := await q.get()) is not None:
+            out.append(item)
+        return out
+
+    async def timeouts(self):
+        try:
+            await asyncio.wait_for(work(1, 5), timeout=0.1)
+        except asyncio.TimeoutError:
+            return "timed out"
+
+    async def cancels(self):
+        state = []
+        async def job():
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                state.append("cancelled")
+                raise
+        t = asyncio.create_task(job())
+        await asyncio.sleep(0.01)
+        t.cancel()
+        try:
+            await t
+        except asyncio.CancelledError:
+            state.append("seen")
+        return state, t.cancelled()

@@ -493,205 +493,65 @@ public class WallpaperGalleryController: ViewController {
             if centralItemNode.cropNode.scrollNode.view.isDecelerating {
                 return
             }
-            strongSelf.toolbarDoneDismissed = true
-            let options = centralItemNode.options
-            if !strongSelf.entries.isEmpty {
-                let entry = strongSelf.entries[centralItemNode.index]
-                let apply = strongSelf.apply
-                if case .peer = strongSelf.mode {
-                    if case let .wallpaper(wallpaper, _) = entry, options.contains(.blur) {
-                        var resource: TelegramMediaResource?
-                        switch wallpaper {
-                            case let .file(file):
-                                resource = file.file.resource
-                            case let .image(representations, _):
-                                if let largestSize = largestImageRepresentation(representations) {
-                                    resource = largestSize.resource
-                                }
-                            default:
-                                break
-                        }
-                        if let resource = resource {
-                            let representation = CachedBlurredWallpaperRepresentation()
-                            var data: Data?
-                            if let path = strongSelf.context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(resource.id)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                data = maybeData
-                            } else if let path = strongSelf.context.sharedContext.accountManager.resources.completedResourcePath(resource: EngineMediaResource(resource)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                data = maybeData
-                            }
-
-                            if let data = data {
-                                strongSelf.context.sharedContext.accountManager.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
-                                let _ = (strongSelf.context.sharedContext.accountManager.mediaBox.cachedResourceRepresentation(resource, representation: representation, complete: true, fetch: true)
-                                |> filter({ $0.complete })
-                                |> take(1)
-                                |> deliverOnMainQueue).start(next: { _ in
-                                    apply?(entry, options, nil, nil, centralItemNode.brightness, forBoth)
-                                })
-                            }
-                        }
-                    } else {
-                        apply?(entry, options, centralItemNode.editedFullSizeImage, centralItemNode.editedCropRect, centralItemNode.brightness, forBoth)
-                    }
+            var peerId: EnginePeer.Id?
+            if case let .peer(peer, _) = strongSelf.mode {
+                peerId = peer.id
+            }
+            confirmPlainChatWallpaper(context: strongSelf.context, peerId: peerId, present: { controller in
+                strongSelf.present(controller, in: .window(.root))
+            }, proceed: { [weak self, weak centralItemNode] in
+                guard let self, let centralItemNode else {
                     return
                 }
-
-                switch entry {
-                    case let .wallpaper(wallpaper, _):
-                        var resource: TelegramMediaResource?
-                        switch wallpaper {
-                            case let .file(file):
-                                resource = file.file.resource
-                            case let .image(representations, _):
-                                if let largestSize = largestImageRepresentation(representations) {
-                                    resource = largestSize.resource
-                                }
-                            default:
-                                break
-                        }
-
-                        let completion: (TelegramWallpaper) -> Void = { wallpaper in
-                            let baseSettings = wallpaper.settings
-                            let updatedSettings = WallpaperSettings(blur: options.contains(.blur), motion: options.contains(.motion), colors: baseSettings?.colors ?? [], intensity: baseSettings?.intensity, rotation: baseSettings?.rotation)
-                            let wallpaper = wallpaper.withUpdatedSettings(updatedSettings)
-
-                            let autoNightModeTriggered = strongSelf.presentationData.autoNightModeTriggered
-                            let _ = (updatePresentationThemeSettingsInteractively(accountManager: strongSelf.context.sharedContext.accountManager, { current in
-                                var themeSpecificChatWallpapers = current.themeSpecificChatWallpapers
-                                let wallpaper = wallpaper.isBasicallyEqual(to: strongSelf.presentationData.theme.chat.defaultWallpaper) ? nil : wallpaper
-                                let themeReference: PresentationThemeReference
-                                if autoNightModeTriggered {
-                                    themeReference = current.automaticThemeSwitchSetting.theme
-                                } else {
-                                    themeReference = current.theme
-                                }
-                                let accentColor = current.themeSpecificAccentColors[themeReference.index]
-                                if let accentColor = accentColor, accentColor.baseColor == .custom {
-                                    themeSpecificChatWallpapers[coloredThemeIndex(reference: themeReference, accentColor: accentColor)] = wallpaper
-                                } else {
-                                    themeSpecificChatWallpapers[coloredThemeIndex(reference: themeReference, accentColor: accentColor)] = nil
-                                    themeSpecificChatWallpapers[themeReference.index] = wallpaper
-                                }
-                                return current.withUpdatedThemeSpecificChatWallpapers(themeSpecificChatWallpapers)
-                            }) |> deliverOnMainQueue).start(completed: {
-                                strongSelf.dismiss(animated: true)
-                            })
-
-                            switch strongSelf.source {
-                                case .wallpaper, .slug:
-                                    let _ = saveWallpaper(account: strongSelf.context.account, wallpaper: wallpaper).start()
-                                default:
-                                    break
-                            }
-                            let _ = installWallpaper(account: strongSelf.context.account, wallpaper: wallpaper).start()
-                            let _ = (strongSelf.context.sharedContext.accountManager.transaction { transaction in
-                                WallpapersState.update(transaction: transaction, { state in
-                                    var state = state
-                                    if let index = state.wallpapers.firstIndex(where: {
-                                        $0.isBasicallyEqual(to: wallpaper)
-                                    }) {
-                                        state.wallpapers.remove(at: index)
-                                    }
-                                    state.wallpapers.insert(wallpaper, at: 0)
-                                    return state
-                                })
-                            }).start()
-                        }
-
-                        let applyWallpaper: (TelegramWallpaper) -> Void = { wallpaper in
-                            if options.contains(.blur) {
-                                if let resource = resource {
-                                    let representation = CachedBlurredWallpaperRepresentation()
-                                    var data: Data?
-                                    if let path = strongSelf.context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(resource.id)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                        data = maybeData
-                                    } else if let path = strongSelf.context.sharedContext.accountManager.resources.completedResourcePath(resource: EngineMediaResource(resource)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                        data = maybeData
-                                    }
-
-                                    if let data = data {
-                                        strongSelf.context.sharedContext.accountManager.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
-                                        let _ = (strongSelf.context.sharedContext.accountManager.mediaBox.cachedResourceRepresentation(resource, representation: representation, complete: true, fetch: true)
-                                        |> filter({ $0.complete })
-                                        |> take(1)
-                                        |> deliverOnMainQueue).start(next: { _ in
-                                            completion(wallpaper)
-                                        })
-                                    }
-                                }
-                            } else if case let .file(file) = wallpaper, let resource = resource {
-                                if wallpaper.isPattern, !file.settings.colors.isEmpty, let _ = file.settings.intensity {
-                                    var data: Data?
-                                    var thumbnailData: Data?
-                                    if let path = strongSelf.context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(resource.id)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                        data = maybeData
-                                    } else if let path = strongSelf.context.sharedContext.accountManager.resources.completedResourcePath(resource: EngineMediaResource(resource)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                        data = maybeData
-                                    }
-
-                                    let thumbnailResource = file.file.previewRepresentations.first?.resource
-
-                                    if let resource = thumbnailResource {
-                                        if let path = strongSelf.context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(resource.id)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                            thumbnailData = maybeData
-                                        } else if let path = strongSelf.context.sharedContext.accountManager.resources.completedResourcePath(resource: EngineMediaResource(resource)), let maybeData = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                            thumbnailData = maybeData
-                                        }
-                                    }
-
-                                    if let data = data {
-                                        strongSelf.context.sharedContext.accountManager.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data, synchronous: true)
-                                        if let thumbnailResource = thumbnailResource, let thumbnailData = thumbnailData {
-                                            strongSelf.context.sharedContext.accountManager.resources.storeResourceData(id: EngineMediaResource.Id(thumbnailResource.id), data: thumbnailData, synchronous: true)
-                                        }
-                                        completion(wallpaper)
-                                    }
-                                } else if let path = strongSelf.context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(file.file.resource.id)), let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedRead) {
-                                        strongSelf.context.sharedContext.accountManager.resources.storeResourceData(id: EngineMediaResource.Id(file.file.resource.id), data: data)
-                                        completion(wallpaper)
-                                }
-                            } else {
-                                completion(wallpaper)
-                            }
-                        }
-
-                        if case let .image(currentRepresentations, currentSettings) = wallpaper {
-                            let _ = (strongSelf.context.wallpaperUploadManager!.stateSignal()
-                            |> take(1)
-                            |> deliverOnMainQueue).start(next: { status in
-                                switch status {
-                                    case let .uploaded(uploadedWallpaper, resultWallpaper):
-                                        if case let .image(uploadedRepresentations, _) = uploadedWallpaper, uploadedRepresentations == currentRepresentations {
-                                            let updatedWallpaper = resultWallpaper.withUpdatedSettings(currentSettings)
-                                            applyWallpaper(updatedWallpaper)
-                                            return
-                                        }
-                                    case let .uploading(uploadedWallpaper, _):
-                                        if case let .image(uploadedRepresentations, uploadedSettings) = uploadedWallpaper, uploadedRepresentations == currentRepresentations, uploadedSettings != currentSettings {
-                                            let updatedWallpaper = uploadedWallpaper.withUpdatedSettings(currentSettings)
-                                            applyWallpaper(updatedWallpaper)
-                                            return
-                                        }
-                                    default:
-                                        break
-                                }
-                                applyWallpaper(wallpaper)
-                            })
-                        } else {
-                            var updatedWallpaper = wallpaper
-                            if var settings = wallpaper.settings {
-                                settings.motion = options.contains(.motion)
-                                updatedWallpaper = updatedWallpaper.withUpdatedSettings(settings)
-                            }
-                            applyWallpaper(updatedWallpaper)
-                        }
-                    default:
-                        break
-                }
-
-                strongSelf.apply?(entry, options, nil, centralItemNode.cropRect, centralItemNode.brightness, forBoth)
-            }
+                self.applyCentralItem(centralItemNode, forBoth: forBoth)
+            })
         }
+    }
+
+    private func applyCentralItem(_ centralItemNode: WallpaperGalleryItemNode, forBoth: Bool) {
+        guard !self.toolbarDoneDismissed, centralItemNode.index >= 0 && centralItemNode.index < self.entries.count else {
+            return
+        }
+        self.toolbarDoneDismissed = true
+        let options = centralItemNode.options
+        let entry = self.entries[centralItemNode.index]
+        let apply = self.apply
+        if case .peer = self.mode {
+            if case let .wallpaper(wallpaper, _) = entry, options.contains(.blur) {
+                prepareBlurredChatWallpaper(context: self.context, wallpaper: wallpaper, completion: { [weak self] ready in
+                    if ready {
+                        apply?(entry, options, nil, nil, centralItemNode.brightness, forBoth)
+                    } else {
+                        self?.toolbarDoneDismissed = false
+                    }
+                })
+            } else {
+                apply?(entry, options, centralItemNode.editedFullSizeImage, centralItemNode.editedCropRect, centralItemNode.brightness, forBoth)
+            }
+            return
+        }
+
+        if case let .wallpaper(wallpaper, _) = entry {
+            let addToCollection: Bool
+            switch self.source {
+            case .wallpaper, .slug:
+                addToCollection = true
+            default:
+                addToCollection = false
+            }
+            applyChatWallpaper(context: self.context, wallpaper: wallpaper, options: options, addToCollection: addToCollection, completion: { [weak self] applied in
+                guard let self else {
+                    return
+                }
+                if applied {
+                    self.dismiss(animated: true)
+                } else {
+                    self.toolbarDoneDismissed = false
+                }
+            })
+        }
+
+        apply?(entry, options, nil, centralItemNode.cropRect, centralItemNode.brightness, forBoth)
     }
     
     private func updateTransaction(entries: [WallpaperGalleryEntry], arguments: WallpaperGalleryItemArguments) -> GalleryPagerTransaction {

@@ -1,0 +1,112 @@
+__id__ = "web"
+__name__ = "Web"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from android.webkit import WebView, WebViewClient, WebChromeClient, ValueCallback, CookieManager, WebSettings, DownloadListener, JavascriptInterface
+from android.app import Dialog
+from client_utils import get_last_fragment
+import threading
+
+
+class Client(WebViewClient):
+    def shouldOverrideUrlLoading(self, view, request):
+        url = request.getUrl().toString()
+        log("over " + url + " " + str(request.isForMainFrame()) + " " + str(request.startswith("https")))
+        if "token=" in url:
+            self.plugin.found = url
+            return True
+        return super().shouldOverrideUrlLoading(view, request)
+
+    def onPageStarted(self, view, url, icon):
+        super().onPageStarted(view, url, icon)
+        log("started " + url)
+
+    def onPageFinished(self, view, url):
+        log("finished " + url + " " + str(view.getTitle()))
+
+    def onReceivedError(self, view, request, error):
+        log("error " + str(error.getErrorCode()) + " " + error.getDescription() + " " + request.getUrl().toString())
+
+
+class Chrome(WebChromeClient):
+    def onProgressChanged(self, view, value):
+        log("progress " + str(value))
+
+    def onConsoleMessage(self, message):
+        log("console " + message.messageLevel().name() + " " + message.message())
+        return True
+
+    def onJsAlert(self, view, url, text, result):
+        log("alert " + text)
+        self.kept = result
+        threading.Timer(0.05, result.confirm).start()
+        return True
+
+    def onJsPrompt(self, view, url, text, value, result):
+        if text == "skip":
+            return False
+        result.confirm(value + "!")
+        return True
+
+
+class Bridge:
+    @JavascriptInterface
+    def add(self, a, b):
+        log("thread " + str(threading.current_thread() is self.plugin.main))
+        return a + b
+
+    def info(self):
+        return "text"
+
+    def nothing(self, value):
+        self.plugin.seen = value
+
+
+class Back(dynamic_proxy(ValueCallback)):
+    def onReceiveValue(self, value):
+        log("value " + str(value))
+
+
+class Saver(dynamic_proxy(DownloadListener)):
+    def onDownloadStart(self, url, agent, disposition, mime, size):
+        log("download " + url + " " + mime + " " + str(size))
+
+
+class Web(BasePlugin):
+    def on_plugin_load(self):
+        self.main = threading.current_thread()
+
+        def show():
+            self.main = threading.current_thread()
+            view = WebView(get_last_fragment().getParentActivity())
+            settings = view.getSettings()
+            settings.setJavaScriptEnabled(True)
+            settings.setDomStorageEnabled(True)
+            settings.setUserAgentString("Agent/1")
+            settings.setMediaPlaybackRequiresUserGesture(False)
+            settings.setTextZoom(120)
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE)
+            client, chrome, bridge = Client(), Chrome(), Bridge()
+            client.plugin = bridge.plugin = self
+            view.setWebViewClient(client)
+            view.setWebChromeClient(chrome)
+            view.addJavascriptInterface(bridge, "Host")
+            view.setDownloadListener(Saver())
+            view.loadUrl("https://example.org/login?a=1", {"X-A": "1"})
+            view.evaluateJavascript("1+1", Back())
+            log("mode " + str(settings.getCacheMode()) + " " + str(settings.getUserAgentString()))
+            self.view = view
+            dialog = Dialog(get_last_fragment().getParentActivity())
+            dialog.setContentView(view)
+            dialog.show()
+        from android_utils import run_on_ui_thread
+        run_on_ui_thread(show)
+
+    def cookies(self):
+        manager = CookieManager.getInstance()
+        manager.setAcceptCookie(True)
+        log("cookie " + str(manager.getCookie("https://example.org/login")))
+        log("cookie " + str(manager.getCookie("https://other.org/")))
+        manager.setCookie("https://example.org", "k=v; Path=/a; Max-Age=60; Secure")
+        manager.removeAllCookies(Back())

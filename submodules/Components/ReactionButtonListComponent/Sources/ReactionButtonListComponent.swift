@@ -1224,6 +1224,8 @@ public final class ReactionButtonAsyncNode: ContextControllerSourceView {
             let tint: StaticGlassTint
             if layout.spec.component.chosenOrder != nil, layout.spec.component.colors.selectedBackground != 0 {
                 tint = .color(UIColor(argb: layout.spec.component.colors.selectedBackground))
+            } else if layout.spec.component.colors.deselectedBackground != 0 {
+                tint = .color(UIColor(argb: layout.spec.component.colors.deselectedBackground))
             } else {
                 tint = .panel
             }

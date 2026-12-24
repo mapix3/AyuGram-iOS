@@ -13,6 +13,7 @@ import CoreListComponentHost
 import ListViewItemCoreListHost
 import ChatListV2Model
 import TelegramNotices
+import AyuGramEffects
 
 /// One page's rows, in display order (top first).
 struct ChatListV2PageUpdate {
@@ -37,8 +38,10 @@ struct ChatListV2PageUpdate {
 /// The top rows as the pinned colour above the first row reads them (CLN:3620-3650).
 private func chatListV2TopRows(_ displayEntries: [ChatListNodeEntry]) -> [ChatListV2TopRow] {
     var rows: [ChatListV2TopRow] = []
-    for entry in displayEntries.prefix(3) {
+    entries: for entry in displayEntries.prefix(3) {
         switch entry {
+        case .PluginRows:
+            break entries
         case let .PeerEntry(peerEntry):
             if peerEntry.isSideListAllThreadsItem {
                 rows.append(.sideListAllMessages)
@@ -348,14 +351,14 @@ final class ChatListV2PageData {
         } else {
             contacts = .single([])
         }
-        let extras = combineLatest(sideListParentPeer, displayArchiveIntro, contacts)
+        let extras = combineLatest(sideListParentPeer, displayArchiveIntro, contacts, isMainTab && !isSideList ? AyuGramListRows.shared.revision(account: context.account.id.int64) : .single(0))
 
         let animationHistory = ChatListV2AnimationHistory()
         let rowRefresh = ChatListV2RowRefresh<ChatListV2RowRefreshInputs>()
         let removingItemId = interactionHost.removingItemId
         self.disposable = (combineLatest(queue: self.queue, views, hideArchivedFolderByDefault, interactionHost.statePromise.get(), self.sideInsets.get(), chatListFilters, accountIsPremium, extras)
         |> map { [weak interactionHost] viewAndRequest, hideArchivedFolderByDefault, state, sideInsets, chatListFilters, isPremium, extras -> (ChatListV2PageUpdate, Request)? in
-            let (sideListParentPeer, displayArchiveIntro, contacts) = extras
+            let (sideListParentPeer, displayArchiveIntro, contacts, pluginRows) = extras
             guard let interaction = interactionHost?.interaction else {
                 return nil
             }
@@ -372,6 +375,9 @@ final class ChatListV2PageData {
             if isSideList, case .savedMessagesChats = location, let sideListParentPeer, let allThreadsEntry = chatListSideListAllThreadsEntry(entries: entries, parentPeer: sideListParentPeer) {
                 entries.append(allThreadsEntry)
                 entries.sort()
+            }
+            if !update.list.hasLater && !state.editing {
+                ayuInsertPluginRows(&entries, revision: pluginRows, presentationData: state.presentationData)
             }
             // The entries run bottom to top (ListView's index order); the list's array is top to bottom.
             let displayEntries = Array(entries.reversed())

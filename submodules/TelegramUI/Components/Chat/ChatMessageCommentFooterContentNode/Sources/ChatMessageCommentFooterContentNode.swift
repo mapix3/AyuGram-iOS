@@ -494,7 +494,7 @@ public final class ChatMessageCommentFooterContentNode: ChatMessageBubbleContent
             self.glassControl = glassControl
             glassView.contentView.addSubview(glassControl)
         }
-        glassView.update(size: capsuleFrame.size, cornerRadius: height * 0.5, isDark: item.presentationData.theme.theme.overallDarkAppearance, tint: .panel, updateFrame: { view, frame in
+        glassView.update(size: capsuleFrame.size, cornerRadius: height * 0.5, isDark: item.presentationData.theme.theme.overallDarkAppearance, tint: item.presentationData.chatBubbleCorners.plainOnWallpaper ? .color(selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper)) : .panel, updateFrame: { view, frame in
             glassAnimation.animator.updateFrame(layer: view.layer, frame: frame, completion: nil)
         })
         glassControl.isEnabled = isEnabled

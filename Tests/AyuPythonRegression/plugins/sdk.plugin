@@ -1,0 +1,187 @@
+import dataclasses
+import inspect
+import threading
+import time
+from enum import Enum
+from android_utils import copy_to_clipboard, log, run_on_ui_thread
+from base_plugin import BaseHook, BasePlugin, HookFilter, HookResult, HookStrategy, MenuItemData, MenuItemType, MethodHook, MethodReplacement, PluginMetadata, hook_filters
+from client_utils import AccountClient, NotificationCenterDelegate, RequestCallback, get_client, get_hook_account, get_messages_controller, get_queue_by_name, run_on_queue, PLUGINS_QUEUE
+from extera_utils import lifecycle
+from extera_utils.get_caller import get_plugin_id
+from extera_utils.text_formatting import parse_text
+from file_utils import FilesController, delete_file, ensure_dir_exists, get_files_dir, list_dir, read_file, write_file
+from hook_utils import find_class
+from intents import IntentsManager
+from log_utils import LogLevel, get_logger
+from ui.settings import Custom, Divider, EditText, Header, Input, Selector, SimpleSettingFactory, Switch, Text
+from android.widget import TextView
+from com.exteragram.messenger.plugins import PluginsConstants
+
+__id__ = "sdk_kit"
+__name__ = "SDK Kit"
+__description__ = "Checks the exteraGram SDK"
+__author__ = "@tests"
+__version__ = "1.2.3"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.3.2"
+
+
+class Target:
+    pass
+
+
+class SdkKit(BasePlugin):
+    def check(self, name, value, expected=True):
+        log(("ok " if value == expected else "FAIL ") + name + ("" if value == expected else ": " + repr(value)))
+
+    def on_plugin_load(self):
+        for step in (self.metadata, self.logs, self.scope, self.hooks, self.links, self.files, self.settings_types, self.accounts, self.clipboard):
+            try:
+                step()
+            except Exception as error:
+                import traceback
+                log("FAIL " + step.__name__ + ": " + traceback.format_exc())
+        log("sdk done")
+
+    def on_plugin_unload(self):
+        log("stopping " + str(self.stop_event.is_set()))
+
+    def metadata(self):
+        self.check("metadata", (self.id, self.name, self.version, self.icon), ("sdk_kit", "SDK Kit", "1.2.3", "exteraPlugins/1"))
+        self.check("caller", get_plugin_id(), "sdk_kit")
+        self.check("menu item", dataclasses.is_dataclass(MenuItemData) and MenuItemData(menu_type=MenuItemType.DRAWER_MENU, text="x", on_click=print).text, "x")
+        self.check("hook result", (HookResult().strategy, HookResult(strategy=HookStrategy.CANCEL).strategy), (HookStrategy.DEFAULT, HookStrategy.CANCEL))
+
+    def logs(self):
+        logger = get_logger("kit")
+        seen = []
+        logger.add_handler(seen.append)
+        logger.info("hello %s", "there")
+        logger.child("deep").warning("careful")
+        logger.level = LogLevel.ERROR
+        logger.info("hidden")
+        try:
+            1 / 0
+        except ZeroDivisionError:
+            logger.exception("broken")
+        self.check("records", [record.level.name for record in seen][:1], ["INFO"])
+        self.check("record text", "hello there" in seen[0].text)
+        self.check("hidden record", not any("hidden" in record.text for record in seen))
+
+    def scope(self):
+        order = []
+        self.register_cleanup(lambda: log("cleanup one"))
+        self.register_cleanup(lambda: log("cleanup two"))
+        self.check("stop event", isinstance(self.stop_event, threading.Event) and not self.stop_event.is_set())
+
+        def loop():
+            while not self.stop_event.wait(0.05):
+                order.append(1)
+            log("loop stopped after " + ("some" if order else "no") + " turns")
+        threading.Thread(target=loop, daemon=True).start()
+        scope = lifecycle.capture_scope()
+        self.check("scope", scope.plugin_id, "sdk_kit")
+
+    def hooks(self):
+        utilities = find_class("org.telegram.messenger.AndroidUtilities")
+        seen = []
+        self.hook_all_methods(utilities, "formatFileSize", BaseHook(self, before=lambda param: seen.append("before"), after=lambda param: seen.append("after")))
+        text = utilities.formatFileSize(2048)
+        self.check("base hook", seen, ["before", "after"])
+        seen.clear()
+        self.hook_all_methods(utilities, "getTrimmedString", BaseHook(self, after=lambda param: param.setResult("changed"), after_filters=[HookFilter.RESULT_IS_NULL]))
+        self.check("after filter", utilities.getTrimmedString(" a "), "a")
+
+        class Even(MethodHook):
+            @hook_filters(HookFilter.ArgumentIsInstanceOf(0, int))
+            def before_hooked_method(hook, param):
+                param.args[0] = 4096
+        self.hook_all_methods(utilities, "formatFileSize", Even())
+        self.check("argument filter", utilities.formatFileSize(1) != text)
+
+        class Fixed(MethodReplacement):
+            def replace_hooked_method(hook, param):
+                return "fixed"
+        handles = self.hook_all_methods(utilities, "formatFileSize", Fixed())
+        self.check("replacement", utilities.formatFileSize(1), "fixed")
+        for handle in handles:
+            self.unhook_method(handle)
+        self.check("unhooked", utilities.formatFileSize(1) != "fixed")
+
+    def links(self):
+        self.opened = []
+        manager = IntentsManager
+        self.check("parse", manager.parse("tg://kit/open?a=1&b=%D1%8F"), {"a": "1", "b": "я"})
+        manager.new_global_before_handler(manager.HandlerInfo(callback=lambda intent, args: log("link " + intent.getDataString() + " " + str(args)), scheme="tg", host="sdkkit", path="/open/{name}", required_path_args_names=["name", "a"]))
+        manager.new_global_before_handler(manager.HandlerInfo(callback=lambda url: log("never " + url), scheme="tg", host="sdkkit", action="android.intent.action.SEND", priority=9))
+        manager.new_global_before_handler(manager.HandlerInfo(callback=lambda name: name == "take", scheme="tg", host="resolve", path=None, required_path_args_names=["name"]))
+        manager.new_global_after_handler(manager.HandlerInfo(callback=lambda intent, params, activity: log("after " + params["domain"] + " " + type(activity).__name__), scheme="tg", host="resolve", required_path_args_names=["domain"]))
+        handle = manager.new_global_before_handler(manager.HandlerInfo(callback=lambda *args: True, scheme="tg", host="gone"))
+        handle.unhandle()
+        try:
+            handle.unhandle()
+            self.check("unhandle twice", False)
+        except manager.HandlerNotRegistered as error:
+            self.check("unhandle twice", error.handler_id, handle.handler_id)
+
+        class Launch(MethodHook):
+            def before_hooked_method(hook, param):
+                data = param.args[0].getData()
+                if data is not None and data.getHost() == "hooked":
+                    log("hooked " + str(data.getQueryParameter("x")))
+                    param.setResult(True)
+        self.hook_all_methods(find_class("org.telegram.ui.LaunchActivity"), "handleIntent", Launch())
+
+    def files(self):
+        folder = ensure_dir_exists(get_files_dir() + "/kit")
+        write_file(folder + "/a.txt", "text я")
+        self.check("read", read_file(file_path=folder + "/a.txt"), "text я")
+        self.check("list", [item.rsplit("/", 1)[-1] for item in list_dir(folder, extensions=[".txt"])], ["a.txt"])
+        self.check("delete", (delete_file(folder + "/a.txt"), delete_file(folder + "/a.txt")), (True, False))
+        self.check("place", issubclass(FilesController.Place, Enum) and FilesController.Place.ChatActivity.value, 2)
+        self.check("icons", FilesController.SUPPORT_ICONS, False)
+        info = FilesController.FileInfo("kit", self.on_file, blacklist_places=[FilesController.Place.SharedMediaLayout])
+        self.secret = FilesController.register(info)
+        try:
+            FilesController.register(info)
+            self.check("register twice", False)
+        except FilesController.ExtensionAlreadyRegistered:
+            self.check("register twice", True)
+        try:
+            FilesController.unregister("kit", "wrong")
+            self.check("wrong secret", False)
+        except FilesController.SecretInvalid:
+            self.check("wrong secret", True)
+        other = FilesController.register(FilesController.FileInfo("tmpkit", self.on_file))
+        FilesController.unregister("tmpkit", other)
+
+    def on_file(self, args):
+        log("file " + args.file_name + " " + args.place.name + " " + args.file.getName() + " " + str(args.message.getId()) + " " + type(args.activity).__name__)
+
+    def settings_types(self):
+        self.check("dataclasses", all(dataclasses.is_dataclass(item) for item in (Switch, Selector, Input, Text, Header, Divider, EditText, Custom)))
+        self.check("types", (Switch("a", "b", False).type, Custom(view=None).type, EditText("a", "b").type), (PluginsConstants.Settings.TYPE_SWITCH, "custom", "edit_text"))
+        self.check("equal", Header("x") == Header("x") and Header("x") != Header("y"))
+        self.check("replace", dataclasses.replace(Switch("a", "b", False), default=True).default, True)
+        self.check("signature", list(inspect.signature(Text).parameters)[:4], ["text", "subtext", "icon", "accent"])
+
+    def create_settings(self):
+        factory = SimpleSettingFactory(self.make, self.bind, is_clickable=True, on_click=lambda plugin, item, view: log("factory click " + str(item.object[0]) + " " + view.getText()))
+        return [Header("Kit"), Custom(factory=factory.instance.java, factory_args=("first", 2)), factory("second", 3), Selector("sel", "Pick", 1, ["a", 2])]
+
+    def make(self, context, list_view, current_account, class_guid, resources_provider):
+        return TextView(context)
+
+    def bind(self, view, item, divider, adapter, list_view):
+        view.setText(str(item.object[0]) + "/" + str(item.object[1]))
+
+    def accounts(self):
+        client = get_client()
+        self.check("client", isinstance(client, AccountClient) and client == AccountClient(0))
+        self.check("controller", client.get_messages_controller() is get_messages_controller())
+        self.check("hook account", get_hook_account(), None)
+        run_on_queue(lambda: log("queue ok"), PLUGINS_QUEUE)
+
+    def clipboard(self):
+        copy_to_clipboard("copied text")

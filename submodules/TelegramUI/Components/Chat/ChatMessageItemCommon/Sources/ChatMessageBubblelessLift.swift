@@ -61,6 +61,10 @@ public func chatMessageBubblelessTextLinesFrame(nodeFrame: CGRect, insets: UIEdg
     return frame
 }
 
+public func chatMessageBubblelessStatusLiftPart(_ frame: CGRect) -> ChatMessageBubblelessLiftPart {
+    return frame.height > 0.0 ? .textLines(frame) : .widthOnly(frame)
+}
+
 public func chatMessageBubblelessLift(parts: [ChatMessageBubblelessLiftPart]) -> ChatMessageBubblelessLift? {
     for part in parts {
         if case let .standalone(rect) = part {

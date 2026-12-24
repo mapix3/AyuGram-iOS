@@ -1,0 +1,135 @@
+__id__ = "uiplug"
+__name__ = "UI"
+from base_plugin import BasePlugin, MenuItemData, MenuItemType
+from android_utils import log, OnClickListener, run_on_ui_thread
+from client_utils import get_last_fragment
+from java import dynamic_proxy, jint, jarray
+from java.lang import Runnable
+from android.content import Context
+from android.view import View, ViewGroup, Gravity, MotionEvent
+from android.widget import LinearLayout, FrameLayout, TextView, ImageView, ScrollView, EditText, CheckBox, SeekBar, ProgressBar
+from android.graphics import Color, PorterDuff, PorterDuffColorFilter, Typeface
+from android.graphics.drawable import GradientDrawable
+from android.text import TextUtils, InputType, TextWatcher
+from android.util import TypedValue
+from org.telegram.messenger import AndroidUtilities, R, LocaleController
+from org.telegram.ui.ActionBar import Theme, BottomSheet, AlertDialog, BaseFragment, ActionBar
+from org.telegram.ui.Components import LayoutHelper, EditTextBoldCursor, RecyclerListView, BulletinFactory, ItemOptions
+from org.telegram.ui.Cells import HeaderCell, TextCheckCell, TextSettingsCell, ShadowSectionCell
+from org.telegram.ui.Stories.recorder import ButtonWithCounterView
+from androidx.recyclerview.widget import LinearLayoutManager, RecyclerView
+
+class Watcher(dynamic_proxy(TextWatcher)):
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+    def beforeTextChanged(self, s, start, count, after): pass
+    def onTextChanged(self, s, start, before, count): self.fn(str(s))
+    def afterTextChanged(self, s): pass
+
+class Seek(dynamic_proxy(SeekBar.OnSeekBarChangeListener)):
+    def onProgressChanged(self, bar, progress, user): log("seek " + str(progress) + " " + str(user))
+    def onStartTrackingTouch(self, bar): log("seek start")
+    def onStopTrackingTouch(self, bar): log("seek stop")
+
+class Adapter(RecyclerListView.SelectionAdapter):
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+    def getItemCount(self): return len(self.items)
+    def isEnabled(self, holder): return True
+    def onCreateViewHolder(self, parent, viewType):
+        cell = TextSettingsCell(parent.getContext())
+        cell.setLayoutParams(RecyclerView.LayoutParams(-1, -2))
+        return RecyclerListView.Holder(cell)
+    def onBindViewHolder(self, holder, position):
+        holder.itemView.setTextAndValue(self.items[position], str(position), True)
+
+class Screen(BaseFragment):
+    def __init__(self, title):
+        super().__init__()
+        self.title = title
+    def createView(self, context):
+        self.actionBar.setTitle(self.title)
+        self.actionBar.setBackButtonImage(R.drawable.ic_ab_back)
+        fragment = self
+        class Click(ActionBar.ActionBarMenuOnItemClick):
+            def onItemClick(self, id):
+                log("bar " + str(id))
+                if id == -1:
+                    fragment.finishFragment()
+        self.actionBar.setActionBarMenuOnItemClick(Click())
+        self.actionBar.createMenu().addItem(1, R.drawable.msg_add)
+        frame = FrameLayout(context)
+        frame.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray))
+        self.list = RecyclerListView(context)
+        self.list.setLayoutManager(LinearLayoutManager(context, LinearLayoutManager.VERTICAL, False))
+        self.adapter = Adapter(["one", "two"])
+        self.list.setAdapter(self.adapter)
+        self.list.setOnItemClickListener(lambda view, position: (log("row " + str(position)), self.add()))
+        frame.addView(self.list, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT))
+        self.fragmentView = frame
+        return self.fragmentView
+    def add(self):
+        self.adapter.items.append("three")
+        self.adapter.notifyDataSetChanged()
+    def onFragmentDestroy(self):
+        super().onFragmentDestroy()
+        log("destroyed")
+
+class Test(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Sheet", icon="msg_info", on_click=lambda ctx: self.sheet(ctx)))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Screen", on_click=lambda ctx: get_last_fragment().presentFragment(Screen("My screen"))))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Options", on_click=self.options))
+
+    def options(self, ctx):
+        ItemOptions.makeOptions(get_last_fragment(), None).add(R.drawable.msg_copy, "Copy", lambda: log("copied")).add(R.drawable.msg_delete, "Delete", lambda: log("deleted")).show()
+
+    def sheet(self, ctx):
+        activity = ctx["context"]
+        builder = BottomSheet.Builder(activity)
+        box = LinearLayout(activity)
+        box.setOrientation(LinearLayout.VERTICAL)
+        box.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), 0)
+        title = TextView(activity)
+        title.setText("Title")
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20)
+        title.setTypeface(AndroidUtilities.bold())
+        title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
+        title.setGravity(Gravity.CENTER)
+        box.addView(title, LayoutHelper.createLinear(-1, -2, Gravity.CENTER, 0, 4, 0, 4))
+        self.input = EditTextBoldCursor(activity)
+        self.input.setHint("Name")
+        self.input.setInputType(InputType.TYPE_CLASS_TEXT)
+        self.input.addTextChangedListener(Watcher(lambda s: title.setText("T:" + s)))
+        bg = GradientDrawable()
+        bg.setCornerRadius(AndroidUtilities.dp(10))
+        bg.setColor(Color.parseColor("#FF112233"))
+        self.input.setBackground(bg)
+        box.addView(self.input, LayoutHelper.createLinear(-1, 48, 0, 8, 0, 0))
+        icon = ImageView(activity)
+        icon.setImageResource(R.drawable.msg_settings)
+        icon.setColorFilter(PorterDuffColorFilter(Theme.getColor(Theme.key_dialogIcon), PorterDuff.Mode.MULTIPLY))
+        box.addView(icon, LayoutHelper.createLinear(24, 24, Gravity.CENTER_HORIZONTAL))
+        seek = SeekBar(activity)
+        seek.setMax(10)
+        seek.setProgress(3)
+        seek.setOnSeekBarChangeListener(Seek())
+        box.addView(seek)
+        self.check = TextCheckCell(activity)
+        self.check.setTextAndCheck("Enabled", True, False)
+        self.check.setOnClickListener(OnClickListener(lambda v: self.check.setChecked(not self.check.isChecked())))
+        box.addView(self.check)
+        button = ButtonWithCounterView(activity, None)
+        button.setText("Save", False)
+        button.setOnClickListener(OnClickListener(lambda v: self.save()))
+        box.addView(button, LayoutHelper.createLinear(-1, 48))
+        builder.setCustomView(box)
+        self.dialog = builder.create()
+        self.dialog.setOnDismissListener(lambda d: log("sheet closed"))
+        self.dialog.show()
+
+    def save(self):
+        log("save " + self.input.getText().toString() + " " + str(self.check.isChecked()))
+        self.dialog.dismiss()

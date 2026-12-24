@@ -1004,7 +1004,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     
                     if case .customChatContents = item.associatedData.subject {
                         strongSelf.dateAndStatusNode.isHidden = true
-                    } else if item.bubbleStyle.hidesIncomingStatus {
+                    } else if item.hidesIncomingStatus {
                         // Without bubbles the time of an incoming round video is in its author header.
                         strongSelf.hidesDateWithoutBubbles = true
                         strongSelf.dateAndStatusNode.isHidden = true

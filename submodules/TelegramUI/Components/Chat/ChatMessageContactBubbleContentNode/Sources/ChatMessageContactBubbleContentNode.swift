@@ -275,7 +275,7 @@ public class ChatMessageContactBubbleContentNode: ChatMessageBubbleContentNode {
                     switch position {
                     case .linear(_, .None), .linear(_, .Neighbour(true, _, _)):
                         if incoming {
-                            statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .BubbleIncoming
+                            statusType = item.hidesIncomingStatus ? nil : .BubbleIncoming
                         } else {
                             if item.message.flags.contains(.Failed) {
                                 statusType = .BubbleOutgoing(.Failed)
@@ -403,7 +403,7 @@ public class ChatMessageContactBubbleContentNode: ChatMessageBubbleContentNode {
                         avatarFrame = layout.avatar
                         messageButtonFrame.origin.y = layout.separator.minY + floorToScreenPixels((layout.buttonsHeight - messageButtonFrame.height) * 0.5)
                         addButtonFrame.origin.y = layout.separator.minY + floorToScreenPixels((layout.buttonsHeight - addButtonFrame.height) * 0.5)
-                        layoutSize.height = layout.background.maxY + chatMessageBubblelessBlockGap * 0.5
+                        layoutSize.height = layout.background.maxY + chatMessageBubblelessBlockGap * 0.5 + (statusSizeAndApply.map { $0.0.height + 3.0 } ?? 0.0)
                     }
                     
                     var customLetters: [String] = []

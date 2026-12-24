@@ -37,6 +37,7 @@ swift_library(
         "//submodules/CallListUI:CallListUI",
         "//submodules/ChatListSearchItemHeader:ChatListSearchItemHeader",
         "//submodules/ChatListUI:ChatListUI",
+        "//submodules/ScreenCaptureDetection:ScreenCaptureDetection",
         "//submodules/ContactsPeerItem:ContactsPeerItem",
         "//submodules/CountrySelectionUI:CountrySelectionUI",
         "//submodules/DeviceAccess:DeviceAccess",

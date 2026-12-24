@@ -8,6 +8,7 @@ import TelegramPresentationData
 import PresentationDataUtils
 import PromptUI
 import OverlayStatusController
+import SGSimpleSettings
 import SGStrings
 
 public enum AyuGramOpenById {
@@ -36,7 +37,7 @@ public enum AyuGramOpenById {
     static func relayBot() -> Signal<String?, NoError> {
         let cached = UserDefaults.standard.string(forKey: relayBotKey).flatMap { valid($0) ? $0 : nil }
         let fetch = Signal<String?, NoError> { subscriber in
-            guard let url = URL(string: AyuGramPushRelay.baseURL + "/lookup/bot") else {
+            guard let url = AyuGramServer.url("/lookup/bot") else {
                 subscriber.putNext(nil)
                 subscriber.putCompletion()
                 return EmptyDisposable

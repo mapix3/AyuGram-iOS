@@ -20,6 +20,11 @@ import SGStrings
 // `attemptChatImport`): a WhatsApp, LINE or KakaoTalk export (or an AyuGram export, which uses
 // the WhatsApp format) is imported into a chat through Telegram's own history import.
 
+private enum AyuImportMode {
+    case local
+    case shared
+}
+
 private typealias AyuImportEntry = (SSZipEntry, String, TelegramEngine.HistoryImport.MediaType)
 
 private struct AyuImportSource {
@@ -83,7 +88,7 @@ private func ayuImportMatches(_ expressions: [NSRegularExpression], _ string: St
 
 /// Finds the chat text and the media in an export, as the share extension does. `path` is a
 /// private copy of the picked file.
-private func ayuImportPrepare(path: String, fileName: String, appConfiguration: AppConfiguration) -> AyuImportSource? {
+private func ayuImportPrepare(path: String, fileName: String, appConfiguration: AppConfiguration, mode: AyuImportMode) -> AyuImportSource? {
     let fileExtension = (fileName as NSString).pathExtension.lowercased()
     if fileExtension == "zip" {
         guard let entries = SSZipArchive.getEntriesForFile(atPath: path) else {
@@ -98,6 +103,11 @@ private func ayuImportPrepare(path: String, fileName: String, appConfiguration: 
                 maybeMainFileName = entryFileName
                 break
             }
+        }
+        if maybeMainFileName == nil, case .local = mode {
+            let texts = entries.filter { ($0.path as NSString).pathExtension.lowercased() == "txt" && !$0.path.hasPrefix("__MACOSX") }
+            let named = texts.filter { ($0.path as NSString).lastPathComponent.contains("WhatsApp") }
+            maybeMainFileName = (named.isEmpty ? texts : named).max(by: { $0.uncompressedSize < $1.uncompressedSize })?.path.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
         }
         guard let mainFileName = maybeMainFileName else {
             return nil
@@ -162,7 +172,7 @@ private func ayuImportPrepare(path: String, fileName: String, appConfiguration: 
         }
         // A bare WhatsApp or KakaoTalk text keeps its name; the server reads its header too.
         let isKnownMainFile = ayuImportMatches(ayuImportMainFileExpressions(appConfiguration), fileName)
-        if !isKnownMainFile && !ayuImportMatches(filePatterns, header) {
+        if case .shared = mode, !isKnownMainFile && !ayuImportMatches(filePatterns, header) {
             return nil
         }
         let tempFile = EngineTempBox.shared.tempFile(fileName: isKnownMainFile ? fileName : "History.txt")
@@ -192,9 +202,34 @@ private final class AyuImportDocumentPicker: UIDocumentPickerViewController, UID
     }
 }
 
-/// Opens the document picker for a chat export (ZIP or TXT) and imports it into a chat the user
-/// chooses, through Telegram's history import.
 func ayuGramImportChat(context: AccountContext) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let locale = presentationData.strings.baseLanguageCode
+    let sheet = ActionSheetController(presentationData: presentationData)
+    let choose: (AyuImportMode) -> Void = { [weak sheet] mode in
+        sheet?.dismissAnimated()
+        ayuImportPick(context: context, mode: mode)
+    }
+    sheet.setItemGroups([
+        ActionSheetItemGroup(items: [
+            ActionSheetTextItem(title: i18n("Ayu.ImportMode.Text", locale)),
+            ActionSheetButtonItem(title: i18n("Ayu.ImportMode.Local", locale), color: .accent, action: {
+                choose(.local)
+            }),
+            ActionSheetButtonItem(title: i18n("Ayu.ImportMode.Shared", locale), color: .accent, action: {
+                choose(.shared)
+            })
+        ]),
+        ActionSheetItemGroup(items: [
+            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, font: .bold, action: { [weak sheet] in
+                sheet?.dismissAnimated()
+            })
+        ])
+    ])
+    ayuImportPresent(context: context, sheet)
+}
+
+private func ayuImportPick(context: AccountContext, mode: AyuImportMode) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let picker = AyuImportDocumentPicker(forOpeningContentTypes: [.zip, .plainText], asCopy: true)
     picker.delegate = picker
@@ -202,7 +237,7 @@ func ayuGramImportChat(context: AccountContext) {
         picker.overrideUserInterfaceStyle = .dark
     }
     picker.picked = { url in
-        ayuImportPicked(context: context, url: url)
+        ayuImportPicked(context: context, url: url, mode: mode)
     }
     context.sharedContext.mainWindow?.presentNative(picker)
 }
@@ -216,7 +251,7 @@ private func ayuImportAlert(context: AccountContext, _ text: String) {
     ayuImportPresent(context: context, textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
 }
 
-private func ayuImportPicked(context: AccountContext, url: URL) {
+private func ayuImportPicked(context: AccountContext, url: URL, mode: AyuImportMode) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let locale = presentationData.strings.baseLanguageCode
     let appConfiguration = context.currentAppConfiguration.with { $0 }
@@ -233,10 +268,23 @@ private func ayuImportPicked(context: AccountContext, url: URL) {
         if accessing {
             url.stopAccessingSecurityScopedResource()
         }
-        let source = copied ? ayuImportPrepare(path: copy.path, fileName: fileName, appConfiguration: appConfiguration) : nil
+        let source = copied ? ayuImportPrepare(path: copy.path, fileName: fileName, appConfiguration: appConfiguration, mode: mode) : nil
         let header = source.flatMap { ayuImportTextFileHeader(path: $0.mainFile.path) }
+        var chat: AyuGramChatImportText?
+        if case .local = mode {
+            chat = source.flatMap { ayuImportText($0) }
+        }
 
         Queue.mainQueue().async {
+            if case .local = mode {
+                progress.dismiss()
+                if let source, let chat {
+                    ayuImportSelectLocalPeer(context: context, source: source, chat: chat)
+                } else {
+                    ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
+                }
+                return
+            }
             guard let source, let header else {
                 progress.dismiss()
                 ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
@@ -247,8 +295,22 @@ private func ayuImportPicked(context: AccountContext, url: URL) {
                 progress.dismiss()
                 ayuImportSelectPeer(context: context, parseInfo: parseInfo, source: source)
             }, error: { _ in
-                progress.dismiss()
-                ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
+                Queue.concurrentDefaultQueue().async {
+                    let chat = ayuImportText(source)
+                    Queue.mainQueue().async {
+                        progress.dismiss()
+                        guard let chat else {
+                            ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
+                            return
+                        }
+                        ayuImportPresent(context: context, textAlertController(context: context, title: nil, text: i18n("Ayu.ImportChatRefused", locale) + "\n\n" + i18n("Ayu.ImportLocallyInfo", locale), actions: [
+                            TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                            TextAlertAction(type: .defaultAction, title: i18n("Ayu.ImportLocally", locale), action: {
+                                ayuImportSelectLocalPeer(context: context, source: source, chat: chat)
+                            })
+                        ]))
+                    }
+                }
             })
         }
     }
@@ -388,7 +450,7 @@ private func ayuImportSelectPeer(context: AccountContext, parseInfo: TelegramEng
                 ayuImportPresent(context: context, textAlertController(context: context, title: nil, text: errorText + "\n\n" + i18n("Ayu.ImportLocallyInfo", locale), actions: [
                     TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
                     TextAlertAction(type: .defaultAction, title: i18n("Ayu.ImportLocally", locale), action: { [weak controller] in
-                        ayuImportLocally(context: context, peer: peer, title: importTitle, source: source, completion: {
+                        ayuImportLocally(context: context, peer: peer, title: importTitle, source: source, chat: nil, completion: {
                             if let controller, let navigationController = controller.navigationController as? NavigationController {
                                 navigationController.filterController(controller, animated: false)
                             }
@@ -404,102 +466,38 @@ private func ayuImportSelectPeer(context: AccountContext, parseInfo: TelegramEng
     navigationController.pushViewController(controller)
 }
 
-private let ayuImportLinePatterns: [NSRegularExpression] = [
-    try! NSRegularExpression(pattern: "^\\[(\\d{1,2})[./-](\\d{1,2})[./-](\\d{2,4}),? (\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s?([AaPp][Mm]))?\\] ([^:]+?): (.*)$"),
-    try! NSRegularExpression(pattern: "^(\\d{1,2})[./-](\\d{1,2})[./-](\\d{2,4}),? (\\d{1,2}):(\\d{2})(?::(\\d{2}))?(?:\\s?([AaPp][Mm]))? - ([^:]+?): (.*)$")
-]
-
-private struct AyuImportParsedMessage {
-    let timestamp: Int32
-    let incoming: Bool
-    let text: String
-    let attachmentName: String?
+private func ayuImportText(_ source: AyuImportSource) -> AyuGramChatImportText? {
+    guard let text = try? String(contentsOfFile: source.mainFile.path, encoding: .utf8) else {
+        return nil
+    }
+    let chat = AyuGramChatImportText(text, files: Set(source.otherEntries.map { ($0.0.path as NSString).lastPathComponent }))
+    return chat.messages.isEmpty ? nil : chat
 }
 
-private func ayuImportAttachmentName(_ text: String) -> (String, String)? {
-    let firstLine = text.components(separatedBy: "\n").first ?? text
-    let rest = text.count > firstLine.count ? String(text.dropFirst(firstLine.count + 1)) : ""
-    let trimmed = firstLine.trimmingCharacters(in: CharacterSet(charactersIn: "\u{200E}\u{200F} "))
-    if trimmed.hasPrefix("<attached: "), trimmed.hasSuffix(">") {
-        return (String(trimmed.dropFirst("<attached: ".count).dropLast()), rest)
+private func ayuImportSelectLocalPeer(context: AccountContext, source: AyuImportSource, chat: AyuGramChatImportText) {
+    guard let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController else {
+        return
     }
-    for suffix in [" (file attached)", " (файл прикреплён)", " (файл прикреплен)"] where trimmed.hasSuffix(suffix) {
-        return (String(trimmed.dropLast(suffix.count)), rest)
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    var selected: ((EnginePeer) -> Void)?
+    let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyPrivateChats, .doNotSearchMessages, .excludeSecretChats, .excludeSavedMessages], hasChatListSelector: true, hasContactSelector: false, hasGlobalSearch: false, title: i18n("Ayu.ImportMode.Local", presentationData.strings.baseLanguageCode), attemptSelection: { peer, _, _ in
+        selected?(peer)
+    }, selectForumThreads: false))
+    controller.peerSelected = { peer, _ in
+        selected?(peer)
     }
-    return nil
-}
-
-private func ayuImportParseLocal(text: String, peerNames: Set<String>) -> [AyuImportParsedMessage] {
-    var result: [(timestamp: Int32, author: String, text: String)] = []
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone.current
-    for rawLine in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
-        let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: "\u{200E}\u{200F}\u{FEFF}"))
-        let range = NSRange(line.startIndex..., in: line)
-        var matched = false
-        for pattern in ayuImportLinePatterns {
-            guard let match = pattern.firstMatch(in: line, range: range) else {
-                continue
-            }
-            func group(_ index: Int) -> String? {
-                let groupRange = match.range(at: index)
-                guard groupRange.location != NSNotFound, let swiftRange = Range(groupRange, in: line) else {
-                    return nil
-                }
-                return String(line[swiftRange])
-            }
-            guard let day = group(1).flatMap(Int.init), let month = group(2).flatMap(Int.init), var year = group(3).flatMap(Int.init), var hour = group(4).flatMap(Int.init), let minute = group(5).flatMap(Int.init), let author = group(8), let body = group(9) else {
-                continue
-            }
-            if year < 100 {
-                year += 2000
-            }
-            if let meridiem = group(7)?.lowercased() {
-                if meridiem == "pm" && hour < 12 {
-                    hour += 12
-                } else if meridiem == "am" && hour == 12 {
-                    hour = 0
-                }
-            }
-            var components = DateComponents()
-            components.year = year
-            components.month = month
-            components.day = day
-            components.hour = hour
-            components.minute = minute
-            components.second = group(6).flatMap(Int.init) ?? 0
-            guard let date = calendar.date(from: components) else {
-                continue
-            }
-            let messageText = body.trimmingCharacters(in: CharacterSet(charactersIn: "\u{200E}\u{200F}"))
-            result.append((Int32(date.timeIntervalSince1970), author.trimmingCharacters(in: .whitespaces), messageText))
-            matched = true
-            break
+    selected = { [weak controller] peer in
+        guard case .user = peer, peer.id != context.account.peerId else {
+            ayuImportAlert(context: context, presentationData.strings.ChatImport_SelectionErrorGroupGeneric)
+            return
         }
-        if !matched, !result.isEmpty, !line.isEmpty {
-            result[result.count - 1].text += "\n" + line
-        }
+        ayuImportLocally(context: context, peer: peer, title: nil, source: source, chat: chat, completion: {
+            if let controller, let navigationController = controller.navigationController as? NavigationController {
+                navigationController.filterController(controller, animated: false)
+            }
+        })
     }
-    if let first = result.first, first.text.contains("end-to-end encrypted") {
-        result.removeFirst()
-    }
-    var authors: [String: Int] = [:]
-    for item in result {
-        authors[item.author, default: 0] += 1
-    }
-    var incomingNames = peerNames.filter { authors[$0] != nil }
-    if incomingNames.isEmpty, authors.count == 2, let least = authors.min(by: { $0.value < $1.value })?.key {
-        incomingNames = [least]
-    }
-    var lastTimestamp: Int32 = 0
-    return result.map { item -> AyuImportParsedMessage in
-        let timestamp = max(item.timestamp, lastTimestamp)
-        lastTimestamp = timestamp
-        if let attachment = ayuImportAttachmentName(item.text) {
-            return AyuImportParsedMessage(timestamp: timestamp, incoming: incomingNames.contains(item.author), text: attachment.1.trimmingCharacters(in: .whitespacesAndNewlines), attachmentName: attachment.0)
-        }
-        return AyuImportParsedMessage(timestamp: timestamp, incoming: incomingNames.contains(item.author), text: item.text, attachmentName: nil)
-    }
+    navigationController.pushViewController(controller)
 }
 
 private func ayuImportPixelSize(path: String) -> (Int32, Int32)? {
@@ -557,45 +555,99 @@ private func ayuImportAttachment(name: String, source: AyuImportSource, entries:
     }
 }
 
-private func ayuImportLocally(context: AccountContext, peer: EnginePeer, title: String?, source: AyuImportSource, completion: @escaping () -> Void) {
+private func ayuImportNames(_ peer: EnginePeer) -> [String] {
+    var names = [peer.debugDisplayTitle]
+    if case let .user(user) = peer {
+        names.append(contentsOf: [user.firstName, user.addressName, user.phone.map { "+" + $0 }].compactMap { $0 })
+    }
+    return names
+}
+
+private func ayuImportLocally(context: AccountContext, peer: EnginePeer, title: String?, source: AyuImportSource, chat: AyuGramChatImportText?, completion: @escaping () -> Void) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let locale = presentationData.strings.baseLanguageCode
-    var peerNames = Set<String>()
-    peerNames.insert(peer.debugDisplayTitle)
-    if case let .user(user) = peer {
-        if let firstName = user.firstName {
-            peerNames.insert(firstName)
+    guard let chat else {
+        let progress = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
+        ayuImportPresent(context: context, progress)
+        Queue.concurrentDefaultQueue().async {
+            let chat = ayuImportText(source)
+            Queue.mainQueue().async {
+                progress.dismiss()
+                if let chat {
+                    ayuImportLocally(context: context, peer: peer, title: title, source: source, chat: chat, completion: completion)
+                } else {
+                    ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
+                }
+            }
         }
-        if let username = user.addressName {
-            peerNames.insert(username)
+        return
+    }
+    let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+    |> deliverOnMainQueue).startStandalone(next: { accountPeer in
+        let peerNames = ayuImportNames(peer) + [title].compactMap { $0 }
+        let confirm: (String?) -> Void = { own in
+            ayuImportPresent(context: context, textAlertController(context: context, title: i18n("Ayu.ImportMode.Local", locale), text: i18n("Ayu.ImportLocalConfirm", locale, "\(chat.messages.count)", peer.debugDisplayTitle), actions: [
+                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
+                TextAlertAction(type: .defaultAction, title: presentationData.strings.ChatImport_SelectionConfirmationAlertImportAction, action: {
+                    ayuImportStoreLocally(context: context, peer: peer, peerNames: peerNames, own: own, source: source, chat: chat, completion: completion)
+                })
+            ]))
         }
-    }
-    if let title {
-        peerNames.insert(title)
-    }
+        switch chat.own(ownNames: accountPeer.map { ayuImportNames($0) } ?? [], peerNames: peerNames) {
+        case let .known(own):
+            confirm(own)
+        case .ambiguous:
+            let sheet = ActionSheetController(presentationData: presentationData)
+            var items: [ActionSheetItem] = [ActionSheetTextItem(title: i18n("Ayu.ImportWho", locale))]
+            for author in chat.authors {
+                items.append(ActionSheetButtonItem(title: author, color: .accent, action: { [weak sheet] in
+                    sheet?.dismissAnimated()
+                    confirm(author)
+                }))
+            }
+            items.append(ActionSheetButtonItem(title: i18n("Ayu.ImportWho.Nobody", locale), color: .accent, action: { [weak sheet] in
+                sheet?.dismissAnimated()
+                confirm(nil)
+            }))
+            sheet.setItemGroups([
+                ActionSheetItemGroup(items: items),
+                ActionSheetItemGroup(items: [
+                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, font: .bold, action: { [weak sheet] in
+                        sheet?.dismissAnimated()
+                    })
+                ])
+            ])
+            ayuImportPresent(context: context, sheet)
+        }
+    })
+}
+
+private func ayuImportStoreLocally(context: AccountContext, peer: EnginePeer, peerNames: [String], own: String?, source: AyuImportSource, chat: AyuGramChatImportText, completion: @escaping () -> Void) {
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let locale = presentationData.strings.baseLanguageCode
     let progress = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
     ayuImportPresent(context: context, progress)
-    let path = source.mainFile.path
+    let others = chat.authors.filter { $0 != own }
+    let peerAuthor = others.count <= 1 ? others.first : chat.match(peerNames)
     Queue.concurrentDefaultQueue().async {
-        let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         var entries: [String: SSZipEntry] = [:]
         for (entry, fileName, _) in source.otherEntries {
             entries[fileName] = entry
+            entries[(entry.path as NSString).lastPathComponent] = entry
         }
-        let messages = ayuImportParseLocal(text: text, peerNames: peerNames).map { item -> AyuGramImportedMessage in
+        let messages = chat.messages.map { item -> AyuGramImportedMessage in
             let attachment = item.attachmentName.flatMap { ayuImportAttachment(name: $0, source: source, entries: entries) }
             var text = item.text
             if attachment == nil, let name = item.attachmentName {
                 text = text.isEmpty ? "📎 " + name : "📎 " + name + "\n" + text
             }
-            return AyuGramImportedMessage(timestamp: item.timestamp, incoming: item.incoming, text: text, attachment: attachment)
+            let incoming = item.author != own
+            if incoming && item.author != peerAuthor {
+                text = text.isEmpty ? item.author + ":" : item.author + ":\n" + text
+            }
+            return AyuGramImportedMessage(timestamp: item.timestamp, incoming: incoming, text: text, attachment: attachment)
         }
         Queue.mainQueue().async {
-            guard !messages.isEmpty else {
-                progress.dismiss()
-                ayuImportAlert(context: context, i18n("Ayu.ImportChatInvalid", locale))
-                return
-            }
             let _ = (context.engine.ayuGramImportLocally(peerId: peer.id, messages: messages)
             |> deliverOnMainQueue).startStandalone(next: { count in
                 progress.dismiss()

@@ -46,20 +46,23 @@ final class AyuGramPluginStorage {
         self.previous = self.staging.appendingPathComponent("previous", isDirectory: true)
     }
 
-    func activate(source: String, python: Bool, files: URL?) throws {
-        guard !source.isEmpty, !self.swapped, !self.backedUp else {
+    func activate(source: String, python: Bool, files: URL?, entry packaged: String? = nil) throws {
+        guard packaged != nil || !source.isEmpty, !self.swapped, !self.backedUp else {
             throw CocoaError(.fileWriteUnknown)
         }
         do {
             try self.manager.createDirectory(at: self.next, withIntermediateDirectories: true)
             let entry = python ? "main.py" : "main.js"
-            var reserved = Set([entry, "kv.json"])
+            var reserved = Set(["kv.json"])
+            if packaged == nil {
+                reserved.insert(entry)
+            }
             if self.manager.fileExists(atPath: self.destination.path) {
                 let values = try self.destination.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 guard values.isDirectory == true, values.isSymbolicLink != true else {
                     throw CocoaError(.fileWriteInvalidFileName)
                 }
-                for name in ["kv.json", "files"] {
+                for name in ["kv.json", "files", "site-packages"] {
                     let existing = self.destination.appendingPathComponent(name)
                     if self.manager.fileExists(atPath: existing.path) {
                         try self.manager.copyItem(at: existing, to: self.next.appendingPathComponent(name))
@@ -75,7 +78,13 @@ final class AyuGramPluginStorage {
                     try self.manager.copyItem(at: item, to: self.next.appendingPathComponent(item.lastPathComponent))
                 }
             }
-            try source.write(to: self.next.appendingPathComponent(entry), atomically: true, encoding: .utf8)
+            if let packaged {
+                guard let main = Self.child(packaged, in: self.next), self.manager.fileExists(atPath: main.path) else {
+                    throw CocoaError(.fileReadNoSuchFile)
+                }
+            } else {
+                try source.write(to: self.next.appendingPathComponent(entry), atomically: true, encoding: .utf8)
+            }
             if self.manager.fileExists(atPath: self.destination.path) {
                 try self.manager.moveItem(at: self.destination, to: self.previous)
                 self.backedUp = true
@@ -107,7 +116,7 @@ final class AyuGramPluginStorage {
 
 final class AyuGramPluginResources {
     static let byteLimit = 64 * 1024 * 1024
-    static let entryLimit = 256
+    static let entryLimit = 2048
     private let temporary: URL
     private(set) var root: URL
 
@@ -121,7 +130,7 @@ final class AyuGramPluginResources {
         try? FileManager.default.removeItem(at: self.temporary)
     }
 
-    func unpack(_ entries: [(path: String, size: Int)], extract: (String, URL) -> Bool) throws {
+    func unpack(_ entries: [(path: String, size: Int)], extract: ([String: URL]) throws -> Void) throws {
         let manager = FileManager.default
         guard !entries.isEmpty, entries.count <= Self.entryLimit else { throw CocoaError(.fileReadCorruptFile) }
         var remaining = Self.byteLimit
@@ -141,7 +150,10 @@ final class AyuGramPluginResources {
         }
         for file in files {
             try manager.createDirectory(at: file.target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard !manager.fileExists(atPath: file.target.path), extract(file.path, file.target) else { throw CocoaError(.fileReadCorruptFile) }
+            guard !manager.fileExists(atPath: file.target.path) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        try extract(Dictionary(files.map { ($0.path, $0.target) }, uniquingKeysWith: { first, _ in first }))
+        for file in files {
             let attributes = try manager.attributesOfItem(atPath: file.target.path)
             guard attributes[.type] as? FileAttributeType == .typeRegular,
                   (attributes[.size] as? NSNumber)?.intValue == file.size else { throw CocoaError(.fileReadCorruptFile) }

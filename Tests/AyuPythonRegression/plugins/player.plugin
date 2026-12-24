@@ -1,0 +1,149 @@
+__id__ = "player"
+__name__ = "Player"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from java.util import ArrayList
+from org.telegram.messenger import MediaController, MessageObject, NotificationCenter, SharedConfig
+from org.telegram.tgnet import TLRPC
+
+NAMES = ("messagePlayingDidStart", "messagePlayingDidReset", "messagePlayingPlayStateChanged", "messagePlayingDidSeek", "messagePlayingSpeedChanged", "messagePlayingProgressDidChanged")
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+def near(name, got, want, gap=0.2):
+    log(("ok " if abs(got - want) <= gap else "BAD ") + name + ("" if abs(got - want) <= gap else " got " + repr(got) + " want " + repr(want)))
+
+
+def song(identifier, title, voice=False, dialog=555):
+    attribute = TLRPC.TL_documentAttributeAudio()
+    attribute.voice = voice
+    attribute.duration = 100
+    attribute.title = title
+    document = TLRPC.TL_document()
+    document.id = identifier
+    document.mime_type = "audio/ogg" if voice else "audio/mpeg"
+    document.attributes = ArrayList([attribute])
+    message = TLRPC.TL_message()
+    message.id = identifier
+    message.peer_id = TLRPC.TL_peerUser()
+    message.peer_id.user_id = dialog
+    message.media = TLRPC.TL_messageMediaDocument()
+    message.media.document = document
+    message.message = ""
+    return MessageObject(0, message, False, False)
+
+
+class Watcher(dynamic_proxy(NotificationCenter.NotificationCenterDelegate)):
+    def __init__(self):
+        super().__init__()
+        self.seen = []
+
+    def didReceivedNotification(self, identifier, account, args):
+        name = next((item for item in NAMES if getattr(NotificationCenter, item) == identifier), str(identifier))
+        self.seen.append((name, [item.getId() if isinstance(item, MessageObject) else item for item in args]))
+
+    def take(self, *skip):
+        found = [item for item in self.seen if item[0] not in skip]
+        self.seen = []
+        return found
+
+
+class PlayerPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.watcher = Watcher()
+        for name in NAMES:
+            NotificationCenter.getInstance(0).addObserver(self.watcher, getattr(NotificationCenter, name))
+        self.player = MediaController.getInstance()
+
+    def idle(self):
+        eq("idle", (self.player.getPlayingMessageObject(), self.player.isMessagePaused(), self.player.getDuration(), self.player.getAudioInfo()), (None, False, 0, None))
+        eq("idle list", self.player.getPlaylist().size(), 0)
+        eq("idle pause", self.player.pauseMessage(song(9, "x")), False)
+        eq("idle events", self.watcher.take(), [])
+
+    def started(self):
+        playing = self.player.getPlayingMessageObject()
+        eq("playing", (playing.getId(), playing.getDialogId(), playing.getMusicTitle()), (11, 555, "First"))
+        eq("start event", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingDidStart", [11, None])])
+        eq("same", (self.player.isPlayingMessage(playing), self.player.isPlayingMessage(song(12, "y"))), (True, False))
+        eq("duration", (self.player.getDuration(), playing.audioPlayerDuration), (100000, 100))
+        near("progress", playing.audioProgress, 0.2, 0.05)
+        info = self.player.getAudioInfo()
+        eq("info", (info.getTitle(), info.getArtist(), info.getDuration()), ("First", "Band", 100000))
+
+    def ticked(self):
+        found = [item for item in self.watcher.seen if item[0] == "messagePlayingProgressDidChanged"]
+        eq("ticks", len(found) >= 2 and found[0][1][0] == 11 and found[1][1][1] > found[0][1][1], True)
+        self.watcher.take()
+
+    def pause(self):
+        playing = self.player.getPlayingMessageObject()
+        eq("pause", (self.player.pauseMessage(playing), self.player.isMessagePaused()), (True, True))
+        eq("pause event", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingPlayStateChanged", [11])])
+        first = playing.audioProgress
+        eq("still", first == playing.audioProgress, True)
+        eq("resume", (self.player.playMessage(playing), self.player.isMessagePaused()), (True, False))
+        eq("resume event", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingPlayStateChanged", [11])])
+        eq("seek", self.player.seekToProgress(playing, 0.5), True)
+        near("sought", playing.audioProgress, 0.5, 0.02)
+        found = self.watcher.take("messagePlayingProgressDidChanged")
+        eq("seek event", [(name, args[0]) for name, args in found], [("messagePlayingDidSeek", 11)])
+        eq("foreign seek", self.player.seekToProgress(song(50, "z"), 0.5), False)
+        self.player.setPlaybackSpeed(True, 1.5)
+        eq("speed", (self.player.getPlaybackSpeed(True), self.player.getPlaybackSpeed(False)), (1.5, 1.0))
+        eq("speed event", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingSpeedChanged", [])])
+
+    def quiet(self):
+        eq("no echo", self.watcher.take("messagePlayingProgressDidChanged"), [])
+
+    def order(self):
+        eq("order", (SharedConfig.shuffleMusic, SharedConfig.playOrderReversed, SharedConfig.repeatMode), (False, False, 0))
+        self.player.toggleShuffleMusic(2)
+        SharedConfig.toggleRepeatMode()
+        eq("shuffled", (SharedConfig.shuffleMusic, SharedConfig.playOrderReversed, SharedConfig.repeatMode), (True, False, 1))
+        self.player.toggleShuffleMusic(2)
+        SharedConfig.toggleRepeatMode()
+        eq("one", (SharedConfig.shuffleMusic, SharedConfig.repeatMode), (False, 2))
+
+    def playlist(self):
+        self.items = [song(21, "One"), song(22, "Two"), song(23, "Three")]
+        eq("playlist", self.player.setPlaylist(ArrayList(self.items), self.items[1], 0), True)
+        eq("now", (self.player.getPlayingMessageObject().getId(), self.player.getPlaylist().size(), self.player.getPlayingMessageObjectNum()), (22, 3, 1))
+        eq("switch events", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingDidReset", [11, False]), ("messagePlayingDidStart", [22, 11])])
+
+    def late(self):
+        eq("old state ignored", self.player.getPlayingMessageObject().getId(), 22)
+        eq("no flapping", self.watcher.take("messagePlayingProgressDidChanged"), [])
+
+    def confirmed(self):
+        eq("confirmed", (self.player.getPlayingMessageObject().getId(), self.player.isMessagePaused(), self.player.isDownloadingCurrentMessage()), (22, False, False))
+        eq("confirmed events", self.watcher.take("messagePlayingProgressDidChanged"), [])
+        self.player.playNextMessage()
+
+    def stepped(self):
+        eq("next", self.player.getPlayingMessageObject().getId(), 23)
+        eq("next events", self.watcher.take("messagePlayingProgressDidChanged"), [("messagePlayingDidReset", [22, False]), ("messagePlayingDidStart", [23, 22])])
+        self.player.cleanupPlayer(True, True)
+        eq("stopped", (self.player.getPlayingMessageObject(), self.watcher.take("messagePlayingProgressDidChanged")), (None, [("messagePlayingDidReset", [23, True])]))
+
+    def refused(self):
+        eq("voice", self.player.playMessage(song(31, "", True)), True)
+        eq("voice kind", (self.player.getPlayingMessageObject().isVoice(), self.player.getAudioInfo()), (True, None))
+        self.watcher.take()
+
+    def failed(self):
+        eq("refused", (self.player.getPlayingMessageObject(), self.watcher.take()), (None, [("messagePlayingDidReset", [31, True])]))
+        text = TLRPC.TL_message()
+        text.id = 40
+        text.message = "text"
+        text.peer_id = TLRPC.TL_peerUser()
+        text.peer_id.user_id = 555
+        eq("text opens the chat", self.player.playMessage(MessageObject(0, text, False, False)), True)
+
+    def lost(self):
+        playing = self.player.getPlayingMessageObject()
+        eq("unknown message", (playing.getId(), playing.getMusicTitle(), playing.getMusicAuthor()), (77, "Lost", "Nobody"))

@@ -101,7 +101,31 @@ let mixed = Backup.describe(["files": ["AyuGramAppearance/sample.jpg": marker, "
 precondition(mixed.files == 1 && mixed.skippedFiles == 2)
 let outOfRange = Backup.describe(["standard": ["stickerSize": UInt32.max, "ayugram.adaptiveIcons.accent": UInt32.max]])
 precondition(outOfRange.settings == 1)
+let messageStyleKey = "ayugram.messageStyle.v1"
+var restoredStyles: [Int32] = []
+Backup.messageStyleRestored = { restoredStyles.append($0) }
+precondition(Backup.messageStyle == nil && testDefaults.object(forKey: messageStyleKey) == nil)
+for style in [0, 1, 2] as [Int32] {
+    Backup.messageStyle = style
+    let (styleURL, styleSummary) = try Backup.export(includeFiles: false, build: "1.0 (1)")
+    let stylePayload = try Backup.read(styleURL)
+    precondition((stylePayload["standard"] as! [String: Any])[messageStyleKey] as? Int == Int(style))
+    precondition(restoredStyles.isEmpty)
+    testDefaults.removeObject(forKey: messageStyleKey)
+    precondition(Backup.messageStyle == nil && Backup.describe(stylePayload).settings == styleSummary.settings)
+    precondition(Backup.apply(stylePayload).settings == styleSummary.settings)
+    precondition(Backup.messageStyle == style && restoredStyles == [style])
+    restoredStyles.removeAll()
+}
+for wrong in [3, -1, 1.5, "1", Data([1])] as [Any] {
+    let payload = ["standard": [messageStyleKey: wrong]]
+    precondition(Backup.describe(payload).settings == 0 && Backup.apply(payload).settings == 0)
+}
+precondition(Backup.apply(["group": [messageStyleKey: 1]]).settings == 0)
+precondition(Backup.messageStyle == 2 && restoredStyles.isEmpty)
+testDefaults.removeObject(forKey: messageStyleKey)
 let restored = Backup.apply(full)
+precondition(Backup.messageStyle == nil && restoredStyles.isEmpty)
 precondition(restored.files == fullSummary.files && restored.settings == fullSummary.settings && restored.skippedFiles == 0)
 let oversized = sandbox.appendingPathComponent("size-check")
 try Data().write(to: oversized)
@@ -153,4 +177,4 @@ Rules.reloadFromStore()
 precondition(rulesGroup.data(forKey: Rules.storageKey) == nil)
 let rulesRestore = Backup.apply(["standard": [Rules.storageKey: rulesData]])
 precondition(rulesRestore.settings == 1 && Rules.current == rules && rulesGroup.data(forKey: Rules.storageKey) == rulesData)
-print("AyuGram backup: settings-only, media, private fields, legacy restore, file limits and linked assets passed")
+print("AyuGram backup: settings-only, media, private fields, legacy restore, message style, file limits and linked assets passed")

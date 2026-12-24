@@ -1,0 +1,271 @@
+__id__ = "java_kit"
+__name__ = "Java"
+import os
+import traceback
+from base_plugin import BasePlugin
+from file_utils import get_cache_dir
+from java import dynamic_proxy, jarray, jbyte, jint, jclass
+from java.io import ByteArrayInputStream, ByteArrayOutputStream, DataInputStream, DataOutputStream, EOFException, File, FileInputStream, FileOutputStream, RandomAccessFile
+from java.lang import Runnable, String, System
+from java.lang.ref import SoftReference, WeakReference
+from java.lang.reflect import InvocationHandler, Modifier
+from java.lang.reflect import Array as ReflectArray
+from java.lang.reflect import Proxy as ReflectProxy
+from java.math import BigDecimal, BigInteger, MathContext, RoundingMode
+from java.net import InetAddress, InetSocketAddress, Proxy, Socket
+from java.nio.charset import StandardCharsets
+from java.nio.file import Files, NoSuchFileException, Paths, StandardCopyOption, StandardOpenOption
+from java.text import SimpleDateFormat, DateFormat
+from java.time import DayOfWeek, Duration, Instant, LocalDate, LocalDateTime, LocalTime, Month, OffsetDateTime, Period, ZoneId, ZoneOffset, ZonedDateTime
+from java.time.format import DateTimeFormatter, DateTimeParseException, TextStyle
+from java.time.temporal import ChronoUnit
+from java.util import ArrayList, BitSet, Calendar, Date, GregorianCalendar, HashMap, Locale, PriorityQueue, Scanner, TimeZone, TreeMap
+from java.util.zip import Adler32, CRC32, Deflater, GZIPInputStream, GZIPOutputStream, Inflater, ZipEntry, ZipException, ZipFile, ZipInputStream, ZipOutputStream
+
+
+class Java(BasePlugin):
+    def same(self, name, got, want):
+        self.total += 1
+        if got != want:
+            self.log("FAIL " + name + ": " + repr(got) + " instead of " + repr(want))
+
+    def fails(self, name, kind, action):
+        self.total += 1
+        try:
+            action()
+        except kind:
+            return
+        except Exception as error:
+            self.log("FAIL " + name + ": " + type(error).__name__ + " " + str(error))
+            return
+        self.log("FAIL " + name + ": nothing was raised")
+
+    def on_plugin_load(self):
+        self.total = 0
+        self.base = os.path.join(get_cache_dir(), "java")
+        os.makedirs(self.base, exist_ok=True)
+        for part in (self.zips, self.paths, self.numbers, self.dates, self.legacy, self.reading, self.reflection, self.network):
+            try:
+                part()
+            except Exception:
+                self.log("FAIL " + traceback.format_exc())
+        self.log("java = " + str(self.total))
+
+    def zips(self):
+        path = self.base + "/a.zip"
+        out = ZipOutputStream(FileOutputStream(File(path)))
+        out.setLevel(Deflater.BEST_COMPRESSION)
+        for name, text in (("a.txt", "hello " * 50), ("dir/b.bin", "x")):
+            out.putNextEntry(ZipEntry(name))
+            out.write(String(text).encode("utf-8"))
+            out.closeEntry()
+        out.close()
+        archive = ZipFile(path)
+        self.same("zip size", archive.size(), 2)
+        entry = archive.getEntry("a.txt")
+        self.same("zip entry", (entry.getSize(), entry.isDirectory(), archive.getEntry("none")), (300, False, None))
+        self.same("zip text", archive.getInputStream(entry).readAllBytes(), b"hello " * 50)
+        names = []
+        entries = archive.entries()
+        while entries.hasMoreElements():
+            names.append(entries.nextElement().getName())
+        self.same("zip names", names, ["a.txt", "dir/b.bin"])
+        archive.close()
+        stream = ZipInputStream(FileInputStream(path))
+        found = {}
+        entry = stream.getNextEntry()
+        while entry is not None:
+            buffer = jarray(jbyte)(16)
+            data = b""
+            count = stream.read(buffer)
+            while count > 0:
+                data += bytes(buffer[:count])
+                count = stream.read(buffer)
+            found[entry.getName()] = len(data)
+            stream.closeEntry()
+            entry = stream.getNextEntry()
+        self.same("zip stream", found, {"a.txt": 300, "dir/b.bin": 1})
+        self.same("zip of nothing", ZipInputStream(ByteArrayInputStream(b"not a zip")).getNextEntry(), None)
+        self.fails("zip broken", ZipException, lambda: ZipFile(self.write("bad.zip", b"nope")))
+        packed = ByteArrayOutputStream()
+        gzip = GZIPOutputStream(packed)
+        gzip.write(b"payload")
+        gzip.close()
+        self.same("gzip", GZIPInputStream(ByteArrayInputStream(packed.toByteArray())).readAllBytes(), b"payload")
+        crc = CRC32()
+        crc.update(b"123456789")
+        adler = Adler32()
+        adler.update(b"Wikipedia")
+        self.same("checksums", (crc.getValue(), adler.getValue()), (0xcbf43926, 0x11e60398))
+        worker = Deflater()
+        worker.setInput(b"abc" * 100)
+        worker.finish()
+        chunk = jarray(jbyte)(256)
+        size = worker.deflate(chunk)
+        other = Inflater()
+        other.setInput(chunk, 0, size)
+        target = jarray(jbyte)(400)
+        self.same("inflate", (other.inflate(target), other.finished(), bytes(target[:6])), (300, True, b"abcabc"))
+
+    def write(self, name, data):
+        path = self.base + "/" + name
+        with open(path, "wb") as file:
+            file.write(data)
+        return path
+
+    def paths(self):
+        path = Paths.get(self.base, "nio", "one.txt")
+        Files.createDirectories(path.getParent())
+        Files.write(path, String("first\nsecond\n").getBytes(StandardCharsets.UTF_8) if hasattr(str, "getBytes") else b"first\nsecond\n")
+        Files.write(path, b"third", StandardOpenOption.APPEND)
+        self.same("nio lines", list(Files.readAllLines(path)), ["first", "second", "third"])
+        self.same("nio names", (str(path.getFileName()), path.getParent().getFileName().toString(), path.toFile().getName()), ("one.txt", "nio", "one.txt"))
+        Files.copy(path, path.resolveSibling("two.txt"), StandardCopyOption.REPLACE_EXISTING)
+        Files.move(path, path.resolveSibling("three.txt"))
+        self.same("nio list", sorted(str(item.getFileName()) for item in Files.list(path.getParent())), ["three.txt", "two.txt"])
+        self.same("nio walk", Files.walk(Paths.get(self.base, "nio")).count(), 3)
+        self.same("nio exists", (Files.exists(path), Files.isDirectory(path.getParent()), Files.size(path.resolveSibling("two.txt"))), (False, True, 18))
+        self.fails("nio missing", NoSuchFileException, lambda: Files.readAllBytes(path))
+        self.fails("nio delete", NoSuchFileException, lambda: Files.delete(path))
+        self.same("nio relative", str(Paths.get("/a/b").relativize(Paths.get("/a/c/d"))), "../c/d")
+        self.same("nio normal", str(Paths.get("/a/./b/../c").normalize()), "/a/c")
+        self.same("file path", File(self.base).toPath().resolve("x").toString(), self.base + "/x")
+        access = RandomAccessFile(self.base + "/raf.bin", "rw")
+        access.writeInt(-2)
+        access.writeUTF("hé")
+        access.seek(0)
+        self.same("random access", (access.readInt(), access.readUTF(), access.length(), access.getFilePointer()), (-2, "hé", 9, 9))
+        access.close()
+        memory = ByteArrayOutputStream()
+        data = DataOutputStream(memory)
+        data.writeInt(258)
+        data.writeLong(-1)
+        data.writeDouble(1.5)
+        data.writeBoolean(True)
+        data.writeUTF("ok")
+        data.flush()
+        back = DataInputStream(ByteArrayInputStream(memory.toByteArray()))
+        self.same("data stream", (back.readInt(), back.readLong(), back.readDouble(), back.readBoolean(), back.readUTF()), (258, -1, 1.5, True, "ok"))
+        self.fails("data end", EOFException, back.readInt)
+
+    def numbers(self):
+        big = BigInteger("123456789012345678901234567890")
+        self.same("bigint", big.multiply(BigInteger.TEN).add(BigInteger.ONE).toString(), "1234567890123456789012345678901")
+        self.same("bigint sign", (BigInteger.valueOf(-7).divide(BigInteger.valueOf(2)).intValue(), BigInteger.valueOf(-7).remainder(BigInteger.valueOf(2)).intValue(), BigInteger.valueOf(-7).mod(BigInteger.valueOf(2)).intValue()), (-3, -1, 1))
+        self.same("bigint pow", BigInteger("4").modPow(BigInteger("13"), BigInteger("497")).intValue(), 445)
+        self.same("bigint radix", (BigInteger("ff", 16).intValue(), BigInteger.valueOf(255).toString(16), BigInteger(1, b"\xff\x00").toString()), (255, "ff", "65280"))
+        self.same("bigint bytes", list(BigInteger.valueOf(128).toByteArray()), [0, 128])
+        self.same("bigint wrap", BigInteger("4294967297").intValue(), 1)
+        self.same("bigint prime", (BigInteger("1000000007").isProbablePrime(20), BigInteger("1000000008").isProbablePrime(20)), (True, False))
+        self.fails("bigint zero", ArithmeticError, lambda: BigInteger.ONE.divide(BigInteger.ZERO))
+        self.fails("bigint text", ValueError, lambda: BigInteger("12x"))
+        price = BigDecimal("10.25")
+        self.same("decimal", (price.add(BigDecimal("0.75")).toString(), price.multiply(BigDecimal("2")).toString(), price.negate().toString()), ("11.00", "20.50", "-10.25"))
+        self.same("decimal scale", (price.setScale(1, RoundingMode.HALF_UP).toString(), price.setScale(1, RoundingMode.HALF_EVEN).toString(), BigDecimal("2.5").setScale(0, RoundingMode.DOWN).toPlainString()), ("10.3", "10.2", "2"))
+        self.same("decimal divide", (BigDecimal("10").divide(BigDecimal("3"), 4, RoundingMode.HALF_UP).toString(), BigDecimal("1").divide(BigDecimal("8")).toString(), BigDecimal("1").divide(BigDecimal("3"), MathContext(5)).toString()), ("3.3333", "0.125", "0.33333"))
+        self.fails("decimal endless", ArithmeticError, lambda: BigDecimal.ONE.divide(BigDecimal("3")))
+        self.same("decimal zeros", (BigDecimal("100").stripTrailingZeros().toPlainString(), BigDecimal.valueOf(0.1).toString(), BigDecimal("1.0").compareTo(BigDecimal("1.00"))), ("100", "0.1", 0))
+
+    def dates(self):
+        day = LocalDate.of(2024, 1, 31)
+        self.same("date plus", (day.plusMonths(1).toString(), day.plusDays(1).toString(), day.minusYears(1).toString(), day.withDayOfMonth(5).toString()), ("2024-02-29", "2024-02-01", "2023-01-31", "2024-01-05"))
+        self.same("date parts", (day.getDayOfWeek().toString(), day.getMonth().toString(), day.getMonthValue(), day.lengthOfMonth(), day.isLeapYear()), ("WEDNESDAY", "JANUARY", 1, 31, True))
+        self.same("days between", ChronoUnit.DAYS.between(LocalDate.of(2024, 1, 1), LocalDate.of(2025, 1, 1)), 366)
+        period = Period.between(LocalDate.of(2020, 2, 29), LocalDate.of(2024, 12, 24))
+        self.same("period", (period.getYears(), period.getMonths(), period.getDays(), period.toString()), (4, 9, 25, "P4Y9M25D"))
+        moment = LocalDateTime.of(2024, 12, 24, 9, 5, 7)
+        self.same("format", moment.format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")), "24.12.2024 09:05:07")
+        self.same("format names", (moment.format(DateTimeFormatter.ofPattern("d MMMM yyyy, EEEE", Locale("ru"))), moment.format(DateTimeFormatter.ofPattern("LLLL", Locale("uk"))), moment.format(DateTimeFormatter.ofPattern("EEE, MMM d h:mm a", Locale.ENGLISH))), ("24 декабря 2024, вторник", "грудень", "Tue, Dec 24 9:05 AM"))
+        self.same("iso", (moment.toString(), LocalDateTime.parse("2024-12-24T09:05:07").equals(moment) if hasattr(moment, "equals") else True, moment.format(DateTimeFormatter.ISO_LOCAL_DATE)), ("2024-12-24T09:05:07", True, "2024-12-24"))
+        self.same("parse", LocalDate.parse("24.12.2024", DateTimeFormatter.ofPattern("dd.MM.yyyy")).toString(), "2024-12-24")
+        self.fails("parse bad", DateTimeParseException, lambda: LocalDate.parse("24/12/2024"))
+        self.same("time", (LocalTime.parse("23:30").plusMinutes(45).toString(), LocalTime.of(5, 0).isBefore(LocalTime.NOON), LocalTime.of(1, 2, 3).toSecondOfDay()), ("00:15", True, 3723))
+        instant = Instant.ofEpochSecond(1700000000)
+        self.same("instant", (instant.toString(), instant.toEpochMilli(), Instant.parse("2023-11-14T22:13:20Z").getEpochSecond()), ("2023-11-14T22:13:20Z", 1700000000000, 1700000000))
+        kyiv = instant.atZone(ZoneId.of("Europe/Kyiv"))
+        self.same("zoned", (kyiv.getHour(), kyiv.toLocalDate().toString(), kyiv.toString()), (0, "2023-11-15", "2023-11-15T00:13:20+02:00[Europe/Kyiv]"))
+        self.same("offset", OffsetDateTime.parse("2024-01-01T00:00:00+03:00").toInstant().toString(), "2023-12-31T21:00:00Z")
+        self.same("zone shift", ZonedDateTime.of(2024, 7, 1, 12, 0, 0, 0, ZoneId.of("Europe/Kyiv")).withZoneSameInstant(ZoneOffset.UTC).getHour(), 9)
+        span = Duration.between(LocalDateTime.of(2024, 1, 1, 0, 0), LocalDateTime.of(2024, 1, 2, 3, 4, 5))
+        self.same("duration", (span.toHours(), span.toMinutesPart(), span.getSeconds(), span.toString(), Duration.ofMinutes(90).toString(), Duration.ofMillis(1500).toMillis()), (27, 4, 97445, "PT27H4M5S", "PT1H30M", 1500))
+        self.same("enums", (DayOfWeek.of(1).plus(8).toString(), Month.of(12).plus(1).toString(), DayOfWeek.MONDAY.getDisplayName(TextStyle.FULL, Locale("ru")), Month.MAY.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)), ("TUESDAY", "JANUARY", "понедельник", "May"))
+        self.same("truncate", moment.truncatedTo(ChronoUnit.HOURS).toString(), "2024-12-24T09:00")
+        self.same("epoch day", (LocalDate.ofEpochDay(0).toString(), LocalDate.of(1970, 1, 11).toEpochDay()), ("1970-01-01", 10))
+        self.same("start of day", LocalDate.of(2024, 3, 1).atStartOfDay(ZoneOffset.UTC).toEpochSecond(), 1709251200)
+
+    def legacy(self):
+        form = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        form.setTimeZone(TimeZone.getTimeZone("UTC"))
+        self.same("simple format", form.format(Date(1700000000123)), "2023-11-14T22:13:20.123Z")
+        self.same("simple parse", form.parse("2023-11-14T22:13:20.123Z").getTime(), 1700000000123)
+        shifted = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
+        shifted.setTimeZone(TimeZone.getTimeZone("GMT+3"))
+        self.same("simple zone", (shifted.format(Date(1700000000000)), shifted.parse("2023-11-15T01:13:20+03:00").getTime()), ("2023-11-15T01:13:20+03:00", 1700000000000))
+        names = SimpleDateFormat("d MMM yyyy, EE", Locale("ru"))
+        names.setTimeZone(TimeZone.getTimeZone("UTC"))
+        self.same("simple names", (names.format(Date(1700000000000)), names.parse("1 янв. 2024, пн").getTime()), ("14 нояб. 2023, вт", 1704067200000))
+        compact = SimpleDateFormat("yyyyMMddHHmmss")
+        compact.setTimeZone(TimeZone.getTimeZone("UTC"))
+        self.same("simple compact", compact.parse("20231114221320").getTime(), 1700000000000)
+        self.fails("simple bad", ValueError, lambda: compact.parse("abc"))
+        self.same("simple rest", SimpleDateFormat("HH:mm").parse("10:20 and more").getMinutes(), 20)
+        zone = TimeZone.getTimeZone("Europe/Kyiv")
+        self.same("zone", (zone.getID(), zone.getRawOffset(), zone.getOffset(1720000000000), zone.useDaylightTime(), TimeZone.getTimeZone("Nowhere").getID()), ("Europe/Kyiv", 7200000, 10800000, True, "GMT"))
+        calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+        calendar.setTimeInMillis(1700000000000)
+        self.same("calendar", [calendar.get(field) for field in (Calendar.YEAR, Calendar.MONTH, Calendar.DAY_OF_MONTH, Calendar.HOUR_OF_DAY, Calendar.MINUTE, Calendar.DAY_OF_WEEK, Calendar.AM_PM, Calendar.HOUR)], [2023, 10, 14, 22, 13, Calendar.TUESDAY, Calendar.PM, 10])
+        calendar.add(Calendar.MONTH, 4)
+        calendar.set(Calendar.DAY_OF_MONTH, 31)
+        calendar.set(Calendar.HOUR_OF_DAY, 0)
+        self.same("calendar set", (calendar.get(Calendar.MONTH), calendar.get(Calendar.DAY_OF_MONTH), calendar.getActualMaximum(Calendar.DAY_OF_MONTH)), (2, 31, 31))
+        calendar.setFirstDayOfWeek(Calendar.MONDAY)
+        calendar.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        self.same("calendar week", (calendar.get(Calendar.DAY_OF_MONTH), calendar.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale("ru")), calendar.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.SHORT, Locale.ENGLISH)), (25, "марта", "Mon"))
+        self.same("gregorian", GregorianCalendar(2024, Calendar.FEBRUARY, 29).getTime().getMonth(), 1)
+        self.same("date text", DateFormat.getDateInstance(DateFormat.LONG, Locale("ru")).format(GregorianCalendar(2024, 4, 9).getTime()), "9 мая 2024")
+
+    def reading(self):
+        scanner = Scanner("12 3.5 word\nrest of line\nlast")
+        self.same("scanner", (scanner.nextInt(), scanner.nextDouble(), scanner.hasNextInt(), scanner.next(), scanner.nextLine(), scanner.nextLine(), scanner.hasNextLine(), scanner.nextLine(), scanner.hasNext()), (12, 3.5, False, "word", "", "rest of line", True, "last", False))
+        self.same("scanner whole", Scanner(ByteArrayInputStream(b"a b\nc")).useDelimiter("\\A").next(), "a b\nc")
+        bits = BitSet()
+        bits.set(1, 4)
+        bits.clear(2)
+        self.same("bits", (bits.cardinality(), bits.get(3), bits.nextSetBit(2), bits.toString()), (2, True, 3, "{1, 3}"))
+        tree = TreeMap()
+        for key in (5, 1, 3):
+            tree.put(key, str(key))
+        self.same("tree", (list(tree.keySet()), tree.firstKey(), tree.lastEntry().getValue(), tree.floorKey(4), tree.higherKey(5), tree.toString()), ([1, 3, 5], 1, "5", 3, None, "{1=1, 3=3, 5=5}"))
+        heap = PriorityQueue()
+        for value in (5, 1, 3):
+            heap.add(value)
+        self.same("heap", (heap.poll(), heap.peek(), heap.size()), (1, 3, 2))
+
+    def reflection(self):
+        grid = ReflectArray.newInstance(jclass("java.lang.Integer").TYPE if False else jclass("java.lang.String"), 2, 3)
+        self.same("array", (ReflectArray.getLength(grid), len(grid[0]), grid[1][2]), (2, 3, None))
+        self.same("modifier", (Modifier.isStatic(9), Modifier.isPrivate(9)), (True, False))
+        calls = []
+
+        class Handler(dynamic_proxy(InvocationHandler)):
+            def invoke(self, proxy, method, args):
+                calls.append((method.getName(), list(args) if args else None))
+                return 7
+        listener = ReflectProxy.newProxyInstance(None, [Runnable], Handler())
+        self.same("proxy", (listener.run(), listener.accept("x"), calls), (7, 7, [("run", None), ("accept", ["x"])]))
+        weak = WeakReference(self)
+        self.same("references", (weak.get() is self, SoftReference("text").get(), WeakReference(None).get()), (True, "text", None))
+        weak.clear()
+        self.same("reference clear", weak.get(), None)
+
+    def network(self):
+        address = InetSocketAddress("127.0.0.1", 80)
+        self.same("address", (address.getPort(), address.getHostName(), InetAddress.getByName("127.0.0.1").getHostAddress(), Proxy(Proxy.Type.SOCKS, address).address().getPort()), (80, "127.0.0.1", "127.0.0.1", 80))
+        port = int(self.get_setting("port", 0))
+        if port:
+            link = Socket("127.0.0.1", port)
+            link.setSoTimeout(3000)
+            link.getOutputStream().write(b"ping\n")
+            self.same("socket", link.getInputStream().readAllBytes(), b"PING\n")
+            link.close()
+            self.same("socket closed", link.isClosed(), True)

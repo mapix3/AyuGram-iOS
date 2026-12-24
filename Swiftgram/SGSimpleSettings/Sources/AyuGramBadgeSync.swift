@@ -35,6 +35,9 @@ public final class AyuGramBadgeSync {
     }
 
     public func refresh(force: Bool = false) {
+        guard let url = AyuGramServer.url("/badges") else {
+            return
+        }
         lock.lock()
         let now = Date().timeIntervalSince1970
         if refreshing || (!force && now - lastRefresh < 300.0) {
@@ -44,9 +47,6 @@ public final class AyuGramBadgeSync {
         refreshing = true
         lastRefresh = now
         lock.unlock()
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/badges") else {
-            return
-        }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
         let session = URLSession(configuration: .ephemeral)
         session.dataTask(with: request, completionHandler: { data, response, _ in
@@ -145,7 +145,7 @@ public final class AyuGramBadgeSync {
     }
 
     private func post(_ path: String, _ body: [String: Any], completion: @escaping (Int, [String: Any]) -> Void) {
-        guard let url = URL(string: AyuGramSecurity.relayURL + path), let data = try? JSONSerialization.data(withJSONObject: body) else {
+        guard let url = AyuGramServer.url(path), let data = try? JSONSerialization.data(withJSONObject: body) else {
             completion(0, [:])
             return
         }

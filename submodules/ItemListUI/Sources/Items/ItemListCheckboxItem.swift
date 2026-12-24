@@ -15,7 +15,7 @@ public enum ItemListCheckboxItemColor {
     case secondary
 }
 
-public class ItemListCheckboxItem: ListViewItem, ItemListItem {
+public class ItemListCheckboxItem: ListViewItem, ItemListTitledItem {
     public enum IconPlacement {
         case `default`
         case check
@@ -43,6 +43,10 @@ public class ItemListCheckboxItem: ListViewItem, ItemListItem {
     let action: () -> Void
     let deleteAction: (() -> Void)?
     public let tag: Any?
+    
+    public var focusTitle: String {
+        return self.title
+    }
     
     public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, iconSize: CGSize? = nil, iconPlacement: IconPlacement = .default, title: String, subtitle: String? = nil, style: ItemListCheckboxItemStyle, color: ItemListCheckboxItemColor = .accent, textColor: TextColor = .primary, checked: Bool, enabled: Bool = true, zeroSeparatorInsets: Bool, sectionId: ItemListSectionId, action: @escaping () -> Void, deleteAction: (() -> Void)? = nil, tag: Any? = nil) {
         self.presentationData = presentationData

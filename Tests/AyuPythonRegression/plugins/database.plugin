@@ -1,0 +1,144 @@
+__id__ = "database"
+__name__ = "Database"
+from base_plugin import BasePlugin
+from android_utils import log
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class DatabasePlugin(BasePlugin):
+    def rows(self):
+        from org.telegram.messenger import MessagesStorage
+        from org.telegram.tgnet import TLRPC
+        base = MessagesStorage.getInstance(0).getDatabase()
+        cursor = base.queryFinalized("SELECT data, mid, date FROM messages_v2 WHERE uid = " + str(77) + " ORDER BY date DESC LIMIT 100")
+        texts = []
+        while cursor.next():
+            data = cursor.byteBufferValue(0)
+            message = TLRPC.Message.TLdeserialize(data, data.readInt32(False), False)
+            data.reuse()
+            texts.append((cursor.intValue(1), message.message))
+        cursor.dispose()
+        eq("rows", texts, [(3, "three"), (2, "two"), (1, "one")])
+        cursor = base.queryFinalized("SELECT COUNT(*) FROM messages_v2 WHERE uid = ?", 77)
+        cursor.next()
+        eq("count", cursor.intValue(0), 3)
+        cursor = base.queryFinalized("SELECT mid FROM messages_v2 WHERE uid IN (77, 5) AND out = 1")
+        eq("out", cursor.next() and cursor.intValue(0), 2)
+
+    def people(self):
+        from org.telegram.messenger import MessagesStorage
+        from org.telegram.tgnet import TLRPC
+        store = MessagesStorage.getInstance(0)
+        base = store.getDatabase()
+        cursor = base.queryFinalized("SELECT data, name FROM users WHERE uid = 77")
+        eq("found", cursor.next(), True)
+        data = cursor.byteBufferValue(0)
+        user = TLRPC.User.TLdeserialize(data, data.readInt32(False), False)
+        eq("user", (user.id, user.first_name, cursor.stringValue(1)), (77, "Kate", "kate;;;kate_x"))
+        cursor = base.queryFinalized("SELECT did, unread_count, last_mid FROM dialogs ORDER BY date DESC")
+        found = []
+        while cursor.next():
+            found.append((cursor.longValue(0), cursor.intValue(1), cursor.intValue(2)))
+        eq("dialogs", found, [(77, 4, 3), (-100, 0, 9)])
+        cursor = base.queryFinalized("SELECT name FROM chats WHERE uid = 100")
+        eq("chat", cursor.next() and cursor.stringValue(0), "team")
+        eq("internal", [user.id for user in store.getUsersInternal("77", None)], [77])
+        eq("read", store.getDialogReadMax(False, 77), 1)
+
+    def joined(self):
+        from org.telegram.messenger import MessagesStorage
+        base = MessagesStorage.getInstance(0).getDatabase()
+        cursor = base.queryFinalized("SELECT d.did, d.last_mid, m.date FROM dialogs as d LEFT JOIN messages_v2 as m ON d.last_mid = m.mid AND d.did = m.uid ORDER BY d.date DESC LIMIT 10")
+        found = []
+        while cursor.next():
+            found.append((cursor.longValue(0), cursor.intValue(1), cursor.intValue(2)))
+        eq("joined", found, [(77, 3, 300), (-100, 9, 0)])
+        eq("exists", (base.tableExists("messages_v2"), base.tableExists("nothing")), (True, False))
+        eq("empty", base.queryFinalized("SELECT * FROM enc_chats").next(), False)
+
+    def writes(self):
+        from org.telegram.messenger import MessagesStorage
+        base = MessagesStorage.getInstance(0).getDatabase()
+        state = base.executeFast("REPLACE INTO keyvalue VALUES(?, ?)")
+        state.requery()
+        state.bindString(1, "a")
+        state.bindString(2, "b")
+        eq("step", state.step(), 1)
+        state.dispose()
+        cursor = base.queryFinalized("SELECT value FROM keyvalue WHERE id = 'a'")
+        eq("kept", cursor.next() and cursor.stringValue(0), "b")
+
+    def paints(self):
+        from org.telegram.ui.ActionBar import Theme
+        eq("theme", Theme.getThemePaint("paintDivider") is Theme.dividerPaint, True)
+
+    def listed(self):
+        from org.telegram.messenger import MessagesController
+        found = MessagesController.getInstance(0).getAllDialogs()
+        eq("ids", [(item.id, item.last_message_date, item.pinnedNum, item.isFolder) for item in found], [(77, 300, 1, False), (-100, 200, 0, False)])
+        eq("missing", (found.get(0).folder_id, found.get(0).draft), (0, None))
+
+    def persons(self):
+        from org.telegram.messenger import MessagesController
+        from org.telegram.tgnet import TLRPC
+        user = MessagesController.getInstance(0).getUser(77)
+        eq("seen", (user.status.expires, isinstance(user.status, TLRPC.TL_userStatusOffline)), (1700000000, True))
+        other = MessagesController.getInstance(0).getUser(78)
+        eq("recently", (other.status.expires, other.status.by_me, other.photo.photo_big), (-100, False, None))
+        eq("big", (user.photo.photo_big.volume_id, user.photo.photo_big.local_id, user.photo.photo_small.local_id, user.photo.photo_big.dc_id), (-900, 99, 97, 2))
+        member = TLRPC.TL_channelParticipant()
+        member.user_id = 77
+        eq("member", (member.peer.user_id, isinstance(member.peer, TLRPC.TL_peerUser)), (77, True))
+        from org.telegram.messenger import MessageObject
+        eq("peer", MessageObject.getPeerId(member.peer), 77)
+
+    def messages(self):
+        from org.telegram.messenger import MessagesStorage
+        old = MessagesStorage.getInstance(0).getMessage(77, 1)
+        new = MessagesStorage.getInstance(0).getMessage(77, 3)
+        eq("unread", (old.unread, new.unread, new.dialog_id, new.media_unread), (False, True, 77, False))
+        counts = new.reactions.results
+        eq("chosen", [(item.chosen, item.count) for item in counts], [(True, 2), (False, 5)])
+
+    def photos(self):
+        from org.telegram.messenger import MessagesStorage, FileLoader, AndroidUtilities, ImageLocation, MessagesController
+        message = MessagesStorage.getInstance(0).getMessage(77, 3)
+        photo = message.media.photo
+        size = FileLoader.getClosestPhotoSizeWithSize(photo.sizes, AndroidUtilities.getPhotoSize())
+        eq("size", (size.w, size.size, size.location.volume_id), (800, 5000, -55))
+        loader = FileLoader.getInstance(0)
+        path = loader.getPathToAttach(size, True)
+        eq("path", str(path.getAbsolutePath()).endswith("photo.jpg"), True)
+        eq("name", FileLoader.getAttachFileName(size), "-55_121.jpg")
+        user = MessagesController.getInstance(0).getUser(77)
+        eq("avatar", str(loader.getPathToAttach(user.photo.photo_big, True).getAbsolutePath()).endswith("avatar.jpg"), True)
+        loader.loadFile(ImageLocation.getForUser(user, ImageLocation.TYPE_BIG), user, "jpg", 0, 1)
+        loader.loadFile(ImageLocation.getForObject(size, photo), message, "jpg", 0, 1)
+
+    def names(self):
+        from org.telegram.tgnet import TLRPC, SerializedData, NativeByteBuffer
+        point = TLRPC.TL_inputGeoPoint()
+        point.lat = 50.5
+        point._long = 30.5
+        eq("long", point._long, 30.5)
+        data = SerializedData()
+        point.serializeToStream(data)
+        copy = TLRPC.InputGeoPoint.TLdeserialize(SerializedData(data.toByteArray()), None, False)
+        eq("point", (copy.lat, copy._long), (50.5, 30.5))
+        theme = TLRPC.TL_theme()
+        theme.isDefault = True
+        theme.id, theme.access_hash, theme.slug, theme.title = 1, 2, "a", "b"
+        data = SerializedData()
+        theme.serializeToStream(data)
+        copy = TLRPC.Theme.TLdeserialize(SerializedData(data.toByteArray()), None, False)
+        eq("default", (copy.isDefault, copy.creator, copy.slug), (True, False, "a"))
+        eq("layer", TLRPC.LAYER, 236)
+
+    def legacy(self):
+        from org.telegram.tgnet import TLRPC
+        place = TLRPC.TL_fileLocationToBeDeprecated()
+        place.volume_id = 5
+        eq("place", (place.volume_id, place.local_id, isinstance(place, TLRPC.FileLocation)), (5, 0, True))

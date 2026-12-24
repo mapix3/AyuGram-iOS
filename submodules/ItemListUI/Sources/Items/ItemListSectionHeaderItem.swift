@@ -38,7 +38,7 @@ public enum ItemListSectionHeaderActivityIndicator {
     }
 }
 
-public class ItemListSectionHeaderItem: ListViewItem, ItemListItem {
+public class ItemListSectionHeaderItem: ListViewItem, ItemListTitledItem {
     public struct BadgeStyle: Equatable {
         public var background: UIColor
         public var foreground: UIColor
@@ -62,6 +62,10 @@ public class ItemListSectionHeaderItem: ListViewItem, ItemListItem {
     public let tag: ItemListItemTag?
     
     public let isAlwaysPlain: Bool = true
+    
+    public var focusTitle: String {
+        return self.text
+    }
     
     public init(presentationData: ItemListPresentationData, text: String, badge: String? = nil, badgeStyle: BadgeStyle? = nil, multiline: Bool = false, activityIndicator: ItemListSectionHeaderActivityIndicator = .none, accessoryText: ItemListSectionHeaderAccessoryText? = nil, actionText: String? = nil, action: (() -> Void)? = nil, sectionId: ItemListSectionId, tag: ItemListItemTag? = nil) {
         self.presentationData = presentationData

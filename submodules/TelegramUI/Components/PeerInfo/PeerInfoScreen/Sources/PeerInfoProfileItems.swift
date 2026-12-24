@@ -72,7 +72,8 @@ func infoItems(
     callMessages: [EngineMessage],
     chatLocation: ChatLocation,
     isOpenedFromChat: Bool,
-    isMyProfile: Bool
+    isMyProfile: Bool,
+    ownPhoneCover: PeerInfoScreenLabeledValuePhoneCover?
 ) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
@@ -207,9 +208,25 @@ func infoItems(
             } else {
                 label = presentationData.strings.ContactInfo_PhoneLabelMobile
             }
-            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemPhoneNumber, label: label, text: formattedPhone, textColor: .accent, action: { node, progress in
-                interaction.openPhone(phone, node, nil, progress)
-            }, longTapAction: nil, contextAction: { node, gesture, _ in
+            let phoneCover = user.id == context.account.peerId ? ownPhoneCover : nil
+            let phoneCoverIcon: PeerInfoScreenLabeledValueIcon?
+            switch phoneCover {
+            case .covered:
+                phoneCoverIcon = .showPhone
+            case .revealed:
+                phoneCoverIcon = .hidePhone
+            case nil:
+                phoneCoverIcon = nil
+            }
+            items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemPhoneNumber, label: label, text: formattedPhone, textColor: .accent, icon: phoneCoverIcon, phoneCover: phoneCover, action: { node, progress in
+                if phoneCover == .covered {
+                    interaction.setOwnPhoneRevealed(true)
+                } else {
+                    interaction.openPhone(phone, node, nil, progress)
+                }
+            }, longTapAction: nil, iconAction: {
+                interaction.setOwnPhoneRevealed(phoneCover == .covered)
+            }, contextAction: phoneCover == .covered ? nil : { node, gesture, _ in
                 interaction.openPhone(phone, node, gesture, nil)
             }, requestLayout: { animated in
                 interaction.requestLayout(animated)

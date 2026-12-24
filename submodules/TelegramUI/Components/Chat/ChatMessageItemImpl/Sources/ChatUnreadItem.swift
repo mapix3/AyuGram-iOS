@@ -153,7 +153,7 @@ public class ChatUnreadItemNode: ListViewItemNode {
                 updatedBackgroundImage = PresentationResourcesChat.chatUnreadBarBackgroundImage(item.presentationData.theme.theme)
             }
             
-            let isBubbleless = !item.presentationData.chatBubbleCorners.bubbleMode
+            let isBubbleless = item.presentationData.chatBubbleCorners.standsOnPlainPage
             let textColor = isBubbleless ? item.presentationData.theme.theme.chat.serviceMessage.dateTextColor.withoutWallpaper : item.presentationData.theme.theme.chat.serviceMessage.unreadBarTextColor
             
             let string = item.presentationData.strings.Conversation_UnreadMessages

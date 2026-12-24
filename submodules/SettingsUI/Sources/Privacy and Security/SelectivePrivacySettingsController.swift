@@ -11,6 +11,7 @@ import AccountContext
 import UndoUI
 import ItemListPeerActionItem
 import AvatarNode
+import ScreenCaptureDetection
 
 private enum SelectivePrivacySettingType {
     case everybody
@@ -968,7 +969,7 @@ private struct SelectivePrivacySettingsControllerState: Equatable {
     }
 }
 
-private func selectivePrivacySettingsControllerEntries(presentationData: PresentationData, kind: SelectivePrivacySettingsKind, state: SelectivePrivacySettingsControllerState, peerName: String, phoneNumber: String, peer: EnginePeer?, birthday: TelegramBirthday?, publicPhoto: TelegramMediaImage??) -> [SelectivePrivacySettingsEntry] {
+private func selectivePrivacySettingsControllerEntries(presentationData: PresentationData, kind: SelectivePrivacySettingsKind, state: SelectivePrivacySettingsControllerState, peerName: String, phoneNumber: String, isPhoneCovered: Bool, peer: EnginePeer?, birthday: TelegramBirthday?, publicPhoto: TelegramMediaImage??) -> [SelectivePrivacySettingsEntry] {
     var entries: [SelectivePrivacySettingsEntry] = []
     
     let isPremium = peer?.isPremium ?? false
@@ -979,6 +980,7 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
     let enableForText: String
     
     let phoneLink = "https://t.me/+\(phoneNumber)"
+    let displayPhoneNumber = isPhoneCovered ? coveredPhoneNumber("+\(phoneNumber)") : "+\(phoneNumber)"
     var settingInfoLink = phoneLink
     
     switch kind {
@@ -1012,7 +1014,7 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
             if state.setting == .nobody {
                 settingInfoText = nil
             } else {
-                settingInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(phoneNumber)").string
+                settingInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink(displayPhoneNumber).string
             }
             disableForText = presentationData.strings.PrivacyLastSeenSettings_NeverShareWith
             enableForText = presentationData.strings.PrivacyLastSeenSettings_AlwaysShareWith
@@ -1099,7 +1101,7 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
         entries.append(.phoneDiscoveryHeader(presentationData.theme, presentationData.strings.PrivacyPhoneNumberSettings_DiscoveryHeader))
         entries.append(.phoneDiscoveryEverybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.phoneDiscoveryEnabled != false))
         entries.append(.phoneDiscoveryMyContacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.phoneDiscoveryEnabled == false))
-        entries.append(.phoneDiscoveryInfo(presentationData.theme, state.phoneDiscoveryEnabled != false ? presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(phoneNumber)").string : presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp, phoneLink))
+        entries.append(.phoneDiscoveryInfo(presentationData.theme, state.phoneDiscoveryEnabled != false ? presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink(displayPhoneNumber).string : presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp, phoneLink))
     }
      
     if case .voiceMessages = kind, !isPremium {
@@ -1714,9 +1716,10 @@ public func selectivePrivacySettingsController(
             TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
             TelegramEngine.EngineData.Item.Peer.PublicPhoto(id: context.account.peerId),
             TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId)
-        )
+        ),
+        kind == .phoneNumber ? ownPhoneIsCovered() : .single(false)
     ) |> deliverOnMainQueue
-    |> map { presentationData, state, data -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, data, isPhoneCovered -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let (peer, publicPhoto, birthday) = data
         let peerName = peer?.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)
         var phoneNumber = ""
@@ -1750,7 +1753,7 @@ public func selectivePrivacySettingsController(
             title = presentationData.strings.Privacy_Gifts
         }
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: selectivePrivacySettingsControllerEntries(presentationData: presentationData, kind: kind, state: state, peerName: peerName ?? "", phoneNumber: phoneNumber, peer: peer, birthday: birthday, publicPhoto: publicPhoto.knownValue), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: selectivePrivacySettingsControllerEntries(presentationData: presentationData, kind: kind, state: state, peerName: peerName ?? "", phoneNumber: phoneNumber, isPhoneCovered: isPhoneCovered, peer: peer, birthday: birthday, publicPhoto: publicPhoto.knownValue), style: .blocks, animateChanges: true)
         
         return (controllerState, (listState, arguments))
     } |> afterDisposed {

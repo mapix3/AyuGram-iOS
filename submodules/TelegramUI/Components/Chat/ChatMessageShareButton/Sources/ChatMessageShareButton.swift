@@ -111,7 +111,7 @@ public class ChatMessageShareButton: ASDisplayNode {
     }
     
     public func update(hasTranslation: Bool? = nil, presentationData: ChatPresentationData, controllerInteraction: ChatControllerInteraction, chatLocation: ChatLocation, subject: ChatControllerSubject?, message: EngineMessage, accountPeerId: EnginePeer.Id, disableComments: Bool = false, isSummarize: Bool = false) -> CGSize {
-        let isGlass = !presentationData.chatBubbleCorners.bubbleMode
+        let isGlass = presentationData.chatBubbleCorners.standsOnPlainPage
         var isReplies = false
         var isNavigate = false
         var replyCount = 0

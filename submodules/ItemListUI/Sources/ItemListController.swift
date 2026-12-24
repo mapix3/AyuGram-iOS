@@ -181,6 +181,22 @@ open class ItemListController: ViewController, KeyShortcutResponder, Presentable
         }
     }
     
+    public var focusRowTitle: String? {
+        didSet {
+            if self.isNodeLoaded {
+                self.controllerNode.focusRowTitle = self.focusRowTitle
+            }
+        }
+    }
+    
+    public var focusRowFallbackTitle: String? {
+        didSet {
+            if self.isNodeLoaded {
+                self.controllerNode.focusRowFallbackTitle = self.focusRowFallbackTitle
+            }
+        }
+    }
+    
     public var enableInteractiveDismiss = false {
         didSet {
             if self.isNodeLoaded {
@@ -627,6 +643,8 @@ open class ItemListController: ViewController, KeyShortcutResponder, Presentable
         displayNode.enableInteractiveDismiss = self.enableInteractiveDismiss
         displayNode.alwaysSynchronous = self.alwaysSynchronous
         displayNode.visibleEntriesUpdated = self.visibleEntriesUpdated
+        displayNode.focusRowTitle = self.focusRowTitle
+        displayNode.focusRowFallbackTitle = self.focusRowFallbackTitle
         displayNode.beganInteractiveDragging = self.beganInteractiveDragging
         displayNode.visibleBottomContentOffsetChanged = self.visibleBottomContentOffsetChanged
         displayNode.contentOffsetChanged = self.contentOffsetChanged

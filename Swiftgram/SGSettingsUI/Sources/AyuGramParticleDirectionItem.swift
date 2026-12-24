@@ -7,7 +7,7 @@ import ItemListUI
 import SGStrings
 import GlassBackgroundComponent
 
-final class AyuGramParticleDirectionItem: ListViewItem, ItemListItem {
+final class AyuGramParticleDirectionItem: ListViewItem, ItemListTitledItem {
     let data: ItemListPresentationData
     let direction: Double?
     let sectionId: ItemListSectionId
@@ -15,6 +15,10 @@ final class AyuGramParticleDirectionItem: ListViewItem, ItemListItem {
     let hint: String?
     let allowsAuto: Bool
     let updated: (Double?) -> Void
+
+    var focusTitle: String {
+        return self.title ?? ""
+    }
 
     init(data: ItemListPresentationData, direction: Double?, sectionId: ItemListSectionId, title: String? = nil, hint: String? = nil, allowsAuto: Bool = true, updated: @escaping (Double?) -> Void) {
         self.data = data
@@ -44,13 +48,18 @@ final class AyuGramParticleDirectionItem: ListViewItem, ItemListItem {
     }
 }
 
-private final class AyuGramParticleDirectionNode: ListViewItemNode {
+private final class AyuGramParticleDirectionNode: ListViewItemNode, ItemListItemNode {
     private let card = UIView()
     private let title = UILabel()
     private let resetGlass = GlassBackgroundView()
     private let reset = UIButton(type: .system)
     private let dial = AyuGramParticleDial(frame: .zero)
     private let hint = UILabel()
+    private var item: AyuGramParticleDirectionItem?
+
+    var tag: ItemListItemTag? {
+        return nil
+    }
 
     init() {
         super.init(layerBacked: false)
@@ -69,11 +78,22 @@ private final class AyuGramParticleDirectionNode: ListViewItemNode {
         reset.addTarget(self, action: #selector(resetDirection), for: .touchUpInside)
     }
 
+    func displayHighlight() {
+        guard let list = self.item?.data.theme.list else {
+            return
+        }
+        self.card.backgroundColor = list.itemHighlightedBackgroundColor
+        UIView.animate(withDuration: 0.3, delay: 1.2, options: [.allowUserInteraction], animations: { [weak self] in
+            self?.card.backgroundColor = list.itemBlocksBackgroundColor
+        })
+    }
+
     @objc private func resetDirection() {
         dial.commit(nil)
     }
 
     func update(_ item: AyuGramParticleDirectionItem, params: ListViewItemLayoutParams, neighbors: ListViewItemNeighbors) -> ListViewItemNodeLayout {
+        self.item = item
         let list = item.data.theme.list
         let locale = item.data.strings.baseLanguageCode
         let fontSize = item.data.fontSize.itemListBaseFontSize

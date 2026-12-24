@@ -218,6 +218,10 @@ public final class ChatMessageBubbleContentItem {
         self.isItemEdited = isItemEdited
         self.bubbleStyle = bubbleStyle
     }
+
+    public var hidesIncomingStatus: Bool {
+        return self.bubbleStyle.hidesIncomingStatus && self.message.ayuHistory?.deletedAt == nil
+    }
 }
 
 open class ChatMessageBubbleContentNode: ASDisplayNode {

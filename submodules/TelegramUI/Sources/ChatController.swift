@@ -778,7 +778,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.forcedNavigationBarTheme = params?.forcedNavigationBarTheme
         self.forcedWallpaper = params?.forcedWallpaper
         self.hideTopPanels = params?.hideTopPanels ?? false
-        self.forcesBubbleFreeMode = chatForcesBubbleFreeMode(peerId: chatLocation.peerId)
+        self.forcesBubbleFreeMode = chatIsAgentChat(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: chatLocation.peerId)
 
         var useSharedAnimationPhase = false
         switch mode {
@@ -797,7 +797,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.wallpaperReady.set(self.chatBackgroundNode.isReady)
         
         var presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        if self.forcesBubbleFreeMode && presentationData.chatBubbleCorners.bubbleMode {
+        if self.forcesBubbleFreeMode && presentationData.chatBubbleCorners.bubbleMode && !presentationData.chatBubbleCorners.agentChatsKeepBubbles {
             // The mode's own theme needs the stored theme settings, which come with the first update, before the chat
             // is ready (`presentationReady`); until then, the bubbles theme recoloured for the plain page.
             presentationData = bubbleFreeModePresentationData(presentationData, theme: bubblelessPresentationTheme(presentationData.theme))
@@ -6820,8 +6820,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             chatTheme,
             self.chatThemeAndDarkAppearancePreviewPromise.get(),
             chatWallpaper,
-            externalLook
-        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper, externalLook in
+            externalLook,
+            ayuConversationBackdropIsShown()
+        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper, externalLook, hasCustomBackdrop in
             if let strongSelf = self {
                 let (chatThemePreview, darkAppearancePreview) = chatThemeAndDarkAppearance
 
@@ -6842,7 +6843,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     isAccountPeer: strongSelf.chatLocation.peerId == strongSelf.context.account.peerId,
                     forcesBubbleFreeMode: strongSelf.forcesBubbleFreeMode,
                     forcedTheme: strongSelf.forcedTheme,
-                    forcedWallpaper: strongSelf.forcedWallpaper
+                    forcedWallpaper: strongSelf.forcedWallpaper,
+                    hasCustomBackdrop: hasCustomBackdrop
                 ), resources: ChatLookThemeResources(mediaBox: accountManager.mediaBox), cache: chatLookCache)
                 let chatTheme = resolution.chatTheme
                 let useDarkAppearance = resolution.useDarkAppearance

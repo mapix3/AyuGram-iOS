@@ -1,0 +1,235 @@
+from android.view import View
+from android.widget import FrameLayout, LinearLayout, TextView
+from android_utils import log
+from base_plugin import BasePlugin
+from extera_utils import class_proxy as proxies
+from extera_utils.classes import Base, ClassInterceptor, J, JHelper, PyObj, class_proxy, collect_peers, jMVELmethod, jMVELoverride, java_subclass, jclassbuilder, jconstructor, jfield, jgetmethod, jmethod, joverload, joverride, jpreconstructor, jsetmethod, release_plugin
+from hook_utils import find_class, get_private_field
+from java import jint
+from java.lang import Runnable, Thread
+from java.util import ArrayList
+from org.telegram.messenger import ApplicationLoader
+from org.telegram.ui.Cells import TextCell
+from org.telegram.ui.Components import UnknownThing
+
+__id__ = "classes_kit"
+__name__ = "Classes Kit"
+__version__ = "1.0"
+
+order = []
+
+
+@java_subclass(TextView)
+class Loud(Base):
+    count = jfield("int", default=1, methods=[jgetmethod("getCount"), jsetmethod("setCount")])
+    ready = jfield("boolean", methods=[jgetmethod()])
+    tag = jMVELmethod(return_type="java.lang.String", arguments=[("prefix", "java.lang.String")], code="prefix + java.getText() + '/' + count + '/' + argc")
+    getAlpha = jMVELoverride(code="x = SUPER_getAlpha(); x / 2")
+
+    @classmethod
+    def on_pre_init(cls, *args):
+        order.append("pre " + str(len(args)))
+
+    @jpreconstructor("android.content.Context")
+    def early(cls, context):
+        order.append("early")
+
+    def __init__(self):
+        super().__init__()
+        order.append("init")
+        self.seen = []
+
+    @jconstructor("android.content.Context")
+    def late(self, context):
+        order.append("late")
+        self.this.setText("start")
+
+    def on_post_init(self, *args):
+        order.append("post " + str(len(args)))
+
+    @joverride()
+    def setText(self, text, *args):
+        self.seen.append(str(text))
+        super().setText(str(text).upper())
+
+    @joverride("getHint")
+    def loud_hint(self):
+        return str(super().loud_hint()) + "!"
+
+    @jmethod("int", "int")
+    def twice(self, value):
+        return value * 2 + self.count
+
+    @joverload("mix", ["int"])
+    def mix_number(self, value):
+        return "int " + str(value)
+
+    @joverload("mix", ["java.lang.String"])
+    def mix_text(self, value):
+        return "text " + value
+
+    @joverload("mix", ["int", "java.lang.String"])
+    def mix_both(self, number, text):
+        return "both " + str(number) + text
+
+    def plain(self):
+        return self.getText() + "," + self.getHint() + "," + str(self.isEnabled())
+
+    def on_release(self):
+        log("released " + self.getText())
+
+
+@java_subclass(TextCell)
+class EnabledCell(Base):
+    @joverride()
+    def setEnabled(self, enabled, *args):
+        super().setEnabled(True)
+
+
+class Child(Loud):
+    @joverride()
+    def setText(self, text, *args):
+        super().setText(str(text) + "?")
+
+
+@java_subclass(Runnable)
+class Task(Base):
+    def __init__(self, out=None, word=""):
+        self.out = out
+        self.word = word
+
+    @joverride()
+    def run(self):
+        self.out.append(self.word or "ran")
+
+
+@java_subclass(UnknownThing)
+class Strange(Base):
+    @joverride()
+    def measure(self, value):
+        super().measure(value)
+        return value + 1
+
+
+@java_subclass(FrameLayout, View.OnClickListener)
+class Clicker(Base):
+    @joverride()
+    def onClick(self, view):
+        self.clicked = view
+
+
+class KitPlugin(BasePlugin):
+    def check(self, name, value, expected=True):
+        log(("ok " if value == expected and type(value) is type(expected) else "FAIL ") + name + ("" if value == expected and type(value) is type(expected) else ": " + repr(value)))
+
+    def on_plugin_load(self):
+        for step in (self.subclass, self.reflection, self.inheritance, self.listeners, self.peers, self.proxies, self.helpers):
+            try:
+                step()
+            except Exception:
+                import traceback
+                log("FAIL " + step.__name__ + ": " + traceback.format_exc())
+        log("classes done")
+
+    def subclass(self):
+        context = ApplicationLoader.applicationContext
+        loud = Loud.new_instance(context)
+        self.loud = loud
+        self.check("order", order, ["pre 1", "early", "init", "late", "post 1"])
+        self.check("constructor", (loud.getText(), loud.seen), ("START", ["start"]))
+        loud.java.setText("hello")
+        self.check("virtual call", (loud.getText(), loud.seen[-1]), ("HELLO", "hello"))
+        loud.java.setHint("hint")
+        self.check("renamed", (loud.java.getHint(), loud.getHint(), loud.loud_hint()), ("hint!", "hint!", "hint!"))
+        self.check("field", (loud.count, loud.java.count, loud.java.getCount(), loud.java.isReady()), (1, 1, 1, False))
+        loud.java.setCount(5)
+        loud.ready = 1
+        self.check("field change", (loud.count, loud.java.getCount(), loud.java.isReady()), (5, 5, True))
+        self.check("method", loud.java.twice(4), 13)
+        self.check("overloads", [loud.java.mix(3), loud.java.mix("x"), loud.java.mix(jint(2), "y")], ["int 3", "text x", "both 2y"])
+        self.check("mvel", (loud.java.tag("<"), loud.tag(">")), ("<HELLO/5/1", ">HELLO/5/1"))
+        self.check("mvel super", loud.java.getAlpha(), 0.5)
+        self.check("super call", str(loud.java.SUPER_getHint()), "hint")
+        self.check("plain", loud.plain(), "HELLO,hint!,True")
+        self.check("isinstance", (isinstance(loud.java, TextView), isinstance(loud.java, Loud.java_class()), isinstance(loud, Base)), (True, True, True))
+
+    def reflection(self):
+        cell = EnabledCell.new_java_instance(ApplicationLoader.applicationContext, jint(23), False, True, None)
+        cell.setEnabled(False)
+        self.check("forced", cell.isEnabled(), True)
+        self.check("superclass", cell.getClass().getSuperclass().getSimpleName(), "TextCell")
+        field = cell.getClass().getSuperclass().getDeclaredField("textView")
+        field.setAccessible(True)
+        self.check("super field", field.get(cell) is cell.textView)
+        self.check("private field", get_private_field(cell, "textView") is cell.textView)
+        self.check("simple name", cell.getClass().getSimpleName(), "EnabledCell")
+
+    def inheritance(self):
+        child = Child.new_instance(ApplicationLoader.applicationContext)
+        child.this.setText("a")
+        self.check("child", (child.getText(), child.seen), ("A?", ["start?", "a?"]))
+        made = type("Made", (Base.extends(LinearLayout),), {"getOrientation": joverride()(lambda peer: 7)})
+        self.check("extends", (made.new_java_instance(None).getOrientation(), made.new_instance(None).java.getChildCount()), (7, 0))
+        self.check("unknown base", Strange.new_java_instance(1).measure(2), 3)
+
+    def listeners(self):
+        out = []
+        Task.new_instance(init_args=(out,)).java.run()
+        Task.new_instance(init_args={"out": out, "word": "named"}).java.run()
+        thread = Thread(Task.new_instance(init_args=(out, "thread")).java)
+        thread.start()
+        thread.join()
+        self.check("runnable", out, ["ran", "named", "thread"])
+        clicker = Clicker.new_instance(None)
+        view = TextView(None)
+        view.setOnClickListener(clicker.java)
+        view.performClick()
+        self.check("listener", clicker.clicked is view)
+
+    def peers(self):
+        self.check("from java", Loud.from_java(self.loud.java) is self.loud and Loud.from_java(self.loud) is self.loud)
+        plain = TextView(None)
+        plain.setText("plain")
+        peer = Loud.from_java(plain)
+        self.check("foreign", (peer.getText(), Loud.from_java(plain) is peer, peer.java is plain), ("plain", True, True))
+        lazy = Task([], "lazy")
+        lazy.java.run()
+        self.check("lazy", lazy.out, ["lazy"])
+        box = PyObj.create({"a": 1})
+        items = ArrayList()
+        items.add(box.java)
+        self.check("py object", PyObj.from_java(items.get(0)).obj, {"a": 1})
+        once = Task.new_instance(init_args=([],))
+        java = once.java
+        once.jrelease()
+        self.check("release", (once.java, java.__dict__.get("_ayu_peer")), (None, None))
+        collect_peers()
+
+    def proxies(self):
+        seen = []
+
+        def handle(instance, name, args, extra=None):
+            seen.append((name, list(args), extra))
+            return instance.SUPER_setText(args[0] + "~") if name == "setText" else None
+        made = class_proxy(TextView, fn=handle, methods=["setText"], extra=4)
+        view = made(None)
+        view.setText("p")
+        self.check("class proxy", (view.getText(), seen), ("p~", [("setText", ["p"], 4)]))
+
+        class Quiet(ClassInterceptor):
+            def run(self, instance, method_name, args):
+                return super().run(instance, method_name, args) if method_name != "getText" else "quiet"
+        view = class_proxy(TextView, interceptor=Quiet(), methods=["getText", "setText"], custom_name="my.QuietView")(None)
+        view.setText("q")
+        self.check("interceptor", (view.getText(), view.getClass().getName()), ("quiet", "my.QuietView"))
+        self.check("same module", proxies.Base is Base and proxies.JHelper is JHelper)
+
+    def helpers(self):
+        view = TextView(None)
+        J(view).text = "set"
+        self.check("setter", (view.getText(), str(J(view).text)), ("set", "set"))
+        chain = J(view).JIgnoreResult
+        chain.setText("one").setHint("two")
+        self.check("chain", (view.getText(), view.getHint()), ("one", "two"))
+        J(view).JAccessAll.secret = 5
+        self.check("fields", (view.secret, J(view).JAccessAll.secret), (5, 5))

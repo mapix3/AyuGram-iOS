@@ -4,6 +4,8 @@ import CoreText
 import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
+import Vision
+import AVFoundation
 
 private struct AyuPILImage {
     var width: Int
@@ -20,8 +22,10 @@ private struct AyuPILFont {
     let font: CTFont
 }
 
-final class AyuGramPluginImaging {
+final class AyuGramPluginImaging: AyuGramPluginPaintSource {
     private let lock = NSLock()
+    private let glyphs = AyuGramPluginGlyphs()
+    private var shots: [Int: AyuGramPluginShot] = [:]
     private var images: [Int: AyuPILImage] = [:]
     private var order: [Int] = []
     private var fonts: [Int: AyuPILFont] = [:]
@@ -37,7 +41,9 @@ final class AyuGramPluginImaging {
         self.order.removeAll()
         self.fonts.removeAll()
         self.fontData.removeAll()
+        self.shots.removeAll()
         self.lock.unlock()
+        self.glyphs.reset()
     }
 
     private func store(_ image: AyuPILImage) -> Int {
@@ -52,6 +58,7 @@ final class AyuGramPluginImaging {
             let victim = self.order.removeFirst()
             total -= self.images[victim]?.byteCount ?? 0
             self.images.removeValue(forKey: victim)
+            self.shots.removeValue(forKey: victim)
         }
         return id
     }
@@ -59,7 +66,74 @@ final class AyuGramPluginImaging {
     private func replace(_ id: Int, _ image: AyuPILImage) {
         self.lock.lock()
         self.images[id] = image
+        self.shots.removeValue(forKey: id)
         self.lock.unlock()
+    }
+
+    private func shot(_ id: Int) -> AyuGramPluginShot? {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if let known = self.shots[id] {
+            return known
+        }
+        guard let image = self.images[id] else {
+            return nil
+        }
+        let shot = AyuGramPluginShot(width: image.width, height: image.height, bytes: image.pixels)
+        if self.shots.count >= 40 || self.shots.values.reduce(image.width * image.height, { $0 + $1.width * $1.height }) > 12_000_000 {
+            self.shots.removeAll()
+        }
+        self.shots[id] = shot
+        return shot
+    }
+
+    func paintImage(_ identifier: Int) -> AyuGramPluginPixels? {
+        return self.shot(identifier)?.pixels
+    }
+
+    func paintText(_ text: String, font: Int, spacing: Double, reach: Double) -> AyuGramPluginPaintText? {
+        return self.font(font).map { self.glyphs.text(text, font: $0.font, key: font, spacing: spacing, reach: reach) }
+    }
+
+    func paintIcon(_ name: String, width: Int, height: Int) -> AyuGramPluginPixels? {
+        return AyuGramPluginGlyphs.icon(name, width: width, height: height)
+    }
+
+    private func sketch(_ value: Any?, stamp: Int) -> AyuGramPluginSketch? {
+        guard let commands = value as? [Any], !commands.isEmpty else {
+            return nil
+        }
+        var shots: [Int: AyuGramPluginShot] = [:]
+        for id in AyuGramPluginPainter.references(commands) where shots[id] == nil {
+            shots[id] = self.shot(id)
+        }
+        return AyuGramPluginSketch(stamp: stamp, commands: commands, shots: shots, imaging: self)
+    }
+
+    func captured(_ value: [String: Any]) -> [String: Any] {
+        var result = value
+        let stamp = AyuGramPluginImaging.int(value["stamp"]) ?? 0
+        if let id = AyuGramPluginImaging.int(value["bitmap"]) {
+            result["bitmap"] = self.shot(id)
+            return result
+        }
+        if let commands = value["sketch"] as? [Any] {
+            result["sketch"] = self.sketch(commands, stamp: stamp)
+            return result
+        }
+        for (name, item) in value {
+            if let item = item as? [String: Any] {
+                if name == "drawing" {
+                    let stamp = AyuGramPluginImaging.int(item["stamp"]) ?? 0
+                    result[name] = AyuGramPluginDrawing(stamp: stamp, under: self.sketch(item["under"], stamp: stamp), over: self.sketch(item["over"], stamp: stamp))
+                } else {
+                    result[name] = self.captured(item)
+                }
+            } else if let list = item as? [Any], list.contains(where: { $0 is [String: Any] }) {
+                result[name] = list.map { ($0 as? [String: Any]).map { self.captured($0) as Any } ?? $0 }
+            }
+        }
+        return result
     }
 
     private func image(_ value: Any?) -> AyuPILImage? {
@@ -291,6 +365,7 @@ final class AyuGramPluginImaging {
             if let id = AyuGramPluginImaging.int(self.arg(args, 0)) {
                 self.lock.lock()
                 self.images.removeValue(forKey: id)
+                self.shots.removeValue(forKey: id)
                 self.order.removeAll(where: { $0 == id })
                 self.lock.unlock()
             }
@@ -661,8 +736,30 @@ final class AyuGramPluginImaging {
                 index += 4
             }
             return bins
+        case "pil.frame":
+            return try self.frame(args)
+        case "pil.codes":
+            guard let image = self.image(self.arg(args, 0)) else {
+                throw self.fail("image is closed")
+            }
+            return try self.codes(image)
         case "pil.draw":
             return try self.draw(args)
+        case "pil.canvas":
+            return try self.paint(args)
+        case "pil.breaks":
+            let pieces = try (self.arg(args, 0) as? [Any] ?? []).map { value -> AyuGramPluginGlyphs.Piece in
+                guard let run = value as? [Any], run.count >= 3, let text = run[0] as? String, let font = self.font(run[1]) else {
+                    throw self.fail("font is not loaded")
+                }
+                return AyuGramPluginGlyphs.Piece(text: text, font: font.font, spacing: AyuGramPluginImaging.double(run[2]) ?? 0.0, width: run.count > 3 ? AyuGramPluginImaging.double(run[3]) ?? 0.0 : nil)
+            }
+            return AyuGramPluginGlyphs.breaks(pieces, width: max(1.0, AyuGramPluginImaging.double(self.arg(args, 1)) ?? 1.0))
+        case "pil.outline":
+            guard let id = AyuGramPluginImaging.int(self.arg(args, 0)), let found = self.paintText(self.arg(args, 1) as? String ?? "", font: id, spacing: 0.0, reach: 1.0) else {
+                throw self.fail("font is not loaded")
+            }
+            return found.shape.items.flatMap { $0.flat }
         case "pil.font":
             return try self.loadFont(args)
         case "pil.textbox":
@@ -683,11 +780,62 @@ final class AyuGramPluginImaging {
         }
     }
 
+    private func frame(_ args: [Any]) throws -> Any? {
+        guard let path = self.arg(args, 0) as? String, AyuGramPythonHost.Configuration.shares(path), FileManager.default.fileExists(atPath: path) else {
+            throw self.fail("the video cannot be read")
+        }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        let side = CGFloat(max(16, min(4096, AyuGramPluginImaging.int(self.arg(args, 2)) ?? 4096)))
+        generator.maximumSize = CGSize(width: side, height: side)
+        let duration = asset.duration.seconds
+        var time = max(0.0, AyuGramPluginImaging.double(self.arg(args, 1)) ?? 0.0)
+        if duration.isFinite, duration > 0.0 {
+            time = min(time, max(0.0, duration - 0.05))
+        }
+        guard let picture = try? generator.copyCGImage(at: CMTime(seconds: time, preferredTimescale: 600), actualTime: nil), let image = AyuGramPluginImaging.fromCGImage(picture, mode: "RGB") else {
+            return NSNull()
+        }
+        return self.info(self.store(image), image)
+    }
+
+    private func codes(_ image: AyuPILImage) throws -> [[String: Any]] {
+        var opaque = image
+        var index = 0
+        while index < opaque.pixels.count {
+            let alpha = Int(opaque.pixels[index + 3])
+            if alpha < 255 {
+                for channel in index ..< index + 3 {
+                    opaque.pixels[channel] = UInt8((Int(opaque.pixels[channel]) * alpha + 255 * (255 - alpha)) / 255)
+                }
+                opaque.pixels[index + 3] = 255
+            }
+            index += 4
+        }
+        guard let picture = AyuGramPluginImaging.cgImage(opaque) else {
+            throw self.fail("the image cannot be read")
+        }
+        let request = VNDetectBarcodesRequest()
+        try VNImageRequestHandler(cgImage: picture, options: [:]).perform([request])
+        return (request.results ?? []).compactMap { found -> [String: Any]? in
+            guard let text = found.payloadStringValue else {
+                return nil
+            }
+            let box = found.boundingBox
+            let width = CGFloat(image.width)
+            let height = CGFloat(image.height)
+            let frame = [box.minX * width, (1.0 - box.maxY) * height, box.maxX * width, (1.0 - box.minY) * height].map { Double($0) }
+            return ["text": text, "kind": found.symbology.rawValue, "box": frame]
+        }
+    }
+
     private static func normalizePixel(_ image: AyuPILImage, index: Int) -> AyuPILImage {
         var result = image
         switch image.mode {
         case "L", "1", "LA":
-            let l = UInt8((Int(result.pixels[index]) * 299 + Int(result.pixels[index + 1]) * 587 + Int(result.pixels[index + 2]) * 114 + 500) / 1000)
+            let (red, green, blue) = (Int(result.pixels[index]), Int(result.pixels[index + 1]), Int(result.pixels[index + 2]))
+            let l = UInt8((red * 299 + green * 587 + blue * 114 + 500) / 1000)
             result.pixels[index] = l
             result.pixels[index + 1] = l
             result.pixels[index + 2] = l
@@ -1180,6 +1328,8 @@ final class AyuGramPluginImaging {
                 throw self.fail("cannot open resource")
             }
             font = CTFontCreateWithGraphicsFont(cgFont, size, nil, nil)
+        } else if let weight = spec["weight"] as? String {
+            font = AyuGramPluginTextStyle.font(size, AyuGramPluginTextStyle.weight(weight), italic: (spec["italic"] as? NSNumber)?.boolValue ?? false, family: spec["family"] as? String ?? "") as CTFont
         } else {
             let name = (spec["name"] as? String ?? "").lowercased()
             let bold = name.contains("bold") || name.contains("bd")
@@ -1282,6 +1432,22 @@ final class AyuGramPluginImaging {
             y = 0.0
         }
         return CGPoint(x: x, y: y)
+    }
+
+    private func paint(_ args: [Any]) throws -> Any? {
+        guard let id = AyuGramPluginImaging.int(self.arg(args, 0)), let image = self.image(id), let shot = self.shot(id) else {
+            throw self.fail("image is closed")
+        }
+        var pixels = shot.pixels
+        AyuGramPluginPainter.draw(self.arg(args, 1) as? [Any] ?? [], on: &pixels, source: self)
+        let result = AyuGramPluginImaging.normalize(AyuPILImage(width: image.width, height: image.height, mode: image.mode, pixels: pixels.straight()))
+        self.replace(id, result)
+        if image.mode == "RGBA" {
+            self.lock.lock()
+            self.shots[id] = AyuGramPluginShot(width: image.width, height: image.height, bytes: result.pixels, pixels: pixels)
+            self.lock.unlock()
+        }
+        return true
     }
 
     private func draw(_ args: [Any]) throws -> Any? {

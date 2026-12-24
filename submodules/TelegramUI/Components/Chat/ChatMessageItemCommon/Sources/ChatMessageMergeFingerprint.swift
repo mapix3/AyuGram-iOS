@@ -30,6 +30,15 @@ private func mediaMergeableStyle(_ media: EngineRawMedia) -> ChatMessageMerge {
     return .fullyMerged
 }
 
+private func chatMessageBubblelessIsFreeform(_ message: EngineRawMessage) -> Bool {
+    return message.media.contains(where: { media in
+        if let file = media as? TelegramMediaFile {
+            return file.isSticker || file.isAnimatedSticker || file.isVideoSticker || file.isInstantVideo
+        }
+        return media is TelegramMediaDice
+    })
+}
+
 public struct ChatMessageSourceAuthorKey: Equatable {
     public let originalAuthor: EnginePeer.Id?
     public let originalAuthorName: String?
@@ -65,8 +74,10 @@ public struct ChatMessageMergeFingerprint: Equatable {
     /// Bubble mode off only (nil with bubbles, so nothing is scanned there): what the message's media makes it, which
     /// the bubble-free run rule and the spacing next to it read.
     public let bubblelessMediaKind: ChatMessageMediaKind?
+    public let bubblelessStartsRun: Bool
+    public let bubblelessDrawsShade: Bool
 
-    public init(message: EngineRawMessage, accountPeerId: EnginePeer.Id, bubbleless: Bool = false) {
+    public init(message: EngineRawMessage, accountPeerId: EnginePeer.Id, bubbleless: Bool = false, isChannelPostThread: Bool = false, showsLargeEmoji: Bool = false) {
         self.peerId = message.id.peerId
         self.isEphemeral = Namespaces.Message.allEphemeral.contains(message.id.namespace) || Namespaces.Message.allWelcomeMessages.contains(message.id.namespace)
         self.isWelcomeMessage = Namespaces.Message.allWelcomeMessages.contains(message.id.namespace)
@@ -149,6 +160,8 @@ public struct ChatMessageMergeFingerprint: Equatable {
         }
         self.hasInlineReplyMarkup = hasInlineReplyMarkup
         self.bubblelessMediaKind = bubbleless ? chatMessageMediaKind(message) : nil
+        self.bubblelessStartsRun = bubbleless && self.isEffectivelyIncoming && chatMessageBubblelessRepliesOutsideThread(message, isChannelPostThread: isChannelPostThread)
+        self.bubblelessDrawsShade = bubbleless && self.isEffectivelyIncoming && self.bubblelessMediaKind != .service && !showsLargeEmoji && !chatMessageBubblelessIsFreeform(message)
     }
     
     /// Bubble mode off: whether the message keeps its bubble, as an outgoing message other than a service one does.
@@ -280,6 +293,9 @@ public let chatMessageBubblelessRunInterval: Int32 = 10 * 60
 /// header for the run, separate content.
 public func chatMessageBubblelessMerge(upper: ChatMessageMergeFingerprint,
                                        lower: ChatMessageMergeFingerprint) -> ChatMessageMerge {
+    if lower.bubblelessStartsRun {
+        return .none
+    }
     let merge = chatMessageMerge(upper: upper, lower: lower)
     if merge != .none {
         return merge

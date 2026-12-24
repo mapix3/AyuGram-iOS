@@ -455,6 +455,7 @@ public struct AyuGramExtraSettings: Codable, Equatable {
     public var randomFileNames = false
     public var cleanTrackingLinks = false
     public var blurAppSwitcher = false
+    public var hidePhoneWhileRecording = true
     public var noVoiceAutoplay = false
     public var rememberPlaybackSpeed = false
     public var playerKeepScreenOn = false
@@ -512,6 +513,7 @@ public struct AyuGramExtraSettings: Codable, Equatable {
         self.randomFileNames = try container.decodeIfPresent(Bool.self, forKey: .randomFileNames) ?? defaults.randomFileNames
         self.cleanTrackingLinks = try container.decodeIfPresent(Bool.self, forKey: .cleanTrackingLinks) ?? defaults.cleanTrackingLinks
         self.blurAppSwitcher = try container.decodeIfPresent(Bool.self, forKey: .blurAppSwitcher) ?? defaults.blurAppSwitcher
+        self.hidePhoneWhileRecording = try container.decodeIfPresent(Bool.self, forKey: .hidePhoneWhileRecording) ?? defaults.hidePhoneWhileRecording
         self.noVoiceAutoplay = try container.decodeIfPresent(Bool.self, forKey: .noVoiceAutoplay) ?? defaults.noVoiceAutoplay
         self.rememberPlaybackSpeed = try container.decodeIfPresent(Bool.self, forKey: .rememberPlaybackSpeed) ?? defaults.rememberPlaybackSpeed
         self.playerKeepScreenOn = try container.decodeIfPresent(Bool.self, forKey: .playerKeepScreenOn) ?? defaults.playerKeepScreenOn

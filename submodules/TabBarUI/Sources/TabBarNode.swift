@@ -15,6 +15,14 @@ private extension CGRect {
     }
 }
 
+private func ayuTabBarImage(_ item: UITabBarItem, selected: Bool) -> UIImage? {
+    return AyuGramNewYearIcons.image(for: item) ?? (selected ? item.selectedImage : item.image)
+}
+
+private func ayuTabBarAnimationName(_ item: UITabBarItem) -> String? {
+    return AyuGramNewYearIcons.image(for: item) == nil ? item.animationName : nil
+}
+
 private let separatorHeight: CGFloat = 1.0 / UIScreen.main.scale
 private func tabBarItemImage(_ image: UIImage?, title: String, backgroundColor: UIColor, tintColor: UIColor, horizontal: Bool, imageMode: Bool, centered: Bool = false) -> (UIImage, CGFloat) {
     let font = horizontal ? Font.regular(13.0) : Font.medium(10.0)
@@ -99,6 +107,7 @@ private final class TabBarItemNode: ASDisplayNode {
     let textImageNode: ASImageNode
     let contextImageNode: ASImageNode
     let contextTextImageNode: ASImageNode
+    let hatNode: ASImageNode
     var contentWidth: CGFloat?
     var isSelected: Bool = false
     
@@ -160,6 +169,12 @@ private final class TabBarItemNode: ASDisplayNode {
         self.contextTextImageNode.isAccessibilityElement = false
         self.contextTextImageNode.alpha = 0.0
         
+        self.hatNode = ASImageNode()
+        self.hatNode.isUserInteractionEnabled = false
+        self.hatNode.displayWithoutProcessing = true
+        self.hatNode.displaysAsynchronously = false
+        self.hatNode.isAccessibilityElement = false
+        
         super.init()
         
         self.isAccessibilityElement = true
@@ -171,6 +186,7 @@ private final class TabBarItemNode: ASDisplayNode {
         self.animationContainerNode.addSubnode(self.animationNode)
         self.extractedContainerNode.contentNode.addSubnode(self.contextTextImageNode)
         self.extractedContainerNode.contentNode.addSubnode(self.contextImageNode)
+        self.extractedContainerNode.contentNode.addSubnode(self.hatNode)
         self.containerNode.addSubnode(self.extractedContainerNode)
         self.containerNode.targetNodeForActivationProgress = self.extractedContainerNode.contentNode
         self.addSubnode(self.containerNode)
@@ -504,31 +520,32 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
             } else {
                 node.ringColor = nil
             }
+            node.hatNode.image = AyuGramNewYearIcons.showsHat(for: item.item) ? AyuGramNewYearIcons.hatImage(dark: self.theme.overallDarkAppearance) : nil
             
             if let selectedIndex = self.selectedIndex, selectedIndex == i {
-                let (textImage, contentWidth) = tabBarItemImage(item.item.selectedImage, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedTextColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (textImage, contentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: true), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedTextColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
                 let (image, imageContentWidth): (UIImage, CGFloat)
                 
-                if let _ = item.item.animationName {
+                if let animationName = ayuTabBarAnimationName(item.item) {
                     (image, imageContentWidth) = (UIImage(), 0.0)
                     
                     node.animationNode.isHidden = false
                     let animationSize: Int = Int(51.0 * UIScreen.main.scale)
                     node.animationNode.visibility = true
                     if !node.isSelected {
-                        node.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: item.item.animationName ?? ""), width: animationSize, height: animationSize, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
+                        node.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: animationName), width: animationSize, height: animationSize, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
                     }
                     node.animationNode.setOverlayColor(self.theme.rootController.tabBar.selectedIconColor, replace: true, animated: false)
                     node.animationNode.updateLayout(size: CGSize(width: 51.0, height: 51.0))
                 } else {
-                    (image, imageContentWidth) = tabBarItemImage(item.item.selectedImage, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedIconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                    (image, imageContentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: true), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedIconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                     
                     node.animationNode.isHidden = true
                     node.animationNode.visibility = false
                 }
               
-                let (contextTextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
-                let (contextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                let (contextTextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (contextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                 node.textImageNode.image = textImage
                 node.imageNode.image = image
                 node.contextTextImageNode.image = contextTextImage
@@ -538,10 +555,10 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 node.contentWidth = max(contentWidth, imageContentWidth)
                 node.isSelected = true
             } else {
-                let (textImage, contentWidth) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.textColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
-                let (image, imageContentWidth) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.iconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
-                let (contextTextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
-                let (contextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                let (textImage, contentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.textColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (image, imageContentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.iconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                let (contextTextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (contextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                 
                 node.animationNode.isHidden = true
                 node.animationNode.visibility = false
@@ -578,20 +595,21 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
             } else {
                 node.ringColor = nil
             }
+            node.hatNode.image = AyuGramNewYearIcons.showsHat(for: item.item) ? AyuGramNewYearIcons.hatImage(dark: self.theme.overallDarkAppearance) : nil
             
             let previousImageSize = node.imageNode.image?.size ?? CGSize()
             let previousTextImageSize = node.textImageNode.image?.size ?? CGSize()
             if let selectedIndex = self.selectedIndex, selectedIndex == index {
-                let (textImage, contentWidth) = tabBarItemImage(item.item.selectedImage, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedTextColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (textImage, contentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: true), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedTextColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
                 let (image, imageContentWidth): (UIImage, CGFloat)
-                if let _ = item.item.animationName {
+                if let animationName = ayuTabBarAnimationName(item.item) {
                     (image, imageContentWidth) = (UIImage(), 0.0)
                     
                     node.animationNode.isHidden = false
                     let animationSize: Int = Int(51.0 * UIScreen.main.scale)
                     node.animationNode.visibility = true
                     if !node.isSelected {
-                        node.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: item.item.animationName ?? ""), width: animationSize, height: animationSize, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
+                        node.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: animationName), width: animationSize, height: animationSize, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
                     }
                     node.animationNode.setOverlayColor(self.theme.rootController.tabBar.selectedIconColor, replace: true, animated: false)
                     node.animationNode.updateLayout(size: CGSize(width: 51.0, height: 51.0))
@@ -599,15 +617,15 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     if item.item.ringSelection {
                         (image, imageContentWidth) = (item.item.selectedImage ?? UIImage(), item.item.selectedImage?.size.width ?? 0.0)
                     } else {
-                        (image, imageContentWidth) = tabBarItemImage(item.item.selectedImage, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedIconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                        (image, imageContentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: true), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.selectedIconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                     }
                     
                     node.animationNode.isHidden = true
                     node.animationNode.visibility = false
                 }
                 
-                let (contextTextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
-                let (contextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                let (contextTextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (contextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                 node.textImageNode.image = textImage
                 node.accessibilityLabel = AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title
                 node.accessibilityTraits = [.button, .selected]
@@ -626,16 +644,16 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     })
                 }
             } else {
-                let (textImage, contentWidth) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.textColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (textImage, contentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.textColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
                 
                 let (image, imageContentWidth): (UIImage, CGFloat)
                 if item.item.ringSelection {
                     (image, imageContentWidth) = (item.item.image ?? UIImage(), item.item.image?.size.width ?? 0.0)
                 } else {
-                    (image, imageContentWidth) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.iconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                    (image, imageContentWidth) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.rootController.tabBar.iconColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                 }
-                let (contextTextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
-                let (contextImage, _) = tabBarItemImage(item.item.image, title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
+                let (contextTextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: false, centered: self.centered)
+                let (contextImage, _) = tabBarItemImage(ayuTabBarImage(item.item, selected: false), title: (AyuGramTabBarLayout.customTitle(for: item.item) ?? item.item.title ?? ""), backgroundColor: .clear, tintColor: self.theme.contextMenu.extractedContentTintColor, horizontal: self.horizontal, imageMode: true, centered: self.centered)
                 
                 node.animationNode.stop()
                 node.animationNode.isHidden = true
@@ -781,6 +799,26 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     node.imageNode.position = imageFrame.center
                 }
                 
+                if node.hatNode.image != nil {
+                    let hatCenter: CGPoint
+                    var hatScale = scaleFactor
+                    if node.ringColor != nil {
+                        hatCenter = imageFrame.center
+                        hatScale = imageFrame.width / 31.0
+                    } else if !node.animationNode.isHidden {
+                        hatCenter = CGPoint(x: node.animationNode.frame.midX * scaleFactor, y: node.animationNode.frame.midY * scaleFactor)
+                    } else {
+                        let staticSize = ayuTabBarImage(self.tabBarItems[i].item, selected: node.isSelected)?.size ?? CGSize(width: 30.0, height: 30.0)
+                        let staticOffset: CGFloat = SGSimpleSettings.shared.showTabNames ? 0.0 : 6.0
+                        if horizontal {
+                            hatCenter = CGPoint(x: floor(staticSize.width * scaleFactor) * 0.5, y: nodeSize.height * 0.5 + staticOffset)
+                        } else {
+                            hatCenter = CGPoint(x: nodeSize.width * 0.5, y: (self.centered ? nodeSize.height : staticSize.height) * 0.5 + staticOffset)
+                        }
+                    }
+                    node.hatNode.frame = AyuGramNewYearIcons.hatFrame(iconCenter: hatCenter, scale: hatScale)
+                }
+                
                 if container.badgeValue != container.appliedBadgeValue {
                     container.appliedBadgeValue = container.badgeValue
                     if let badgeValue = container.badgeValue, !badgeValue.isEmpty {
@@ -842,7 +880,7 @@ class TabBarNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 let previousSelectedIndex = self.selectedIndex
                 self.itemSelected(closestNode.0, longTap, [container.imageNode.imageNode, container.imageNode.textImageNode, container.badgeContainerNode])
                 if previousSelectedIndex != closestNode.0 {
-                    if let selectedIndex = self.selectedIndex, let _ = self.tabBarItems[selectedIndex].item.animationName {
+                    if let selectedIndex = self.selectedIndex, let _ = ayuTabBarAnimationName(self.tabBarItems[selectedIndex].item) {
                         container.imageNode.animationNode.play(firstFrame: false, fromIndex: nil)
                     }
                 }

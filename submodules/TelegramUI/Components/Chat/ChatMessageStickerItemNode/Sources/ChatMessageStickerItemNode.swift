@@ -698,7 +698,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
             // views; who signed a post is in its context menu.
             var bubblelessHeader: (size: CGSize, nameHeight: CGFloat, apply: () -> ChatMessageBubblelessHeaderNode)?
             if isBubbleless && chatMessageBubblelessHeadsRow(isMergedWithPrevious: mergedTop.merged, isChannelPostWithoutProfiles: chatMessageBubblelessIsChannelPostWithoutProfiles(chatPeer: item.message.peers[item.message.id.peerId].flatMap({ EnginePeer($0) })), chatPeerId: item.message.id.peerId), let author = item.message.author ?? item.message.peers[item.message.id.peerId] {
-                let headerDateText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(item.message), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: .regular, associatedData: item.associatedData, ignoreAuthor: true)
+                let headerDateText = stringForMessageTimestampStatus(context: item.context, message: EngineMessage(item.message), dateTimeFormat: item.presentationData.dateTimeFormat, nameDisplayOrder: item.presentationData.nameDisplayOrder, strings: item.presentationData.strings, format: .regular, associatedData: item.associatedData, ignoreAuthor: true, marksDeleted: false)
                 let column = chatMessageBubblelessColumn(baseWidth: params.width - params.leftInset - params.rightInset, leftInset: params.leftInset, hasAvatarColumn: hasAvatar, inSelection: false, deliveryFailedInset: 0.0, hasSideButtons: false, widthFill: layoutConstants.bubble.maximumWidthFill)
                 bubblelessHeader = (bubblelessHeaderLayout ?? ChatMessageBubblelessHeaderNode.asyncLayout(nil))(item, EnginePeer(author), headerDateText, (item.message.attributes.first(where: { $0 is ViewCountMessageAttribute }) as? ViewCountMessageAttribute)?.count, column.width)
             }
@@ -999,7 +999,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     isIncoming: item.message.effectivelyIncoming(item.context.account.peerId),
                     constrainedWidth: maxReactionsWidth,
                     centerAligned: false,
-                    colorType: item.presentationData.chatBubbleCorners.bubbleMode ? .freeform : .incoming
+                    colorType: item.presentationData.chatBubbleCorners.standsOnPlainPage ? .incoming : .freeform
                 ))
                 maxContentWidth = max(maxContentWidth, minWidth)
                 reactionButtonsFinalize = buttonsLayout
@@ -1039,7 +1039,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                 additionalTopHeight += chatMessageBubblelessStickerHeaderSpacing.above + bubblelessHeader.size.height + chatMessageBubblelessStickerHeaderSpacing.below
             }
             // Without bubbles the time is in the header (or the menu); it stays by the reactions when there are some.
-            let hidesStatusForBubbleless = isBubbleless && dateReactionsAndPeers.reactions.isEmpty
+            let hidesStatusForBubbleless = isBubbleless && dateReactionsAndPeers.reactions.isEmpty && item.message.ayuHistory?.deletedAt == nil
             layoutSize.height += additionalTopHeight
             imageFrame.origin.y += additionalTopHeight
             
@@ -1144,10 +1144,14 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                         strongSelf.contextSourceNode.willUpdateIsExtractedToContextPreview = nil
                         headerNode.removeFromSupernode()
                     }
+                    let bubblelessShade = bubblelessHeader.flatMap { bubblelessHeader in
+                        return chatMessageBubblelessShade(parts: [.textLines(CGRect(origin: CGPoint(x: updatedImageFrame.minX + innerImageInset, y: bubblelessHeaderOriginY), size: bubblelessHeader.size))], rowTop: 0.0, rowBottom: layoutSize.height, joinsAbove: false, joinsBelow: false)
+                    }
+                    strongSelf.updateBubblelessShade(bubblelessShade, presentationData: item.presentationData, animation: animation)
                     // The run's avatar header starts where the avatar, centred on the lead, has its top.
                     var bubblelessAvatarBandTrim: CGFloat = 0.0
                     if let bubblelessHeader, hasAvatar {
-                        bubblelessAvatarBandTrim = bubblelessHeaderOriginY + chatMessageBubblelessLeadCenterY(nameFont: ChatMessageBubblelessHeaderNode.nameFont(presentationData: item.presentationData), firstLineFont: item.presentationData.bubblelessIncomingBodyFont, nameHeight: bubblelessHeader.nameHeight) - chatMessageAvatarHeaderSize * 0.5
+                        bubblelessAvatarBandTrim = bubblelessHeaderOriginY + chatMessageBubblelessLeadCenterY(nameFont: ChatMessageBubblelessHeaderNode.nameFont(presentationData: item.presentationData), firstLineFont: item.presentationData.bubblelessIncomingBodyFont, nameHeight: bubblelessHeader.nameHeight) - chatMessageBubblelessAvatarSize * 0.5
                     }
                     if strongSelf.stickyHeaderBandTrim != bubblelessAvatarBandTrim {
                         strongSelf.stickyHeaderBandTrim = bubblelessAvatarBandTrim
@@ -1452,7 +1456,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     strongSelf.forwardInfoNode?.alpha = panelsAlpha
                     strongSelf.replyBackgroundContent?.alpha = panelsAlpha
                     strongSelf.forwardBackgroundContent?.alpha = panelsAlpha
-                    strongSelf.updateBubblelessInfoPlates(isGlass: !item.presentationData.chatBubbleCorners.bubbleMode, replyFrame: replyBackgroundFrame, forwardFrame: forwardBackgroundFrame, alpha: panelsAlpha, isDark: item.presentationData.theme.theme.overallDarkAppearance)
+                    strongSelf.updateBubblelessInfoPlates(isGlass: item.presentationData.chatBubbleCorners.standsOnPlainPage, replyFrame: replyBackgroundFrame, forwardFrame: forwardBackgroundFrame, alpha: panelsAlpha, isDark: item.presentationData.theme.theme.overallDarkAppearance)
                     
                     if isFailed {
                         let deliveryFailedNode: ChatMessageDeliveryFailedNode

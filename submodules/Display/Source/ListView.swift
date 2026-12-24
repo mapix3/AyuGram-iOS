@@ -4043,14 +4043,16 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                         existingAffinityIdByAffinity[currentAffinity] = existingAffinity
                     }
 
+                    var adjacentHeader = currentHeader
                     groupSearch: for nextIndex in (i + 1) ..< self.itemNodes.count {
                         let nextItemNode = self.itemNodes[nextIndex]
 
                         var containsSameHeader = false
                         if let nextHeaders = nextItemNode.headers() {
                             nextHeaderSearch: for nextHeader in nextHeaders {
-                                if nextHeader.id == currentId && nextHeader.combinesWith(other: currentHeader) {
+                                if nextHeader.id == currentId && nextHeader.combinesWith(other: currentHeader) && nextHeader.combinesWith(other: adjacentHeader) {
                                     containsSameHeader = true
+                                    adjacentHeader = nextHeader
                                     break nextHeaderSearch
                                 }
                             }
@@ -4066,17 +4068,19 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
             }
         }
 
+        var tempAffinityByAffinity: [Int: Int] = [:]
         for i in 0 ..< self.itemNodes.count {
             let itemNode = self.itemNodes[i]
             for (headerId, tempAffinity) in itemNode.tempHeaderSpaceAffinities {
                 let affinity: Int
-                if let existing = existingAffinityIdByAffinity[tempAffinity] {
+                if let existing = existingAffinityIdByAffinity[tempAffinity], tempAffinityByAffinity[existing] == nil || tempAffinityByAffinity[existing] == tempAffinity {
                     affinity = existing
                 } else {
                     affinity = self.nextHeaderSpaceAffinity
                     existingAffinityIdByAffinity[tempAffinity] = affinity
                     self.nextHeaderSpaceAffinity += 1
                 }
+                tempAffinityByAffinity[affinity] = tempAffinity
 
                 itemNode.headerSpaceAffinities[headerId] = affinity
                 itemNode.tempHeaderSpaceAffinities = [:]

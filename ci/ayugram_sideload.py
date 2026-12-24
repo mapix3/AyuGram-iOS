@@ -60,7 +60,7 @@ def _embedded_entitlements(path: Path):
     return plistlib.loads(output) if output else {}
 
 
-def embed_sideload_entitlements(ipa: Path, team_id: str):
+def embed_sideload_entitlements(ipa: Path, team_id: str, runtime: Path = None):
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         root = work / 'ipa'
@@ -72,6 +72,9 @@ def embed_sideload_entitlements(ipa: Path, team_id: str):
         bundle_id = plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier']
         group = 'group.' + bundle_id
         plugins = check_extensions(app)
+        if runtime is not None:
+            from ayugram_python import install
+            print('Embedded Python modules: ' + str(install(app, runtime)), flush=True)
         for code in nested_code(app):
             _sign(code)
         signed = {}

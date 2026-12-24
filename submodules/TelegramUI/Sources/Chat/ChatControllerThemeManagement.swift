@@ -257,15 +257,29 @@ extension ChatControllerImpl {
                     guard let self, let peerId else {
                         return
                     }
-                    if canResetWallpaper && chatTheme != nil {
-                        let _ = context.engine.themes.setChatWallpaper(peerId: peerId, wallpaper: nil, forBoth: true).startStandalone()
-                    }
-                    strongSelf.chatThemeAndDarkAppearancePreviewPromise.set(.single((chatTheme ?? .emoticon(""), nil)))
-                    let _ = context.engine.themes.setChatTheme(peerId: peerId, chatTheme: chatTheme ?? .emoticon("")).startStandalone(completed: { [weak self] in
-                        if let self {
-                            self.chatThemeAndDarkAppearancePreviewPromise.set(.single((nil, nil)))
+                    let apply = { [weak self] in
+                        if canResetWallpaper && chatTheme != nil {
+                            let _ = context.engine.themes.setChatWallpaper(peerId: peerId, wallpaper: nil, forBoth: true).startStandalone()
                         }
-                    })
+                        self?.chatThemeAndDarkAppearancePreviewPromise.set(.single((chatTheme ?? .emoticon(""), nil)))
+                        let _ = context.engine.themes.setChatTheme(peerId: peerId, chatTheme: chatTheme ?? .emoticon("")).startStandalone(completed: { [weak self] in
+                            if let self {
+                                self.chatThemeAndDarkAppearancePreviewPromise.set(.single((nil, nil)))
+                            }
+                        })
+                    }
+                    if let chatTheme, !chatTheme.isEmpty {
+                        confirmPlainChatWallpaper(context: context, peerId: peerId, present: { controller in
+                            self.present(controller, in: .window(.root))
+                        }, cancelled: { [weak self] in
+                            if let self {
+                                self.presentCrossfadeSnapshot()
+                                self.chatThemeAndDarkAppearancePreviewPromise.set(.single((nil, nil)))
+                            }
+                        }, proceed: apply)
+                    } else {
+                        apply()
+                    }
                 }
             )
             controller.navigationPresentation = .flatModal

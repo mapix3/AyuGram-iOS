@@ -76,19 +76,44 @@ public struct PresentationChatBubbleCorners: Equatable, Hashable {
     public var bubbleMode: Bool
     // Mirrors PresentationChatBubbleSettings.serifMessageFont: message text is set in New York.
     public var serifMessageText: Bool
+    public var plainOnWallpaper: Bool
+    public var plainShade: CGFloat
+    public var agentChatsKeepBubbles: Bool
     
-    public init(mainRadius: CGFloat, auxiliaryRadius: CGFloat, mergeBubbleCorners: Bool, hasTails: Bool = true, bubbleMode: Bool = true, serifMessageText: Bool = false) {
+    public init(mainRadius: CGFloat, auxiliaryRadius: CGFloat, mergeBubbleCorners: Bool, hasTails: Bool = true, bubbleMode: Bool = true, serifMessageText: Bool = false, plainOnWallpaper: Bool = false, plainShade: CGFloat = 0.0, agentChatsKeepBubbles: Bool = false) {
         self.mainRadius = mainRadius
         self.auxiliaryRadius = auxiliaryRadius
         self.mergeBubbleCorners = mergeBubbleCorners
         self.hasTails = hasTails
         self.bubbleMode = bubbleMode
         self.serifMessageText = serifMessageText
+        self.plainOnWallpaper = plainOnWallpaper
+        self.plainShade = plainOnWallpaper ? plainShade : 0.0
+        self.agentChatsKeepBubbles = agentChatsKeepBubbles
     }
     
     /// The corners the app's presentation data takes from the stored settings.
     public init(settings: PresentationChatBubbleSettings) {
-        self.init(mainRadius: CGFloat(settings.mainRadius), auxiliaryRadius: CGFloat(settings.auxiliaryRadius), mergeBubbleCorners: settings.mergeBubbleCorners, bubbleMode: settings.bubbleMode, serifMessageText: settings.serifMessageFont)
+        self.init(mainRadius: CGFloat(settings.mainRadius), auxiliaryRadius: CGFloat(settings.auxiliaryRadius), mergeBubbleCorners: settings.mergeBubbleCorners, bubbleMode: settings.bubbleMode, serifMessageText: settings.serifMessageFont, agentChatsKeepBubbles: settings.agentChatsKeepBubbles)
+    }
+    
+    public var standsOnPlainPage: Bool {
+        return !self.bubbleMode && !self.plainOnWallpaper
+    }
+    
+    var withoutPlainWallpaper: PresentationChatBubbleCorners {
+        var corners = self
+        corners.plainOnWallpaper = false
+        corners.plainShade = 0.0
+        return corners
+    }
+    
+    public func withPlainPage(onWallpaper: Bool, settings: PresentationChatBubbleSettings) -> PresentationChatBubbleCorners {
+        var corners = self
+        corners.bubbleMode = false
+        corners.plainOnWallpaper = onWallpaper
+        corners.plainShade = onWallpaper ? CGFloat(settings.plainShade) / 100.0 : 0.0
+        return corners
     }
 }
 
@@ -895,10 +920,8 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
     }
 }
 
-// The presentation data with bubble mode off: the bubble-free theme on its plain page. Strings, formats, font sizes and
-// corners as with bubbles; no wallpaper or service colour is read.
 private func bubblelessPresentationData(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool, localizationSettings: LocalizationSettings?, nameDisplayOrder: PresentationPersonNameOrder) -> PresentationData {
-    let theme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
+    let page = plainChatPage(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, wallpaper: userChatWallpaper(themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered))
     
     let dateTimeFormat = currentDateTimeFormat()
     let stringsValue: PresentationStrings
@@ -911,9 +934,9 @@ private func bubblelessPresentationData(mediaBox: MediaBox, themeSettings: Prese
     
     let (chatFontSize, listsFontSize) = resolveFontSize(settings: themeSettings)
     
-    let chatBubbleCorners = PresentationChatBubbleCorners(settings: themeSettings.chatBubbleSettings)
+    let chatBubbleCorners = PresentationChatBubbleCorners(settings: themeSettings.chatBubbleSettings).withPlainPage(onWallpaper: page.onWallpaper, settings: themeSettings.chatBubbleSettings)
     
-    return PresentationData(strings: stringsValue, theme: ayuOLEDAdjustedTheme(theme), autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: bubblelessChatWallpaper(theme: theme), chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
+    return PresentationData(strings: stringsValue, theme: page.theme, autoNightModeTriggered: autoNightModeTriggered, chatWallpaper: page.wallpaper, chatFontSize: chatFontSize, chatBubbleCorners: chatBubbleCorners, listsFontSize: listsFontSize, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, nameSortOrder: nameSortOrder, reduceMotion: themeSettings.reduceMotion, largeEmoji: themeSettings.largeEmoji)
 }
 
 private func resolveFontSize(settings: PresentationThemeSettings) -> (chat: PresentationFontSize, lists: PresentationFontSize) {

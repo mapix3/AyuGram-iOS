@@ -1,0 +1,75 @@
+import requests
+import traceback
+from ui.alert import AlertDialogBuilder
+from ui.bulletin import BulletinHelper
+from markdown_utils import parse_markdown
+from base_plugin import BasePlugin, HookResult, HookStrategy, MenuItemData, MenuItemType
+from client_utils import run_on_queue, send_message, get_last_fragment, PLUGINS_QUEUE, edit_message, send_text
+from android_utils import run_on_ui_thread, log
+from java.util import Locale
+from org.telegram.messenger import LocaleController
+
+__id__ = "weather"
+__name__ = "Weather"
+__description__ = "Weather [.wt]"
+__author__ = "@t"
+__version__ = "1.0.0"
+__icon__ = "exteraPlugins/1"
+__min_version__ = "11.9.1"
+
+API = "https://wttr.in"
+
+class Weather(BasePlugin):
+    progress = None
+
+    def on_plugin_load(self):
+        self.add_on_send_message_hook(priority=10)
+        self.lang = Locale.getDefault().getLanguage()
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.MESSAGE_CONTEXT_MENU, text="Weather here", icon="msg_info", on_click=self.menu, condition="message != null && message.messageText.length() > 2"))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.DRAWER_MENU, text="Drawer", icon="msg_info", on_click=lambda ctx: BulletinHelper.show_success("drawer", ctx["fragment"])))
+
+    def menu(self, context):
+        msg = context["message"]
+        log("menu " + str(context["dialog_id"]) + " " + str(msg.getId()) + " " + str(msg.messageText) + " out=" + str(msg.isOut()) + " user=" + (context["user"].first_name if context.get("user") else "-"))
+        edit_message(msg, text="**bold** it", parse_mode="Markdown")
+
+    def fetch(self, city):
+        r = requests.get(API + "/" + city, params={"format": "j1", "lang": self.lang}, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
+        if r.status_code != 200:
+            return None
+        return r.json()
+
+    def work(self, city, peer, params):
+        try:
+            data = self.fetch(city)
+            text = f"*Weather* in `{city}`: **{data['current_condition'][0]['temp_C']}°C** [link](https://wttr.in)"
+            parsed = parse_markdown(text)
+            message = {"message": parsed.text, "peer": peer, "entities": [e.to_tlrpc_object() for e in parsed.entities], "replyToMsg": params.replyToMsg, "replyToTopMsg": params.replyToTopMsg}
+            run_on_ui_thread(lambda: self.finish(message))
+        except Exception as e:
+            log(traceback.format_exc())
+            run_on_ui_thread(lambda: BulletinHelper.show_error("fail " + str(e)))
+
+    def finish(self, message):
+        if self.progress is not None and self.progress.is_showing():
+            self.progress.dismiss()
+            self.progress = None
+        send_message(message)
+
+    def on_send_message_hook(self, account, params):
+        if not hasattr(params, "message") or not isinstance(params.message, str) or not params.message.startswith(".wt"):
+            return HookResult()
+        try:
+            parts = params.message.strip().split(" ", 1)
+            city = parts[1].strip() if len(parts) > 1 else "Kyiv"
+            fragment = get_last_fragment()
+            activity = fragment.getParentActivity() if fragment else None
+            self.progress = AlertDialogBuilder(activity, AlertDialogBuilder.ALERT_TYPE_SPINNER)
+            self.progress.set_cancelable(False)
+            self.progress.show()
+            run_on_queue(lambda: self.work(city, params.peer, params), PLUGINS_QUEUE, 500)
+            return HookResult(strategy=HookStrategy.CANCEL)
+        except Exception as e:
+            log("err " + str(e))
+            params.message = "Error: " + str(e)
+            return HookResult(strategy=HookStrategy.MODIFY, params=params)

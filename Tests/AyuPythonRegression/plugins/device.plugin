@@ -1,0 +1,139 @@
+__id__ = "device"
+__name__ = "Device"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from client_utils import get_last_fragment
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class DevicePlugin(BasePlugin):
+    def on_plugin_load(self):
+        for name in ("qr", "sensors", "torch", "unlock", "words", "printing"):
+            try:
+                getattr(self, name)()
+            except Exception:
+                import traceback
+                log("BAD " + name + " " + traceback.format_exc()[-900:])
+
+    def qr(self):
+        from com.google.zxing import BarcodeFormat, EncodeHintType, BinaryBitmap, RGBLuminanceSource, MultiFormatReader
+        from com.google.zxing.qrcode import QRCodeWriter
+        from com.google.zxing.qrcode.decoder import ErrorCorrectionLevel
+        from com.google.zxing.common import HybridBinarizer
+        from java.util import HashMap
+        from android.graphics import Bitmap, Color
+        hints = HashMap()
+        hints.put(EncodeHintType.MARGIN, 0)
+        hints.put(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M)
+        hints.put(EncodeHintType.CHARACTER_SET, "UTF-8")
+        matrix = QRCodeWriter().encode("https://t.me/test", BarcodeFormat.QR_CODE, 250, 250, hints)
+        width, height = matrix.getWidth(), matrix.getHeight()
+        pixels = [0] * (width * height)
+        for y in range(height):
+            for x in range(width):
+                pixels[y * width + x] = Color.BLACK if matrix.get(x, y) else Color.WHITE
+        bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+        eq("size", (bitmap.getWidth(), bitmap.getHeight()), (250, 250))
+        eq("corner", (bitmap.getPixel(20, 20) in (Color.BLACK, Color.WHITE)), True)
+        back = [0] * (width * height)
+        bitmap.getPixels(back, 0, width, 0, 0, width, height)
+        eq("same", back == pixels, True)
+        source = RGBLuminanceSource(width, height, back)
+        result = MultiFormatReader().decode(BinaryBitmap(HybridBinarizer(source)))
+        eq("text", (result.getText(), str(result.getBarcodeFormat())), ("https://t.me/test", "QR_CODE"))
+        self.bitmap = bitmap
+
+    def sensors(self):
+        from android.hardware import SensorManager, SensorEventListener, Sensor
+        from android.content import Context
+        context = get_last_fragment().getParentActivity()
+        manager = context.getSystemService(Context.SENSOR_SERVICE)
+        sensor = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        eq("sensor", (sensor.getType(), sensor.getName() != ""), (1, True))
+        eq("missing", manager.getDefaultSensor(Sensor.TYPE_HEART_RATE) is None, True)
+
+        class Listener(dynamic_proxy(SensorEventListener)):
+            def onSensorChanged(self, event):
+                log("moved " + str(event.sensor.getType()) + " " + str([round(item, 2) for item in event.values]) + " " + str(event.timestamp > 0))
+
+            def onAccuracyChanged(self, sensor, accuracy):
+                pass
+        self.listener = Listener()
+        eq("registered", manager.registerListener(self.listener, sensor, SensorManager.SENSOR_DELAY_UI), True)
+        self.manager = manager
+
+    def torch(self):
+        from android.content import Context
+        context = get_last_fragment().getParentActivity()
+        manager = context.getSystemService(Context.CAMERA_SERVICE)
+        ids = manager.getCameraIdList()
+        manager.setTorchMode(ids[0], True)
+        manager.setTorchMode(ids[0], False)
+
+    def unlock(self):
+        from androidx.biometric import BiometricPrompt, BiometricManager
+        from androidx.core.content import ContextCompat
+        context = get_last_fragment().getParentActivity()
+        eq("secured", BiometricManager.from_(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG), 0)
+
+        class Done(BiometricPrompt.AuthenticationCallback):
+            def onAuthenticationSucceeded(self, result):
+                super().onAuthenticationSucceeded(result)
+                log("unlocked")
+
+            def onAuthenticationError(self, code, text):
+                log("refused " + str(code) + " " + str(text))
+        info = BiometricPrompt.PromptInfo.Builder().setTitle("Check").setSubtitle("Please").setNegativeButtonText("No").build()
+        prompt = BiometricPrompt(context, ContextCompat.getMainExecutor(context), Done())
+        prompt.authenticate(info)
+        prompt.authenticate(info)
+
+    def words(self):
+        from java.lang import System
+        from java.io import PrintStream, ByteArrayOutputStream
+        from android.view import LayoutInflater
+        from androidx.palette.graphics import Palette
+        from java.util import Date
+        from java.time import Instant
+        context = get_last_fragment().getParentActivity()
+        stream = ByteArrayOutputStream()
+        out = PrintStream(stream)
+        out.print_("a")
+        getattr(out, "print")("b")
+        eq("print", str(stream.toString()), "ab")
+        eq("inflater", LayoutInflater.from_(context) is not None, True)
+        eq("date", Date.from_(Instant.ofEpochMilli(5000)).getTime(), 5000)
+        eq("palette", type(Palette.from_(self.bitmap)).__name__, "Builder")
+
+    def printing(self):
+        from java.lang import System, RuntimeException, IllegalStateException
+        from java.io import StringWriter, PrintWriter, PrintStream, ByteArrayOutputStream, File
+        writer = StringWriter()
+        try:
+            raise RuntimeException("boom")
+        except RuntimeException as error:
+            error.printStackTrace(PrintWriter(writer))
+            eq("text", error.toString(), "java.lang.RuntimeException: boom")
+        lines = writer.toString().split("\n")
+        eq("trace", (lines[0], lines[1].startswith("\tat ") and "printing" in lines[1]), ("java.lang.RuntimeException: boom", True))
+        eq("empty", IllegalStateException().toString(), "java.lang.IllegalStateException")
+        stream = ByteArrayOutputStream()
+        out = PrintStream(stream, True, "UTF-8")
+        out.printf("%d-%s", 5, "x")
+        out.append("abc", 1, 3)
+        out.println(True)
+        eq("stream", stream.toString(), "5-xbctrue\n")
+        path = File(get_last_fragment().getParentActivity().getCacheDir(), "a.txt")
+        out = PrintStream(path)
+        out.println("line")
+        out.close()
+        with open(path.getAbsolutePath()) as file:
+            eq("file", file.read(), "line\n")
+        System.out.println("console line")
+        System.out.print_("half")
+        System.out.println(" done")

@@ -372,6 +372,19 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
 }
 
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
+    var isOutside = false
+    if case .external = urlContext {
+        isOutside = true
+    }
+    if !forceExternal, AyuGramPluginManager.shared.openLink(url, isExternal: isOutside, completion: { isConsumed in
+        if isConsumed {
+            dismissInput()
+        } else {
+            openExternalUrlImpl(context: context, urlContext: urlContext, url: url, forceExternal: forceExternal, presentationData: presentationData, navigationController: navigationController, dismissInput: dismissInput)
+        }
+    }) {
+        return
+    }
     if let deepLink = ayuGramDeepLinkFromBridge(url), let parsed = URL(string: deepLink) {
         dismissInput()
         if parsed.host?.lowercased() != "chat", let navigation = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController), ayuGramHandleDeepLink(context: context, url: parsed, navigationController: navigation) {

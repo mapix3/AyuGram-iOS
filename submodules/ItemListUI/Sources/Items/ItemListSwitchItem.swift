@@ -13,7 +13,7 @@ public enum ItemListSwitchItemNodeType {
     case icon
 }
 
-public class ItemListSwitchItem: ListViewItem, ItemListItem {
+public class ItemListSwitchItem: ListViewItem, ItemListTitledItem {
     public enum TextColor {
         case primary
         case accent
@@ -42,6 +42,10 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
     let action: (() -> Void)?
     let longTapAction: (() -> Void)?
     public let tag: ItemListItemTag?
+    
+    public var focusTitle: String {
+        return self.title
+    }
     
     public init(presentationData: ItemListPresentationData, systemStyle: ItemListSystemStyle = .legacy, icon: UIImage? = nil, title: String, text: String? = nil, textColor: TextColor = .primary, titleBadgeComponent: AnyComponent<Empty>? = nil, value: Bool, type: ItemListSwitchItemNodeType = .regular, enableInteractiveChanges: Bool = true, enabled: Bool = true, displayLocked: Bool = false, disableLeadingInset: Bool = false, maximumNumberOfLines: Int = 1, noCorners: Bool = false, sectionId: ItemListSectionId, style: ItemListStyle, updated: @escaping (Bool) -> Void, activatedWhileDisabled: @escaping () -> Void = {}, action: (() -> Void)? = nil, longTapAction: (() -> Void)? = nil, tag: ItemListItemTag? = nil, switchTintColor: UIColor? = nil) {
         self.presentationData = presentationData
@@ -102,6 +106,8 @@ public class ItemListSwitchItem: ListViewItem, ItemListItem {
                         })
                     }
                 }
+            } else {
+                assertionFailure()
             }
         }
     }

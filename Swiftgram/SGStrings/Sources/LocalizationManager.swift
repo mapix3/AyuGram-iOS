@@ -50,30 +50,6 @@ public class SGLocalizationManager {
         return key
     }
     
-    public func searchableStrings(prefixes: [String], locales: [String]) -> [String] {
-        var result: [String] = []
-        var seen = Set<String>()
-        var seenLocales = Set<String>()
-        for locale in locales {
-            let sanitizedLocale = self.sanitizeLocale(locale)
-            if !seenLocales.insert(sanitizedLocale).inserted {
-                continue
-            }
-            guard let dictionary = self.localizations[sanitizedLocale] else {
-                continue
-            }
-            for key in dictionary.keys.sorted() where prefixes.contains(where: { key.hasPrefix($0) }) {
-                guard let value = dictionary[key], !value.isEmpty, value.count <= 48, !value.contains("%") else {
-                    continue
-                }
-                if seen.insert(value).inserted {
-                    result.append(value)
-                }
-            }
-        }
-        return result
-    }
-    
     private func loadLocalDictionary(for locale: String) -> [String: String] {
         guard let path = self.appBundle.path(forResource: "SGLocalizable", ofType: "strings", inDirectory: nil, forLocalization: locale) else {
             // SGLogger.shared.log("Localization", "Unable to find path for locale: \(locale)")

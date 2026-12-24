@@ -10,13 +10,15 @@ import PeerInfoData
 import ProfileModel
 import ItemListUI
 import PeerNameColorItem
+import SettingsUI
+import SGStrings
 
 /// My Profile's edit page builders (slice 7b), shared by profile v2's My Profile and Settings v2's edit mode (plan 2
 /// Task 5, a move out of `ProfileScreenComponent.View`): the facts the page's sections come from, the comments' texts,
 /// and each row as a card row.
 enum ProfileMyProfileEditPage {
     /// The facts `profileMyProfileEditSections` reads, from the data and the session's drafts.
-    static func facts(data: PeerInfoScreenData?, context: AccountContext, session: ProfileEditSession, personalChannels: [TelegramAdminedPublicChannel]?, strings: PresentationStrings) -> ProfileMyProfileEditFacts {
+    static func facts(data: PeerInfoScreenData?, context: AccountContext, session: ProfileEditSession, personalChannels: [TelegramAdminedPublicChannel]?, strings: PresentationStrings, isPhoneCovered: Bool) -> ProfileMyProfileEditFacts {
         guard let form = session.myProfile else {
             return ProfileMyProfileEditFacts()
         }
@@ -36,6 +38,9 @@ enum ProfileMyProfileEditPage {
         var phone = ""
         if case let .user(user) = data?.peer, let number = user.phone {
             phone = formatPhoneNumber(context: context, number: number)
+            if isPhoneCovered {
+                phone = coveredPhoneNumber(phone)
+            }
         }
         var username = ""
         if let addressName = data?.peer?.addressName, !addressName.isEmpty {
@@ -94,7 +99,7 @@ enum ProfileMyProfileEditPage {
 
     /// My Profile's rows in edit mode (slice 7b): today's items (SI:438-542), each with its settings icon and label; the
     /// birthday's picker a row of its own (`onBirthday`: the picker's value).
-    static func row(_ row: ProfileEditRow, id: String, data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, session: ProfileEditSession?, rowsContext c: ProfileBotRowsContext, contents: inout [String: ProfileInfoRowCustomContent], onBirthday: @escaping (TelegramBirthday) -> Void) -> ProfileInfoCardView.Row? {
+    static func row(_ row: ProfileEditRow, id: String, data: PeerInfoScreenData?, context: AccountContext, presentationData: PresentationData, session: ProfileEditSession?, rowsContext c: ProfileBotRowsContext, isPhoneCovered: Bool, contents: inout [String: ProfileInfoRowCustomContent], onBirthday: @escaping (TelegramBirthday) -> Void) -> ProfileInfoCardView.Row? {
         let strings = c.strings
         switch row {
         case let .myProfileBirthday(text, isOpen):
@@ -112,7 +117,7 @@ enum ProfileMyProfileEditPage {
             content.onValue = onBirthday
             return ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: false, hasMenu: false, accessibilityLabel: strings.Settings_Birthday, custom: content)
         case let .myProfilePhone(phone):
-            return ProfileScreenComponent.disclosureRow(id: id, icon: PresentationResourcesSettings.recentCalls, title: strings.Settings_PhoneNumber, value: .text(phone), rowsContext: c, contents: &contents)
+            return ProfileScreenComponent.disclosureRow(id: id, icon: PresentationResourcesSettings.recentCalls, title: strings.Settings_PhoneNumber, value: .text(phone), valueAccessibilityText: isPhoneCovered && !phone.isEmpty ? i18n("Ayu.HidePhoneRecording.Covered", strings.baseLanguageCode) : nil, rowsContext: c, contents: &contents)
         case let .myProfileUsername(username):
             return ProfileScreenComponent.disclosureRow(id: id, icon: PresentationResourcesSettings.email, title: strings.Settings_Username, value: .text(username), rowsContext: c, contents: &contents)
         case .myProfileColor:

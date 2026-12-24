@@ -1,0 +1,165 @@
+__id__ = "control"
+__name__ = "Control"
+import os
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from java.util import ArrayList
+from java.lang import Runnable
+from hook_utils import find_class
+from org.telegram.messenger import ContactsController, FileLoader, MediaController, MediaDataController, MessageObject, MessagesController, MessagesStorage, NotificationCenter, NotificationsController, SendMessagesHelper, UserConfig, Utilities
+from org.telegram.tgnet import TLRPC
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class Watcher(dynamic_proxy(NotificationCenter.NotificationCenterDelegate)):
+    def __init__(self, *names):
+        super().__init__()
+        self.names = {int(getattr(NotificationCenter, name)): name for name in names}
+        self.seen = []
+        for name in names:
+            NotificationCenter.getInstance(0).addObserver(self, getattr(NotificationCenter, name))
+
+    def didReceivedNotification(self, identifier, account, args):
+        self.seen.append((self.names[int(identifier)], list(args)))
+
+
+class ControlPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.watcher = Watcher("messagesDidLoad", "chatDidCreated", "chatDidFailCreate", "groupStickersDidLoad", "stickersDidLoad", "fileUploaded", "fileUploadFailed", "fileUploadProgressChanged", "mediaDidLoad", "chatSearchResultsAvailable", "notificationsSettingsUpdated", "blockedUsersDidLoad", "pinnedInfoDidLoad", "dialogPhotosUpdate")
+
+    def of(self, name):
+        return [args for found, args in self.watcher.seen if found == name]
+
+    def folders(self):
+        control = MessagesController.getInstance(0)
+        found = control.dialogFilters
+        eq("folders", [(item.id, item.name, item.flags) for item in found], [(0, "", 31), (2, "Work", 1 | 4 | 32), (3, "Shared", 512)])
+        work = control.dialogFiltersById.get(2)
+        eq("folder kind", (find_class("org.telegram.messenger.MessagesController$DialogFilter").getClass().isInstance(work), work.isDefault(), found[2].isChatlist(), work.color), (True, False, True, 5))
+        eq("folder order", (list(work.alwaysShow), list(work.neverShow), work.pinnedDialogs.get(601)), ([601, 555], [-900], 0))
+        eq("folder dialogs", sorted(item.id for item in work.dialogs), [-800, 555, 601])
+        eq("counts", (control.getTotalDialogsCount(), control.isFolderEmpty(1)), (4, True))
+        eq("read max", (control.dialogs_read_outbox_max.get(555), control.dialogs_read_inbox_max.get(555)), (40, 41))
+
+    def admins(self):
+        control = MessagesController.getInstance(0)
+        eq("admins", (control.isChannelAdmin(900, 555), control.isChannelAdmin(900, 556)), (True, False))
+        eq("admin kind", type(control.getAdminInChannel(555, 900)).__name__, "TL_channelParticipantAdmin")
+        control.loadMessages(555, 0, False, 20, 0, 0, False, 0, 7, 0, 0, 0, 0, 0, 0, False)
+        control.createChat("Team", ArrayList([555]), "", 0, False, None, None, -1, None)
+        control.createChat("News", ArrayList(), "All news", 2, False, None, None, -1, None)
+        control.createChat("Broken", ArrayList(), "", 1, False, None, None, -1, None)
+        control.setUserAdminRole(900, control.getUser(555), self.rights(), "boss", False, None, False, False, None)
+        control.setParticipantBannedRole(900, control.getUser(556), None, self.banned(), False, None)
+        control.setDialogHistoryTTL(555, 86400)
+        control.addDialogToFolder(ArrayList([555, 601]), 1, -1, 0)
+        control.markDialogAsUnread(555, None, 0)
+        control.unpinAllMessages(control.getChat(900), None)
+        control.getBlockedPeers(True)
+        control.loadDialogPhotos(555, 80, 0, True, 1)
+
+    def rights(self):
+        rights = TLRPC.TL_chatAdminRights()
+        rights.delete_messages = True
+        return rights
+
+    def banned(self):
+        rights = TLRPC.TL_chatBannedRights()
+        rights.send_messages = True
+        rights.until_date = 0
+        return rights
+
+    def adminsDone(self):
+        found = self.of("messagesDidLoad")[0]
+        eq("history", (found[0], found[1], [item.getId() for item in found[2]], found[8], found[9], found[10]), (555, 20, [43, 42], 0, True, 7))
+        eq("created", sorted(args[0] for args in self.of("chatDidCreated")), [700, 901])
+        eq("failed", len(self.of("chatDidFailCreate")), 1)
+        eq("blocked", (len(self.of("blockedUsersDidLoad")), MessagesController.getInstance(0).blockePeers.get(666)), (1, 1))
+        eq("photos", [item.id for item in self.of("dialogPhotosUpdate")[0][0]], [31])
+
+    def stickers(self):
+        media = MediaDataController.getInstance(0)
+        packs = media.getStickerSets(MediaDataController.TYPE_IMAGE)
+        eq("packs", [(item.set.short_name, len(item.documents)) for item in packs], [("cats", 2), ("dogs", 1)])
+        eq("pack class", isinstance(packs[0], TLRPC.TL_messages_stickerSet), True)
+        eq("by name", (media.getStickerSetByName("cats").set.id, media.isStickerPackInstalled("cats"), media.isStickerPackInstalled("birds")), (1, True, False))
+        eq("by emoji", sorted((key, len(value)) for key, value in media.getAllStickers().items()), [("\U0001f431", 2), ("\U0001f436", 1)])
+        eq("favourites", ([item.id for item in media.getRecentStickers(MediaDataController.TYPE_FAVE)], media.isStickerInFavorites(packs[0].documents[0]), media.isStickerInFavorites(packs[1].documents[0])), ([11], True, False))
+        eq("reactions", ([item.reaction for item in media.getEnabledReactionsList()], media.getReactionsMap().get("\U0001f44d").title), (["\U0001f44d"], "Like"))
+        eq("double tap", media.getDoubleTapReaction(), "\u2764")
+        missing = TLRPC.TL_inputStickerSetShortName()
+        missing.short_name = "Birds"
+        self.got = []
+        eq("not cached", media.getStickerSet(missing, None, False, self.got.append), None)
+        eq("hash", (MediaDataController.calcHash(0, 5), MediaDataController.calcHash(MediaDataController.calcHash(0, 5), 7)), (5, 182536110092))
+        eq("animated emoji", media.getEmojiAnimatedSticker("\u2764").id, 51)
+
+    def stickersDone(self):
+        media = MediaDataController.getInstance(0)
+        eq("asked pack", [item.set.id for item in self.got], [3])
+        eq("event", [args[0] for args in self.of("groupStickersDidLoad")], [3])
+        again = TLRPC.TL_inputStickerSetShortName()
+        again.short_name = "birds"
+        eq("cached", media.getStickerSet(again, True).set.id, 3)
+        pack = media.getStickerSets(0)[1]
+        media.toggleStickerSet(None, pack, 0, None, False, False)
+        media.loadMedia(555, 30, 0, 0, MediaDataController.MEDIA_FILE, 0, 1, 9, 0, None, None)
+        media.searchMessagesInChat("cat", 555, 0, 12, 0, 0, None, None)
+        media.loadPinnedMessages(555, 0, 0)
+
+    def mediaDone(self):
+        found = self.of("mediaDidLoad")[0]
+        eq("media", (found[0], found[1], [item.getId() for item in found[2]], found[3], found[4]), (555, 2, [61, 60], 9, 1))
+        found = self.of("chatSearchResultsAvailable")[0]
+        eq("search", (found[0], found[1], found[3], found[5]), (12, 61, 555, 2))
+        eq("search list", [item.getId() for item in MediaDataController.getInstance(0).getFoundMessageObjects()], [61, 60])
+        found = self.of("pinnedInfoDidLoad")[0]
+        eq("pinned", (found[0], list(found[1]), sorted(found[2].keys()), found[3], found[4]), (555, [61, 60], [60, 61], 2, True))
+
+    def mute(self):
+        alerts = NotificationsController.getInstance(0)
+        eq("global", (alerts.isGlobalNotificationsEnabled(NotificationsController.TYPE_PRIVATE), alerts.isGlobalNotificationsEnabled(NotificationsController.TYPE_GROUP), alerts.isGlobalNotificationsEnabled(-900, False, False)), (True, False, True))
+        alerts.setDialogNotificationsSettings(555, 0, NotificationsController.SETTING_MUTE_HOUR)
+        alerts.setDialogNotificationsSettings(555, 0, NotificationsController.SETTING_MUTE_FOREVER)
+        alerts.setDialogNotificationsSettings(555, 0, NotificationsController.SETTING_MUTE_UNMUTE)
+        alerts.muteUntil(555, 5, 600)
+        eq("key", (NotificationsController.getSharedPrefKey(555, 0), NotificationsController.getSharedPrefKey(-900, 5)), ("555", "-900_5"))
+
+    def upload(self):
+        self.path = "/sdcard/Download/upload.bin"
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "wb") as out:
+            out.write(b"a" * 524288 + b"b" * 100)
+        FileLoader.getInstance(0).uploadFile(self.path, False, True, 0)
+        FileLoader.getInstance(0).uploadFile("/sdcard/Download/none.bin", False, True, 0)
+
+    def uploadDone(self):
+        found = self.of("fileUploaded")[0]
+        eq("uploaded", (found[0], type(found[1]).__name__, found[1].parts, found[1].name, found[1].md5_checksum, found[5]), (self.path, "TL_inputFile", 2, "upload.bin", "03207d2ec74c2f48de576ebe82950f5c", 524388))
+        eq("progress", [(args[1], args[2]) for args in self.of("fileUploadProgressChanged")], [(524288, 524388), (524388, 524388)])
+        eq("no file", [args[0] for args in self.of("fileUploadFailed")], ["/sdcard/Download/none.bin"])
+        size = lambda name, side: self.size(name, side)
+        sizes = ArrayList([size("s", 90), size("m", 320), size("x", 800), size("y", 1280)])
+        eq("closest", [FileLoader.getClosestPhotoSizeWithSize(sizes, side).type for side in (50, 320, 799, 1280, 5000)], ["s", "m", "m", "y", "y"])
+        eq("gif", (MediaController.isGif(self.path), MediaController.isWebp(self.path)), (False, False))
+        eq("copied", (os.path.getsize(MediaController.copyFileToCache(self.path, "bin")), MediaController.getFileName(self.path)), (524388, "upload.bin"))
+
+    def size(self, name, side):
+        out = TLRPC.TL_photoSize()
+        out.type, out.w, out.h, out.size = name, side, side // 2, side
+        return out
+
+    def privacy(self):
+        contacts = ContactsController.getInstance(0)
+        rules = contacts.getPrivacyRules(ContactsController.PRIVACY_RULES_TYPE_LASTSEEN)
+        eq("privacy", [type(item).__name__ for item in rules], ["TL_privacyValueAllowContacts"])
+        eq("ids", UserConfig.getInstance(0).getNewMessageId() - UserConfig.getInstance(0).getNewMessageId(), 1)
+        self.once = []
+        NotificationCenter.getInstance(0).listenOnce(NotificationCenter.reloadInterface, lambda: self.once.append(1))
+        for _ in range(3):
+            NotificationCenter.getInstance(0).postNotificationName(NotificationCenter.reloadInterface)
+        eq("once", self.once, [1])

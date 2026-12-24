@@ -9,6 +9,7 @@ import ItemListUI
 import SGItemListUI
 import SGSimpleSettings
 import SGStrings
+import WallpaperGalleryScreen
 
 private enum AyuAppearanceSection: Int32, SGItemListSection { case preview, media, visibility, dim, blur, rows, newYear, effects, amount, size, direction, reset, personal, glass, icons, oled }
 private enum AyuAppearanceToggle: Hashable { case enabled, motion, newYear, newYearAuto, particles, particlesInChats, seasonal, drift, fireworks, parallax, adaptiveIcons, oled }
@@ -78,6 +79,7 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
     let _ = kindsExpanded.get().startStandalone(next: { value in
         kindsExpandedValue = value
     })
+    let enablingBackground = ValuePromise<Bool>(false, ignoreRepeated: true)
     let arguments = SGItemListArguments<AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction>(context: context, setBoolValue: { key, value in
         switch key {
         case .newYear:
@@ -119,7 +121,20 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
         case .oled:
             AyuGramOLEDMode.isEnabled = value
             return
-        case .enabled, .motion:
+        case .enabled:
+            if scope == .conversation && value && AyuGramAppearance.shared.mediaURL(for: scope) != nil {
+                enablingBackground.set(true)
+                confirmPlainChatWallpaper(context: context, peerId: nil, present: { controller in
+                    presentController?(controller)
+                }, cancelled: {
+                    enablingBackground.set(false)
+                }, proceed: {
+                    AyuGramAppearance.shared.updateForScope(scope) { $0.conversations = true }
+                    enablingBackground.set(false)
+                })
+                return
+            }
+        case .motion:
             break
         }
         AyuGramAppearance.shared.updateForScope(scope) { settings in
@@ -189,9 +204,9 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
             })
         }
     })
-    let signal = combineLatest(context.sharedContext.presentationData, changes, kindsExpanded.get())
+    let signal = combineLatest(context.sharedContext.presentationData, changes, kindsExpanded.get(), enablingBackground.get())
     |> deliverOnMainQueue
-    |> map { data, _, expanded -> (ItemListControllerState, (ItemListNodeState, SGItemListArguments<AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction>)) in
+    |> map { data, _, expanded, enablingBackground -> (ItemListControllerState, (ItemListNodeState, SGItemListArguments<AyuAppearanceToggle, AyuAppearanceSlider, AyuAppearanceUnused, AyuAppearanceAction, AyuAppearanceAction>)) in
         let settings = AyuGramAppearance.shared.effectiveSettings(for: scope)
         let locale = data.strings.baseLanguageCode
         var customEntries: [AyuAppearanceEntry] = []
@@ -199,7 +214,7 @@ public func ayuGramAppearanceController(context: AccountContext, scope: AyuGramA
             .header(id: 0, section: .media, text: i18n(scope == .chatList ? "Ayu.ChatListBackground" : "Ayu.ConversationBackground", locale), badge: nil),
             .action(id: 1, section: .media, actionType: .photo, text: data.strings.Common_ChoosePhoto, kind: .generic),
             .action(id: 2, section: .media, actionType: .video, text: i18n("Ayu.ChooseVideo", locale), kind: .generic),
-            .toggle(id: 3, section: .visibility, settingName: .enabled, value: scope == .chatList ? settings.chatList : settings.conversations, text: i18n("Ayu.ShowBackground", locale), enabled: true),
+            .toggle(id: 3, section: .visibility, settingName: .enabled, value: scope == .chatList ? settings.chatList : (settings.conversations || enablingBackground), text: i18n("Ayu.ShowBackground", locale), enabled: true),
             .toggle(id: 4, section: .visibility, settingName: .motion, value: settings.animateVideo, text: data.strings.WallpaperPreview_Motion, enabled: settings.isVideo),
             .header(id: 5, section: .dim, text: i18n("Ayu.BackgroundDimming", locale), badge: nil),
             .rangedPercentageSlider(id: 6, section: .dim, settingName: .dim, value: Int32((settings.dim * 100).rounded()), minimum: 20, maximum: 90),
@@ -399,11 +414,26 @@ private final class AyuGramAppearanceMediaPicker: NSObject, UIImagePickerControl
         picker.delegate = self
         controller?.present(picker, animated: true)
     }
+    private func confirmBackground(proceed: @escaping () -> Void) {
+        guard self.scope == .conversation, AyuGramAppearance.shared.effectiveSettings(for: self.scope).conversations else {
+            proceed()
+            return
+        }
+        confirmPlainChatWallpaper(context: self.context, peerId: nil, present: { controller in
+            (self.controller as? ViewController)?.present(controller, in: .window(.root))
+        }, proceed: proceed)
+    }
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
         picker.dismiss(animated: true)
     }
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        picker.dismiss(animated: true)
+        picker.dismiss(animated: true, completion: { [weak self] in
+            self?.confirmBackground(proceed: {
+                self?.importPickedMedia(info)
+            })
+        })
+    }
+    private func importPickedMedia(_ info: [UIImagePickerController.InfoKey: Any]) {
         do {
             if let url = info[pickingVideo ? .mediaURL : .imageURL] as? URL {
                 try AyuGramAppearance.shared.importMedia(url, isVideo: pickingVideo, scope: scope)
@@ -432,9 +462,19 @@ private final class AyuGramAppearanceMediaPicker: NSObject, UIImagePickerControl
 @available(iOS 14.0, *)
 extension AyuGramAppearanceMediaPicker: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider else { return }
+        guard let provider = results.first?.itemProvider else {
+            picker.dismiss(animated: true)
+            return
+        }
         let video = pickingVideo
+        picker.dismiss(animated: true, completion: { [weak self] in
+            self?.confirmBackground(proceed: {
+                self?.importMedia(from: provider, video: video)
+            })
+        })
+    }
+
+    private func importMedia(from provider: NSItemProvider, video: Bool) {
         let scope = self.scope
         provider.loadFileRepresentation(forTypeIdentifier: video ? "public.movie" : "public.image") { [weak self] url, error in
             do {

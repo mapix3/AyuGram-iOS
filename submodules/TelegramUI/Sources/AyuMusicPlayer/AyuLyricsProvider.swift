@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import SwiftSignalKit
+import SGSimpleSettings
 
 struct AyuTrackQuery: Equatable {
     let title: String
@@ -378,7 +379,6 @@ final class AyuLyricsProvider {
 
     private static let spicyTTL: Double = 14.0 * 24.0 * 60.0 * 60.0
     private static let spicyFallbackTTL: Double = 6.0 * 60.0 * 60.0
-    private static let relayURL = "https://relay.mapixdev.com/lyrics"
 
     static func spotifyId(fromURI uri: String?) -> String? {
         guard let uri else {
@@ -476,7 +476,9 @@ final class AyuLyricsProvider {
         if let cached {
             return .single(cached)
         }
-        var components = URLComponents(string: AyuLyricsProvider.relayURL)!
+        guard let address = AyuGramServer.url("/lyrics"), var components = URLComponents(url: address, resolvingAgainstBaseURL: false) else {
+            return .single(nil)
+        }
         if let spotifyId {
             components.queryItems = [URLQueryItem(name: "spotify", value: spotifyId)]
         } else {

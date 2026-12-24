@@ -576,10 +576,14 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
     public var bubblelessAutomaticTheme: PresentationThemeReference?
     // Message text in New York instead of the system font, picked in Text Size (both modes).
     public var serifMessageFont: Bool
+    public var agentChatsKeepBubbles: Bool
+    public var plainShade: Int32
+    
+    public static let defaultPlainShade: Int32 = 65
     
     public static var `default`: PresentationChatBubbleSettings = PresentationChatBubbleSettings(mainRadius: 16, auxiliaryRadius: 8, mergeBubbleCorners: true)
     
-    public init(mainRadius: Int32, auxiliaryRadius: Int32, mergeBubbleCorners: Bool, bubbleMode: Bool = true, bubblelessTheme: PresentationThemeReference? = nil, bubblelessAutomaticTheme: PresentationThemeReference? = nil, serifMessageFont: Bool = false) {
+    public init(mainRadius: Int32, auxiliaryRadius: Int32, mergeBubbleCorners: Bool, bubbleMode: Bool = true, bubblelessTheme: PresentationThemeReference? = nil, bubblelessAutomaticTheme: PresentationThemeReference? = nil, serifMessageFont: Bool = false, agentChatsKeepBubbles: Bool = false, plainShade: Int32 = PresentationChatBubbleSettings.defaultPlainShade) {
         self.mainRadius = mainRadius
         self.auxiliaryRadius = auxiliaryRadius
         self.mergeBubbleCorners = mergeBubbleCorners
@@ -587,6 +591,8 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
         self.bubblelessTheme = bubblelessTheme
         self.bubblelessAutomaticTheme = bubblelessAutomaticTheme
         self.serifMessageFont = serifMessageFont
+        self.agentChatsKeepBubbles = agentChatsKeepBubbles
+        self.plainShade = max(0, min(100, plainShade))
     }
     
     public init(from decoder: Decoder) throws {
@@ -607,6 +613,8 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
             self.bubblelessAutomaticTheme = nil
         }
         self.serifMessageFont = (try container.decodeIfPresent(Int32.self, forKey: "smf") ?? 0) != 0
+        self.agentChatsKeepBubbles = (try container.decodeIfPresent(Int32.self, forKey: "ayuAgentBubbles") ?? 0) != 0
+        self.plainShade = max(0, min(100, try container.decodeIfPresent(Int32.self, forKey: "ayuPlainShade") ?? PresentationChatBubbleSettings.defaultPlainShade))
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -628,6 +636,33 @@ public struct PresentationChatBubbleSettings: Codable, Equatable {
         }
         if self.serifMessageFont {
             try container.encode(1 as Int32, forKey: "smf")
+        }
+        if self.agentChatsKeepBubbles {
+            try container.encode(1 as Int32, forKey: "ayuAgentBubbles")
+        }
+        if self.plainShade != PresentationChatBubbleSettings.defaultPlainShade {
+            try container.encode(self.plainShade, forKey: "ayuPlainShade")
+        }
+    }
+}
+
+public enum PresentationChatMessageStyle: Int32, CaseIterable {
+    case automatic = 0
+    case plain = 1
+    case bubbles = 2
+}
+
+public extension PresentationChatBubbleSettings {
+    var messageStyle: PresentationChatMessageStyle {
+        get {
+            if !self.bubbleMode {
+                return .plain
+            }
+            return self.agentChatsKeepBubbles ? .bubbles : .automatic
+        }
+        set {
+            self.bubbleMode = newValue != .plain
+            self.agentChatsKeepBubbles = newValue == .bubbles
         }
     }
 }

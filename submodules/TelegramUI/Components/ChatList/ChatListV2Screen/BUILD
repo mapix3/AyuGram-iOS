@@ -78,6 +78,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ChatFolderLinkPreviewScreen",
         "//submodules/TelegramUI/Components/Settings/NewSessionInfoScreen",
         "//submodules/TelegramUI/Components/Settings/ArchiveInfoScreen",
+        "//Swiftgram/AyuGramEffects:AyuGramEffects",
         "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
     ],
     visibility = [

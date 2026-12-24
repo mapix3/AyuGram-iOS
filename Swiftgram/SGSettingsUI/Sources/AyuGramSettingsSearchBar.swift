@@ -22,14 +22,16 @@ final class AyuSettingsSearchCoordinator {
     private weak var controller: ItemListController?
     private let context: AccountContext
     private let query: ValuePromise<String>
+    private let prepare: () -> Void
     private let placeholderNode: NavigationBarSearchContentNode
     private var inputNode: AyuSettingsSearchNavigationContentNode?
     private var isActive = false
 
-    private init(controller: ItemListController, context: AccountContext, query: ValuePromise<String>) {
+    private init(controller: ItemListController, context: AccountContext, query: ValuePromise<String>, prepare: @escaping () -> Void) {
         self.controller = controller
         self.context = context
         self.query = query
+        self.prepare = prepare
         let data = context.sharedContext.currentPresentationData.with { $0 }
         self.placeholderNode = NavigationBarSearchContentNode(theme: data.theme, placeholder: AyuSettingsSearchCoordinator.placeholder(data), inline: true, activate: {})
         self.placeholderNode.updateExpansionProgress(0.0)
@@ -42,8 +44,8 @@ final class AyuSettingsSearchCoordinator {
         return i18n("Ayu.Search.Placeholder", data.strings.baseLanguageCode)
     }
 
-    static func attach(to controller: ItemListController, context: AccountContext, query: ValuePromise<String>) {
-        let coordinator = AyuSettingsSearchCoordinator(controller: controller, context: context, query: query)
+    static func attach(to controller: ItemListController, context: AccountContext, query: ValuePromise<String>, prepare: @escaping () -> Void) {
+        let coordinator = AyuSettingsSearchCoordinator(controller: controller, context: context, query: query, prepare: prepare)
         controller.navigationBar?.setContentNode(coordinator.placeholderNode, animated: false)
         controller.keepMinimalScrollHeightWithTopInset = navigationBarSearchContentHeight
         controller.contentOffsetChanged = { offset, _ in
@@ -77,6 +79,8 @@ final class AyuSettingsSearchCoordinator {
             return
         }
         self.isActive = true
+        controller.keepMinimalScrollHeightWithTopInset = nil
+        self.prepare()
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
         let inputNode: AyuSettingsSearchNavigationContentNode
         if let current = self.inputNode {
@@ -101,6 +105,7 @@ final class AyuSettingsSearchCoordinator {
             return
         }
         self.isActive = false
+        controller.keepMinimalScrollHeightWithTopInset = navigationBarSearchContentHeight
         self.inputNode?.deactivate()
         self.inputNode?.clear()
         self.query.set("")

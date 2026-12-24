@@ -118,14 +118,18 @@ public struct ChatMessageHeaderSpec: Equatable {
     public var selectedAbove: Bool
     /// The same for the message right below this one.
     public var selectedBelow: Bool
+    public var hasShadeAbove: Bool
+    public var hasShadeBelow: Bool
     
-    public init(hasDate: Bool, hasTopic: Bool, hasBubbleAbove: Bool = false, hasBubbleBelow: Bool = false, selectedAbove: Bool = false, selectedBelow: Bool = false) {
+    public init(hasDate: Bool, hasTopic: Bool, hasBubbleAbove: Bool = false, hasBubbleBelow: Bool = false, selectedAbove: Bool = false, selectedBelow: Bool = false, hasShadeAbove: Bool = false, hasShadeBelow: Bool = false) {
         self.hasDate = hasDate
         self.hasTopic = hasTopic
         self.hasBubbleAbove = hasBubbleAbove
         self.hasBubbleBelow = hasBubbleBelow
         self.selectedAbove = selectedAbove
         self.selectedBelow = selectedBelow
+        self.hasShadeAbove = hasShadeAbove
+        self.hasShadeBelow = hasShadeBelow
     }
 }
 

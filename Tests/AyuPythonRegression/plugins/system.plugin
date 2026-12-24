@@ -1,0 +1,99 @@
+__id__ = "system"
+__name__ = "System"
+import time
+from base_plugin import BasePlugin
+from android_utils import log
+from org.telegram.messenger import ApplicationLoader
+from android.content import Context, IntentFilter, Intent, BroadcastReceiver, ContentValues, DialogInterface
+from android.os import BatteryManager, StatFs, CountDownTimer
+from android.database.sqlite import SQLiteOpenHelper
+from android.provider import Settings, MediaStore, OpenableColumns
+from android.text.format import DateUtils, Formatter, DateFormat
+from android.webkit import MimeTypeMap, URLUtil
+from android.net import ConnectivityManager, NetworkCapabilities
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class Base(SQLiteOpenHelper):
+    def __init__(self, context):
+        super().__init__(context, "notes.db", None, 2)
+
+    def onCreate(self, db):
+        db.execSQL("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT UNIQUE, size REAL)")
+
+    def onUpgrade(self, db, before, after):
+        log("upgrade %d %d" % (before, after))
+
+
+class Receiver(BroadcastReceiver):
+    def onReceive(self, context, intent):
+        super().onReceive(context, intent)
+        log("got " + intent.getAction() + " " + str(intent.getIntExtra("n", 0)))
+
+
+class Timer(CountDownTimer):
+    def __init__(self):
+        super().__init__(300, 100)
+
+    def onTick(self, left):
+        log("tick " + str(left > 0))
+
+    def onFinish(self):
+        log("finished")
+
+
+class Sys(BasePlugin):
+    def on_plugin_load(self):
+        context = ApplicationLoader.applicationContext
+        battery = context.registerReceiver(None, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        eq("battery", (battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), battery.getIntExtra("scale", -1)), (100, 100))
+        eq("power", context.getSystemService(Context.POWER_SERVICE).isPowerSaveMode(), False)
+        eq("capacity", context.getSystemService(Context.BATTERY_SERVICE).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), 100)
+        base = Base(context)
+        db = base.getWritableDatabase()
+        db.delete("notes", None, None)
+        values = ContentValues()
+        values.put("title", "one")
+        values.put("size", 1.5)
+        eq("insert", (db.insert("notes", None, values) > 0, db.insert("notes", None, values)), (True, -1))
+        db.beginTransaction()
+        try:
+            db.execSQL("INSERT INTO notes (title, size) VALUES (?, ?)", ["two", 2])
+        finally:
+            db.endTransaction()
+        cursor = db.query("notes", ["title", "size"], "size > ?", ["1"], None, None, "id DESC")
+        rows = []
+        while cursor.moveToNext():
+            rows.append((cursor.getString(0), cursor.getDouble(cursor.getColumnIndexOrThrow("size"))))
+        eq("rows", (rows, cursor.getCount(), db.getVersion()), ([("one", 1.5)], 1, 2))
+        cursor.close()
+        base.close()
+        receiver = Receiver()
+        context.registerReceiver(receiver, IntentFilter("my.action"))
+        context.sendBroadcast(Intent("my.action").putExtra("n", 7))
+        Timer().start()
+        eq("android id", len(Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ANDROID_ID)), 16)
+        eq("sizes", (Formatter.formatFileSize(context, 1536000), Formatter.formatShortFileSize(context, 12), DateUtils.formatElapsedTime(3725)), ("1.54 MB", "12 B", "1:02:05"))
+        eq("ago", str(DateUtils.getRelativeTimeSpanString(int(time.time() * 1000) - 5 * 60000)), "5 minutes ago")
+        eq("kinds", (MimeTypeMap.getSingleton().getMimeTypeFromExtension("webp"), URLUtil.guessFileName("https://a.b/c/d.zip?x=1", None, None)), ("image/webp", "d.zip"))
+        manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+        eq("network", (manager.getActiveNetworkInfo().isConnected(), manager.getNetworkCapabilities(manager.getActiveNetwork()).hasTransport(NetworkCapabilities.TRANSPORT_WIFI), ConnectivityManager.TYPE_WIFI), (True, True, 1))
+        resolver = context.getContentResolver()
+        values = ContentValues()
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, "a.png")
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/My")
+        uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        out = resolver.openOutputStream(uri)
+        out.write(b"abc")
+        out.close()
+        found = resolver.query(uri, None, None, None, None)
+        found.moveToFirst()
+        eq("media", (found.getString(found.getColumnIndex(OpenableColumns.DISPLAY_NAME)), found.getLong(found.getColumnIndex(OpenableColumns.SIZE))), ("a.png", 3))
+        eq("free", StatFs("/sdcard").getAvailableBytes() > 0, True)
+        eq("button", DialogInterface.BUTTON_POSITIVE, -1)
+        im = context.getSystemService(Context.INPUT_METHOD_SERVICE)
+        eq("keyboard", (type(im).__name__, im.hideSoftInputFromWindow(None, 0)), ("InputMethodManager", False))
+        eq("date", str(DateFormat.format("yyyy-MM-dd", 43200000)), "1970-01-01")

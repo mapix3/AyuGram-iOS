@@ -1,0 +1,103 @@
+__id__ = "picture"
+__name__ = "Picture"
+import traceback
+from base_plugin import BasePlugin
+from android_utils import log, run_on_ui_thread
+from java import dynamic_proxy
+from client_utils import get_last_fragment, get_messages_controller
+from org.telegram.messenger import ImageReceiver, AndroidUtilities, Bitmaps
+from org.telegram.ui.Components import BackupImageView, AvatarDrawable, AnimatedFileDrawable, LayoutHelper
+from android.graphics import Bitmap, Canvas, Color
+from android.widget import LinearLayout
+from android.view import View
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class PicturePlugin(BasePlugin):
+    def on_plugin_load(self):
+        run_on_ui_thread(self.safe)
+
+    def safe(self):
+        try:
+            self.walk()
+        except Exception:
+            log("BAD " + traceback.format_exc())
+
+    def walk(self):
+        context = get_last_fragment().getParentActivity()
+        user = get_messages_controller().getUser(555)
+        eq("user", user.first_name, "Ann")
+        plugin = self
+        events = []
+
+        class Watch(dynamic_proxy(ImageReceiver.ImageReceiverDelegate)):
+            def didSetImage(self, receiver, is_set, thumb, cached):
+                events.append((is_set, thumb, cached, receiver.getBitmapWidth(), receiver.getBitmapHeight()))
+                if is_set:
+                    plugin.checked(receiver)
+
+        class Mine(View):
+            def __init__(self, context):
+                super().__init__(context)
+                self.receiver = ImageReceiver(self)
+                self.receiver.setRoundRadius(AndroidUtilities.dp(12))
+                avatar = AvatarDrawable()
+                avatar.setInfo(user)
+                self.receiver.setForUserOrChat(user, avatar)
+                eq("letters", type(self.receiver.getDrawable()).__name__, "AvatarDrawable")
+
+            def onAttachedToWindow(self):
+                super().onAttachedToWindow()
+                self.receiver.onAttachedToWindow()
+
+            def onDetachedFromWindow(self):
+                super().onDetachedFromWindow()
+                self.receiver.onDetachedFromWindow()
+
+            def onDraw(self, canvas):
+                self.receiver.setImageCoords(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(48), AndroidUtilities.dp(48))
+                log("drawn " + str(self.receiver.draw(canvas)) + " " + str(self.receiver.getImageX2()) + " " + str(self.receiver.hasNotThumb()))
+        box = LinearLayout(context)
+        box.setOrientation(LinearLayout.VERTICAL)
+        view = Mine(context)
+        box.addView(view, LayoutHelper.createLinear(56, 56))
+        view.receiver.setDelegate(Watch())
+        image = BackupImageView(context)
+        image.setRoundRadius(AndroidUtilities.dp(24))
+        image.setForUserOrChat(user, AvatarDrawable(user))
+        box.addView(image, LayoutHelper.createLinear(48, 48))
+        web = BackupImageView(context)
+        web.setImage("https://example.org/a.png", None, None)
+        box.addView(web, LayoutHelper.createLinear(48, 48))
+        solid = Bitmaps.createBitmap(20, 10, Bitmap.Config.ARGB_8888)
+        solid.eraseColor(Color.RED)
+        plain = BackupImageView(context)
+        plain.setImageBitmap(solid)
+        plain.getImageReceiver().setAlpha(0.5)
+        box.addView(plain, LayoutHelper.createLinear(48, 48))
+        lone = ImageReceiver()
+        lone.setImageBitmap(solid)
+        lone.setImageCoords(0, 0, 20, 20)
+        target = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+        lone.draw(Canvas(target))
+        eq("cover", (target.getPixel(1, 1), target.getPixel(10, 19)), (-65536, -65536))
+        lone.setAspectFit(True)
+        target = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+        lone.draw(Canvas(target))
+        eq("fit", (target.getPixel(10, 1), target.getPixel(10, 10)), (0, -65536))
+        eq("bitmap", (lone.getBitmap() is solid, lone.hasBitmapImage(), lone.getBitmapWidth(), lone.isInsideImage(5, 5)), (True, True, 20, True))
+        from org.telegram.ui.ActionBar import AlertDialog
+        builder = AlertDialog.Builder(context)
+        builder.setTitle("Pictures")
+        builder.setView(box)
+        builder.show()
+        self.events = events
+        info = [0] * 11
+        AnimatedFileDrawable.getVideoInfo("/sdcard/none.mp4", info)
+        eq("info", info[:5], [1, 640, 360, 0, 5000])
+
+    def checked(self, receiver):
+        eq("loaded", (receiver.getBitmapWidth(), receiver.getBitmap().getPixel(0, 0)), (8, -16776961))

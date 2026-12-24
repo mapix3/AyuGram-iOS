@@ -203,7 +203,7 @@ public enum AyuGramLinkSafety {
             return
         }
         let prefixes = Set(hashes.map { String($0.prefix(8)) }).sorted().joined(separator: ",")
-        guard let request = URL(string: AyuGramSecurity.relayURL + "/links/check?p=" + prefixes) else {
+        guard let request = AyuGramServer.url("/links/check?p=" + prefixes) else {
             completion(false, host)
             return
         }
@@ -231,7 +231,7 @@ public enum AyuGramLinkSafety {
     }
 
     public static func currentAddress(completion: @escaping (_ ip: String, _ country: String) -> Void) {
-        guard let url = URL(string: AyuGramSecurity.relayURL + "/links/ip") else {
+        guard let url = AyuGramServer.url("/links/ip") else {
             completion("", "")
             return
         }

@@ -785,7 +785,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
         signal = .single(messages.map { (false, $0) })
     }
     return signal
-    |> map { messages in ayuApplyPluginSendHooks(accountPeerId: account.peerId, peerId: peerId, messages: messages) }
+    |> mapToSignal { messages in ayuApplyPluginSendHooks(accountPeerId: account.peerId, peerId: peerId, mediaBox: account.postbox.mediaBox, messages: messages) }
     |> mapToSignal { messages in ayuApplySendingTransforms(account: account, peerId: peerId, messages: messages) }
     |> mapToSignal { messages in ayuPrepareSendingPrivacy(account: account, peerId: peerId, messages: messages) }
     |> mapToSignal { messages in ayuPrepareDeletedReplies(account: account, messages: messages) }

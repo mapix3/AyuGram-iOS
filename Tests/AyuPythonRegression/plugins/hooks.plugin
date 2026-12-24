@@ -1,0 +1,85 @@
+__id__ = "hooks"
+__name__ = "Hooks"
+from base_plugin import BasePlugin, MethodHook, MethodReplacement, HookFilter, hook_filters, HookResult, HookStrategy
+from hook_utils import find_class, get_private_field, set_private_field
+from android_utils import log
+from java import jclass, jint, jlong, jboolean, dynamic_proxy
+from java.lang import Long, Integer, Boolean, String, Object
+from de.robv.android.xposed import XC_MethodHook, XposedHelpers, XposedBridge
+from org.telegram.messenger import MessagesController, SendMessagesHelper, MessageObject, NotificationCenter, AndroidUtilities
+from org.telegram.tgnet import TLRPC, ConnectionsManager, TLObject, RequestDelegate
+from org.telegram.ui import ChatActivity, LaunchActivity
+
+class TypingHook(MethodReplacement):
+    def replace_hooked_method(self, param):
+        log("typing " + str(param.args[0]) + " action " + str(param.args[2]))
+        return False
+
+class ReadHook(MethodHook):
+    def __init__(self, plugin):
+        self.plugin = plugin
+    def before_hooked_method(self, param):
+        log("read " + str(param.args[0]) + " upto " + str(param.args[1]))
+        if self.plugin.block:
+            param.setResult(None)
+
+class SendHook(MethodHook):
+    def before_hooked_method(self, param):
+        params = param.args[0]
+        if params.message and params.message.startswith("!"):
+            params.message = params.message[1:].upper()
+        if params.message == "STOP":
+            param.setResult(None)
+    def after_hooked_method(self, param):
+        log("after send")
+
+class NetHook(XC_MethodHook):
+    def beforeHookedMethod(self, param):
+        request = param.args[0]
+        if isinstance(request, TLRPC.TL_messages_sendReaction):
+            log("reaction " + str(request.msg_id))
+            request.big = True
+        if isinstance(request, TLRPC.TL_help_getPromoData):
+            log("promo")
+            param.args[1].run(TLRPC.TL_help_promoDataEmpty(), None)
+            param.setResult(0)
+
+class Updates(MethodHook):
+    def before_hooked_method(self, param):
+        updates = param.args[0]
+        for i in range(updates.size() - 1, -1, -1):
+            u = updates.get(i)
+            if isinstance(u, TLRPC.TL_updateDeleteMessages):
+                log("deleted " + str(list(u.messages)))
+                updates.remove(i)
+
+class Filtered(MethodHook):
+    @hook_filters(HookFilter.ArgumentNotNull(0), HookFilter.Condition("args[0] == 5"))
+    def before_hooked_method(self, param):
+        log("dp five")
+    @hook_filters(HookFilter.ResultEqual(15))
+    def after_hooked_method(self, param):
+        param.setResult(99)
+
+class Test(BasePlugin):
+    block = True
+    def on_plugin_load(self):
+        MC = find_class("org.telegram.messenger.MessagesController")
+        m = MC.getClass().getDeclaredMethod("sendTyping", Long.TYPE, Long.TYPE, Integer.TYPE, Integer.TYPE)
+        m.setAccessible(True)
+        self.un1 = self.hook_method(m, TypingHook())
+        self.hook_all_methods(MC, "markDialogAsRead", ReadHook(self))
+        self.hook_all_methods(SendMessagesHelper, "sendMessage", SendHook())
+        self.hook_all_methods(ConnectionsManager.getClass(), "sendRequestInternal", NetHook(), 100)
+        self.hook_all_methods(MC, "processUpdateArray", Updates())
+        self.hook_all_methods(jclass("org.telegram.messenger.AndroidUtilities"), "dp", Filtered())
+        self.hook_all_methods(find_class("org.telegram.ui.Cells.ChatMessageCell"), "onDraw", Filtered())
+        XposedHelpers.findAndHookMethod("org.telegram.ui.LaunchActivity", None, "onResume", Resume())
+        log("dp " + str(AndroidUtilities.dp(5)) + " " + str(AndroidUtilities.dp(4)))
+
+    def on_plugin_unload(self):
+        self.unhook_method(self.un1)
+
+class Resume(XC_MethodHook):
+    def afterHookedMethod(self, param):
+        log("resumed " + str(param.thisObject.getClass().getSimpleName()))

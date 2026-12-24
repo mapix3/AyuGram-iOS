@@ -19,6 +19,9 @@ import MessageInlineBlockBackgroundView
 import CheckNode
 import EmojiTextAttachmentView
 import ShimmerEffect
+import AvatarNode
+
+private let lineAvatarFont = avatarPlaceholderFont(size: 9.0)
 
 public enum ChatMessageReplyInfoType {
     case bubble(incoming: Bool)
@@ -157,10 +160,16 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
     private var giftEmojiLayer: InlineStickerItemLayer?
     private var skeletonNodes: [ShimmerEffectNode] = []
     private var isSkeleton: Bool = false
+    private var lineAvatarNode: AvatarNode?
+    public private(set) var isLine: Bool = false
     
     private var currentProgressDisposable: Disposable?
     
     public var isQuoteExpanded: Bool = false
+    
+    public var expandsQuoteOnTap: Bool {
+        return !self.isLine && !self.isQuoteExpanded
+    }
     
     override public init() {
         self.backgroundView = MessageInlineBlockBackgroundView(frame: CGRect())
@@ -189,9 +198,27 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             guard let self else {
                 return
             }
-            self.backgroundView.displayProgress = hasProgress
+            self.backgroundView.displayProgress = hasProgress && !self.isLine
+            self.updateLineProgress(hasProgress: hasProgress && self.isLine)
         })
         return progress
+    }
+    
+    private func updateLineProgress(hasProgress: Bool) {
+        let key = "lineProgress"
+        if hasProgress {
+            if self.contentNode.layer.animation(forKey: key) == nil {
+                let animation = CABasicAnimation(keyPath: "opacity")
+                animation.fromValue = 1.0 as NSNumber
+                animation.toValue = 0.45 as NSNumber
+                animation.duration = 0.5
+                animation.autoreverses = true
+                animation.repeatCount = .infinity
+                self.contentNode.layer.add(animation, forKey: key)
+            }
+        } else {
+            self.contentNode.layer.removeAnimation(forKey: key)
+        }
     }
     
     public static func asyncLayout(_ maybeNode: ChatMessageReplyInfoNode?) -> (_ arguments: Arguments) -> (CGSize, (CGSize, Bool, ListViewItemUpdateAnimation) -> ChatMessageReplyInfoNode) {
@@ -203,7 +230,13 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
         let isQuoteExpanded = maybeNode?.isQuoteExpanded ?? false
         
         return { arguments in
-            let fontSize = floor(arguments.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)
+            let isLine: Bool
+            if case .bubble(true) = arguments.type {
+                isLine = arguments.bubbleStyle.isBubbleless && !arguments.isSummarized
+            } else {
+                isLine = false
+            }
+            let fontSize = isLine ? chatMessageBubblelessHeaderNameFontSize(baseDisplaySize: arguments.presentationData.fontSize.baseDisplaySize) : floor(arguments.presentationData.fontSize.baseDisplaySize * 14.0 / 17.0)
             let titleFont = Font.semibold(fontSize)
             let textFont = Font.regular(fontSize)
             
@@ -261,6 +294,9 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             
             if arguments.isSummarized {
                 authorNameColor = nil
+            }
+            if isLine {
+                giftEmojiFileId = nil
             }
             
             switch arguments.type {
@@ -451,7 +487,9 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             let textColor: UIColor
             switch arguments.type {
                 case let .bubble(incoming):
-                    if isExpiredStory || isStory {
+                    if isLine {
+                        textColor = arguments.presentationData.theme.theme.chat.message.incoming.secondaryTextColor
+                    } else if isExpiredStory || isStory {
                         textColor = incoming ? arguments.presentationData.theme.theme.chat.message.incoming.accentTextColor : arguments.presentationData.theme.theme.chat.message.outgoing.accentTextColor
                     } else if isMedia {
                         textColor = incoming ? arguments.presentationData.theme.theme.chat.message.incoming.secondaryTextColor : arguments.presentationData.theme.theme.chat.message.outgoing.secondaryTextColor
@@ -563,6 +601,10 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 }
             }
             
+            if isLine {
+                messageText = foldLineBreaks(messageText)
+            }
+            
             var leftInset: CGFloat = 11.0
             let spacing: CGFloat = 2.0
             
@@ -666,7 +708,10 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 }
             }
             
-            if isStorySkeleton && imageDimensions == nil {
+            if isLine {
+                updatedMediaReference = nil
+                imageDimensions = nil
+            } else if isStorySkeleton && imageDimensions == nil {
                 // A story's thumbnail is square-cropped; any dimensions reserve the same square.
                 imageDimensions = CGSize(width: 9.0, height: 16.0)
             }
@@ -690,7 +735,8 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             var textCutoutWidth: CGFloat = 0.0
             
             var isQuote = false
-            if let quote = arguments.quote, quote.isQuote {
+            if isLine {
+            } else if let quote = arguments.quote, quote.isQuote {
                 isQuote = true
             } else if let replyForward = arguments.replyForward, replyForward.quote != nil, replyForward.isQuote {
                 isQuote = true
@@ -715,8 +761,18 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 messageText = NSAttributedString(string: arguments.presentationData.strings.Conversation_Summary_Text, font: textFont, textColor: titleColor)
             }
             
+            let lineTextX = chatMessageBubblelessReplyLineAvatarSize + chatMessageBubblelessReplyLineItemSpacing
+            let lineIconWidth: CGFloat = (isExpiredStory || isStory || isPoll) ? 18.0 : 0.0
+            if isLine {
+                let lineWidth = max(0.0, arguments.constrainedSize.width - lineTextX)
+                contrainedTextSize.width = floor(lineWidth * 0.55)
+                additionalTitleWidth = 0.0
+            }
+            
             let (titleLayout, titleApply) = titleNodeLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: maxTitleNumberOfLines, truncationType: .end, constrainedSize: CGSize(width: contrainedTextSize.width - additionalTitleWidth, height: contrainedTextSize.height), alignment: .natural, cutout: nil, insets: textInsets))
-            if isExpiredStory || isStory || isPoll {
+            if isLine {
+                adjustedConstrainedTextSize.width = max(0.0, arguments.constrainedSize.width - lineTextX - titleLayout.size.width - chatMessageBubblelessReplyLineItemSpacing - lineIconWidth - textLeftInset)
+            } else if isExpiredStory || isStory || isPoll {
                 contrainedTextSize.width -= 26.0
             }
             
@@ -786,8 +842,23 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
             if isExpiredStory || isStory || isPoll {
                 size.width += 16.0
             }
+            if isLine {
+                size.width = lineTextX + titleLayout.size.width + chatMessageBubblelessReplyLineItemSpacing + lineIconWidth + textLeftInset + textLayout.size.width
+                size.height = chatMessageBubblelessReplyLineHeight(fontLineHeight: titleLayout.size.height - textInsets.top - textInsets.bottom)
+            }
             if isMessageSkeleton {
                 size.width = max(size.width, min(arguments.constrainedSize.width, floor(arguments.presentationData.fontSize.baseDisplaySize * 150.0 / 17.0)))
+            }
+            
+            var lineAvatarPeer: EngineRawPeer?
+            if isLine {
+                if arguments.message != nil {
+                    lineAvatarPeer = author
+                } else if let replyForward = arguments.replyForward {
+                    lineAvatarPeer = replyForward.peerId.flatMap { arguments.parentMessage.peers[$0] }
+                } else if let story = arguments.story {
+                    lineAvatarPeer = arguments.parentMessage.peers[story.peerId]
+                }
             }
             
             return (size, { realSize, attemptSynchronous, animation in
@@ -803,6 +874,12 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     animation = .None
                 }
                 
+                if node.isLine != isLine {
+                    node.isLine = isLine
+                    animation = .None
+                    node.updateLineProgress(hasProgress: false)
+                    node.backgroundView.displayProgress = false
+                }
                 node.previousMediaReference = updatedMediaReference
                 
                 //node.textNode?.textNode.displaysAsynchronously = !arguments.presentationData.isPreview
@@ -856,9 +933,13 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                     node.imageNode?.captureProtected = arguments.associatedData.isCopyProtectionEnabled || message.isCopyProtected()
                 }
                 
-                titleNode.frame = CGRect(origin: CGPoint(x: leftInset - textInsets.left - 2.0, y: spacing - textInsets.top + 1.0), size: titleLayout.size)
+                if isLine {
+                    titleNode.frame = CGRect(origin: CGPoint(x: lineTextX, y: floorToScreenPixels((size.height - titleLayout.size.height) * 0.5)), size: titleLayout.size)
+                } else {
+                    titleNode.frame = CGRect(origin: CGPoint(x: leftInset - textInsets.left - 2.0, y: spacing - textInsets.top + 1.0), size: titleLayout.size)
+                }
                 
-                let textFrame = CGRect(origin: CGPoint(x: textLeftInset + leftInset - textInsets.left - 2.0 - textCutoutWidth, y: titleNode.frame.maxY - textInsets.bottom + spacing - textInsets.top - 2.0), size: textLayout.size)
+                let textFrame = isLine ? CGRect(origin: CGPoint(x: titleNode.frame.maxX + chatMessageBubblelessReplyLineItemSpacing + textLeftInset, y: titleNode.frame.minY), size: textLayout.size) : CGRect(origin: CGPoint(x: textLeftInset + leftInset - textInsets.left - 2.0 - textCutoutWidth, y: titleNode.frame.maxY - textInsets.bottom + spacing - textInsets.top - 2.0), size: textLayout.size)
                 let effectiveTextFrame = textFrame.offsetBy(dx: (isExpiredStory || isStory || isPoll) ? 18.0 : 0.0, dy: 0.0)
                 
                 if textNode.textNode.bounds.isEmpty || !animation.isAnimated || textNode.textNode.bounds.height == effectiveTextFrame.height {
@@ -917,7 +998,7 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                             expiredStoryIconView.frame = CGRect(origin: CGPoint(x: textFrame.minX - 1.0, y: textFrame.minY + 3.0 + UIScreenPixel), size: imageSize)
                         }
                     }
-                    expiredStoryIconView.tintColor = titleColor
+                    expiredStoryIconView.tintColor = isLine ? textColor : titleColor
                 } else if let expiredStoryIconView = node.expiredStoryIconView {
                     expiredStoryIconView.removeFromSuperview()
                 }
@@ -946,6 +1027,33 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 let backgroundFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: realSize.width, height: realSize.height))
                 
                 node.backgroundView.frame = backgroundFrame
+                node.backgroundView.isHidden = isLine
+                
+                if isLine {
+                    let avatarNode: AvatarNode
+                    if let current = node.lineAvatarNode {
+                        avatarNode = current
+                    } else {
+                        avatarNode = AvatarNode(font: lineAvatarFont)
+                        avatarNode.isUserInteractionEnabled = false
+                        avatarNode.contentNode.displaysAsynchronously = !arguments.presentationData.isPreview
+                        node.lineAvatarNode = avatarNode
+                        node.contentNode.addSubnode(avatarNode)
+                    }
+                    let avatarSize = CGSize(width: chatMessageBubblelessReplyLineAvatarSize, height: chatMessageBubblelessReplyLineAvatarSize)
+                    avatarNode.frame = CGRect(origin: CGPoint(x: 0.0, y: floorToScreenPixels((size.height - avatarSize.height) * 0.5)), size: avatarSize)
+                    avatarNode.updateSize(size: avatarSize)
+                    avatarNode.isHidden = isMessageSkeleton
+                    if let lineAvatarPeer {
+                        avatarNode.setPeer(context: arguments.context, theme: arguments.presentationData.theme.theme, peer: EnginePeer(lineAvatarPeer), overrideImage: lineAvatarPeer.isDeleted ? .deletedIcon : nil, emptyColor: placeholderColor, synchronousLoad: attemptSynchronous, displayDimensions: avatarSize)
+                    } else {
+                        let letter = titleString.string.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1)
+                        avatarNode.setCustomLetters(letter.isEmpty ? [] : [String(letter).uppercased()])
+                    }
+                } else if let lineAvatarNode = node.lineAvatarNode {
+                    node.lineAvatarNode = nil
+                    lineAvatarNode.removeFromSupernode()
+                }
                 
                 var pattern: MessageInlineBlockBackgroundView.Pattern?
                 if let backgroundEmojiId = author?.backgroundEmojiId {
@@ -1070,9 +1178,17 @@ public class ChatMessageReplyInfoNode: ASDisplayNode {
                 if isMessageSkeleton || isStorySkeleton {
                     let barHeight = floor(fontSize * 0.6)
                     let titleLineHeight = titleLayout.linesRects().first?.height ?? fontSize
-                    let barsX = leftInset - 2.0
+                    let barsX = isLine ? 0.0 : leftInset - 2.0
                     let barsWidth = max(20.0, size.width - barsX - 10.0)
-                    if isMessageSkeleton {
+                    if isLine, isMessageSkeleton {
+                        let barY = floor((size.height - barHeight) / 2.0)
+                        let titleWidth = floor(barsWidth * 0.35)
+                        skeletonFrames.append(CGRect(x: 0.0, y: floor((size.height - chatMessageBubblelessReplyLineAvatarSize) / 2.0), width: chatMessageBubblelessReplyLineAvatarSize, height: chatMessageBubblelessReplyLineAvatarSize))
+                        if arguments.quote == nil {
+                            skeletonFrames.append(CGRect(x: lineTextX, y: barY, width: titleWidth, height: barHeight))
+                            skeletonFrames.append(CGRect(x: lineTextX + titleWidth + chatMessageBubblelessReplyLineItemSpacing, y: barY, width: max(20.0, barsWidth - lineTextX - titleWidth - chatMessageBubblelessReplyLineItemSpacing), height: barHeight))
+                        }
+                    } else if isMessageSkeleton {
                         skeletonFrames.append(CGRect(x: barsX, y: floor(titleNode.frame.minY + textInsets.top + (titleLineHeight - barHeight) / 2.0), width: floor(barsWidth * 0.45), height: barHeight))
                         if arguments.quote == nil {
                             let textLineHeight = textLayout.linesRects().first?.height ?? titleLineHeight

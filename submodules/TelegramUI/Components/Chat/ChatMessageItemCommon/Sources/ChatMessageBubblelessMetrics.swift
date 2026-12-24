@@ -8,8 +8,11 @@ import Display
 /// The run's avatar: its inset from the row's leading edge and its size (`ChatMessageAvatarHeader`).
 public let chatMessageAvatarHeaderInset: CGFloat = 7.0
 public let chatMessageAvatarHeaderSize: CGFloat = 34.0
+public let chatMessageBubblelessAvatarInset: CGFloat = 8.0
+public let chatMessageBubblelessAvatarSize: CGFloat = 40.0
 /// Between the avatar and the text column.
-public let chatMessageBubblelessAvatarGap: CGFloat = 10.0
+public let chatMessageBubblelessAvatarGap: CGFloat = 13.0
+public let chatMessageBubblelessAvatarColumn: CGFloat = chatMessageBubblelessAvatarInset + chatMessageBubblelessAvatarSize + chatMessageBubblelessAvatarGap
 /// The page margin: where the text column starts without an avatar column, and where it ends.
 public let chatMessageBubblelessMargin: CGFloat = 16.0
 /// What selection moves incoming content right by (the checkmark's room), so content running to the margin makes room
@@ -31,10 +34,49 @@ public let chatMessageBubblelessReplySwipeOffset: CGFloat = -8.0
 /// A giveaway keeps its own width: spread across the column its centered contents drift apart.
 public let chatMessageBubblelessGiveawayMaxWidth: CGFloat = 305.0
 
-/// The author header: the time follows the name, at 11/17 of the body size, on the name's baseline. With a rank, the
+public func chatMessageAvatarHeaderMetrics(bubbleMode: Bool) -> (inset: CGFloat, size: CGFloat) {
+    return bubbleMode ? (chatMessageAvatarHeaderInset, chatMessageAvatarHeaderSize) : (chatMessageBubblelessAvatarInset, chatMessageBubblelessAvatarSize)
+}
+
+public func chatMessageBubblelessHeaderNameFontSize(baseDisplaySize: CGFloat) -> CGFloat {
+    return floor(baseDisplaySize * 15.0 / 17.0)
+}
+
+/// The author header: the time follows the name, at 13/17 of the body size, on the name's baseline. With a rank, the
 /// badge follows the name and the time follows the badge. A post's views follow the time: an eye icon, then the count.
 public func chatMessageBubblelessHeaderTimeFontSize(baseDisplaySize: CGFloat) -> CGFloat {
-    return floor(baseDisplaySize * 11.0 / 17.0)
+    return floor(baseDisplaySize * 13.0 / 17.0)
+}
+
+public let chatMessageBubblelessReplyLineHeight: CGFloat = 22.0
+public let chatMessageBubblelessReplyLineSpacing: CGFloat = 3.0
+public let chatMessageBubblelessReplyLineAvatarSize: CGFloat = 18.0
+public let chatMessageBubblelessReplyLineItemSpacing: CGFloat = 5.0
+public let chatMessageBubblelessReplyHookWidth: CGFloat = 2.0
+
+public func chatMessageBubblelessReplyLineHeight(fontLineHeight: CGFloat) -> CGFloat {
+    return max(chatMessageBubblelessReplyLineHeight, ceil(fontLineHeight) + 2.0)
+}
+
+public struct ChatMessageBubblelessReplyHook: Equatable {
+    public var frame: CGRect
+    public var radius: CGFloat
+
+    public init(frame: CGRect, radius: CGFloat) {
+        self.frame = frame
+        self.radius = radius
+    }
+}
+
+public func chatMessageBubblelessReplyHook(lineFrame: CGRect, avatarMinX: CGFloat, avatarTop: CGFloat) -> ChatMessageBubblelessReplyHook? {
+    let startX = avatarMinX + chatMessageBubblelessAvatarSize * 0.5
+    let endX = lineFrame.minX - 6.0
+    let topY = lineFrame.midY
+    let bottomY = avatarTop - 5.0
+    guard endX - startX >= 8.0, bottomY - topY >= 4.0 else {
+        return nil
+    }
+    return ChatMessageBubblelessReplyHook(frame: CGRect(x: startX, y: topY, width: endX - startX, height: bottomY - topY), radius: min(8.0, bottomY - topY, endX - startX))
 }
 public let chatMessageBubblelessHeaderTimeSpacing: CGFloat = 6.0
 public let chatMessageBubblelessHeaderRankSpacing: CGFloat = 5.0
@@ -47,7 +89,7 @@ public let chatMessageBubblelessHeaderViewsIconSpacing: CGFloat = 2.0
 /// is never wider than a bubble may be (spec 5.12); in compact widths, where the reference shows the full column, it is
 /// not capped.
 public func chatMessageBubblelessColumn(baseWidth: CGFloat, leftInset: CGFloat, hasAvatarColumn: Bool, inSelection: Bool, deliveryFailedInset: CGFloat, hasSideButtons: Bool, widthFill: ChatMessageItemWidthFill) -> (originX: CGFloat, width: CGFloat) {
-    let columnInset = hasAvatarColumn ? (chatMessageAvatarHeaderInset + chatMessageAvatarHeaderSize + chatMessageBubblelessAvatarGap) : chatMessageBubblelessMargin
+    let columnInset = hasAvatarColumn ? chatMessageBubblelessAvatarColumn : chatMessageBubblelessMargin
     var width = floor(baseWidth - columnInset - chatMessageBubblelessMargin - deliveryFailedInset)
     if hasSideButtons {
         width -= chatMessageBubblelessSideButtonsWidth
@@ -217,7 +259,7 @@ public func chatMessageBubblelessLargeEmojiInsets(emojiHeight: CGFloat, hasReact
 /// The avatar inset a sticker row lays out with so that the sticker's visible edge lands on the text column: the
 /// column's inset less the bubble's edge and content insets and the sticker's own transparent inset.
 public func chatMessageBubblelessStickerInset(hasAvatarColumn: Bool, edgeInset: CGFloat, contentInsetLeft: CGFloat, transparentInset: CGFloat) -> CGFloat {
-    let columnInset = hasAvatarColumn ? (chatMessageAvatarHeaderInset + chatMessageAvatarHeaderSize + chatMessageBubblelessAvatarGap) : chatMessageBubblelessMargin
+    let columnInset = hasAvatarColumn ? chatMessageBubblelessAvatarColumn : chatMessageBubblelessMargin
     return columnInset - edgeInset - contentInsetLeft - transparentInset
 }
 

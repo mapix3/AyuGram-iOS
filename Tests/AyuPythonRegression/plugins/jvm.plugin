@@ -1,0 +1,160 @@
+__id__ = "jvm"
+__name__ = "Jvm"
+from base_plugin import BasePlugin
+from android_utils import log
+from java.util import ArrayList, Collections, Comparator, StringJoiner, Formatter, Currency, Locale, Optional, AbstractMap
+from java.util.function import Function, Predicate
+from java.nio import ByteBuffer, ByteOrder, CharBuffer
+from java.text import Normalizer, MessageFormat, Collator, BreakIterator
+from java.net import ServerSocket, Socket, HttpCookie, IDN, DatagramSocket, DatagramPacket, InetAddress
+from java.io import BufferedReader, InputStreamReader, PipedInputStream, PipedOutputStream, ByteArrayInputStream, ObjectOutputStream, ObjectInputStream, ByteArrayOutputStream
+from java.lang import Thread
+from org.json import JSONObject, JSONTokener, JSONStringer
+from com.google.gson import JsonParser, JsonObject, Gson, JsonPrimitive
+from javax.xml.parsers import DocumentBuilderFactory
+from org.xmlpull.v1 import XmlPullParser, XmlPullParserFactory
+from java.io import StringReader
+from kotlin import Pair, Unit
+from java import dynamic_proxy, jclass
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class Upper(dynamic_proxy(Function)):
+    def apply(self, value):
+        return value.upper()
+
+
+class More(BasePlugin):
+    def on_plugin_load(self):
+        for name in sorted(dir(self)):
+            if name.startswith("check_"):
+                try:
+                    getattr(self, name)()
+                except Exception as error:
+                    import traceback
+                    log("BAD " + name + " " + traceback.format_exc())
+        log("done")
+
+    def check_functions(self):
+        eq("identity", Function.identity().apply(5), 5)
+        eq("proxy then", Upper().andThen(lambda text: text + "!").apply("a"), "A!")
+        eq("predicate", Predicate.isEqual(3).negate().test(3), False)
+        eq("optional", Optional.ofNullable(None).map(lambda x: x).orElseGet(lambda: 7), 7)
+
+    def check_order(self):
+        words = ArrayList(["pear", "fig", "apple", "kiwi"])
+        words.sort(Comparator.comparingInt(lambda text: len(text)).thenComparing(Comparator.naturalOrder()))
+        eq("sort", list(words), ["fig", "kiwi", "pear", "apple"])
+        Collections.sort(words, Comparator.reverseOrder())
+        eq("reverse", list(words), ["pear", "kiwi", "fig", "apple"])
+
+    def check_buffers(self):
+        buffer = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(1).putShort(-2).putFloat(1.5)
+        buffer.flip()
+        eq("remaining", buffer.remaining(), 10)
+        eq("absolute", buffer.getInt(0), 1)
+        eq("values", [buffer.getInt(), buffer.getShort(), buffer.getFloat()], [1, -2, 1.5])
+        try:
+            buffer.get()
+            eq("underflow", True, False)
+        except Exception as error:
+            eq("underflow", type(error).__name__, "BufferUnderflowException")
+        eq("wrap", ByteBuffer.wrap(b"\x00\x00\x01\x00").getInt(), 256)
+        ints = ByteBuffer.wrap(bytes(range(8))).asIntBuffer()
+        eq("ints", [ints.get(), ints.get(1)], [0x00010203, 0x04050607])
+        eq("chars", CharBuffer.wrap("abc").toString(), "abc")
+
+    def check_text(self):
+        eq("joiner", StringJoiner(", ", "[", "]").add("a").add("b").toString(), "[a, b]")
+        eq("formatter", Formatter().format("%05.1f|%s", 3.14159, "x").toString(), "003.1|x")
+        eq("message", MessageFormat.format("{0} it''s {1}", "a", 1234), "a it's 1,234")
+        eq("nfd", len(Normalizer.normalize("\u0439", Normalizer.Form.NFD)), 2)
+        eq("currency", Currency.getInstance("UAH").getSymbol(), "\u20b4")
+        eq("collator", Collator.getInstance(Locale("ru")).compare("\u0451\u0436", "\u0436") < 0, True)
+        words = BreakIterator.getWordInstance()
+        words.setText("one two")
+        eq("breaks", [words.first(), words.next(), words.next(), words.next(), words.next()], [0, 3, 4, 7, -1])
+        eq("entry", AbstractMap.SimpleEntry("k", 1).toString(), "k=1")
+
+    def check_net(self):
+        server = ServerSocket(0)
+        port = server.getLocalPort()
+
+        def serve():
+            client = server.accept()
+            reader = BufferedReader(InputStreamReader(client.getInputStream()))
+            line = reader.readLine()
+            client.getOutputStream().write(("echo " + line + "\n").encode())
+            client.getOutputStream().flush()
+            client.close()
+        Thread(serve).start()
+        link = Socket("127.0.0.1", port)
+        link.getOutputStream().write(b"hello\n")
+        link.getOutputStream().flush()
+        eq("echo", BufferedReader(InputStreamReader(link.getInputStream())).readLine(), "echo hello")
+        server.close()
+        a, b = DatagramSocket(), DatagramSocket()
+        a.send(DatagramPacket(b"ping", 4, InetAddress.getByName("127.0.0.1"), b.getLocalPort()))
+        packet = DatagramPacket(bytearray(16), 16)
+        b.setSoTimeout(2000)
+        b.receive(packet)
+        eq("datagram", bytes(packet.getData()[:packet.getLength()]), b"ping")
+        cookie = HttpCookie.parse("Set-Cookie: sid=abc; Path=/; Max-Age=60; Secure").get(0)
+        eq("cookie", [cookie.getName(), cookie.getValue(), cookie.getPath(), cookie.getMaxAge(), cookie.getSecure()], ["sid", "abc", "/", 60, True])
+        eq("idn", IDN.toASCII("\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444"), "xn--e1afmkfd.xn--p1ai")
+
+    def check_pipes(self):
+        source = PipedInputStream()
+        sink = PipedOutputStream(source)
+        Thread(lambda: (sink.write(b"one\ntwo\n"), sink.close())).start()
+        reader = BufferedReader(InputStreamReader(source))
+        eq("pipe", [reader.readLine(), reader.readLine(), reader.readLine()], ["one", "two", None])
+        out = ByteArrayOutputStream()
+        writer = ObjectOutputStream(out)
+        writer.writeInt(5)
+        writer.writeObject({"a": [1, 2]})
+        writer.flush()
+        back = ObjectInputStream(ByteArrayInputStream(out.toByteArray()))
+        eq("objects", [back.readInt(), back.readObject()], [5, {"a": [1, 2]}])
+
+    def check_json(self):
+        value = JSONObject('{"a": null, "b": 2}')
+        eq("null", [value.isNull("a"), value.has("a"), value.isNull("zz"), value.toString()], [True, True, True, '{"a":null,"b":2}'])
+        value.put("c", JSONObject.NULL)
+        eq("put null", value.toString(), '{"a":null,"b":2,"c":null}')
+        eq("tokener", JSONTokener(' [1, {"x": 2}] ').nextValue().getJSONObject(1).getInt("x"), 2)
+        eq("stringer", JSONStringer().object().key("a").value(1).key("b").array().value("x").endArray().endObject().toString(), '{"a":1,"b":["x"]}')
+        tree = JsonParser.parseString('{"n": 5, "s": "t", "l": [1, 2], "o": {"k": true}, "z": null}').getAsJsonObject()
+        eq("gson", [tree.get("n").getAsInt(), tree.get("s").getAsString(), tree.getAsJsonArray("l").size(), tree.getAsJsonObject("o").get("k").getAsBoolean(), tree.get("z").isJsonNull(), tree.get("missing")], [5, "t", 2, True, True, None])
+        tree.addProperty("new", 1.5)
+        eq("gson text", tree.toString(), '{"n":5,"s":"t","l":[1,2],"o":{"k":true},"z":null,"new":1.5}')
+        eq("gson from", Gson().fromJson('{"a": 1}', JsonObject).get("a").getAsInt(), 1)
+        eq("gson to", Gson().toJson({"a": [1, JsonPrimitive("x")]}), '{"a":[1,"x"]}')
+
+    def check_xml(self):
+        text = '<?xml version="1.0"?><list kind="x"><item id="1">One</item><item id="2">Two &amp; more</item></list>'
+        page = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(ByteArrayInputStream(text.encode()))
+        items = page.getElementsByTagName("item")
+        eq("dom", [page.getDocumentElement().getTagName(), items.getLength(), items.item(1).getTextContent(), items.item(0).getAttribute("id")], ["list", 2, "Two & more", "1"])
+        parser = XmlPullParserFactory.newInstance().newPullParser()
+        parser.setInput(StringReader(text))
+        found, kind = [], parser.getEventType()
+        while kind != XmlPullParser.END_DOCUMENT:
+            if kind == XmlPullParser.START_TAG and parser.getName() == "item":
+                found.append((parser.getAttributeValue(None, "id"), parser.nextText()))
+            kind = parser.next()
+        eq("pull", found, [("1", "One"), ("2", "Two & more")])
+
+    def check_kotlin(self):
+        pair = Pair("a", 1)
+        eq("pair", [pair.getFirst(), pair.component2(), pair.toString()], ["a", 1, "(a, 1)"])
+        eq("unit", Unit.INSTANCE.toString(), "kotlin.Unit")
+        eq("lazy", jclass("kotlin.LazyKt").lazy(lambda: 5).getValue(), 5)
+        Regex = jclass("kotlin.text.Regex")
+        eq("regex", Regex("(\\d+)-(\\w+)").find("x 12-ab").getGroupValues().get(2), "ab")
+        eq("strings", jclass("kotlin.text.StringsKt").substringAfterLast("a/b/c", "/", None), "c")
+        eq("join", jclass("kotlin.collections.CollectionsKt").joinToString([1, 2], "-", "<", ">"), "<1-2>")

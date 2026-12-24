@@ -227,7 +227,12 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
     
     override public func bubblelessLiftParts() -> [ChatMessageBubblelessLiftPart] {
         if let inlineBlockFrame = self.contentNode.inlineBlockFrame {
-            return [.block(inlineBlockFrame.offsetBy(dx: self.contentNode.frame.minX, dy: self.contentNode.frame.minY))]
+            let origin = self.contentNode.frame.origin
+            var parts: [ChatMessageBubblelessLiftPart] = [.block(inlineBlockFrame.offsetBy(dx: origin.x, dy: origin.y))]
+            if let statusNode = self.contentNode.statusNode, statusNode.supernode != nil, !statusNode.isHidden {
+                parts.append(chatMessageBubblelessStatusLiftPart(statusNode.frame.offsetBy(dx: origin.x, dy: origin.y)))
+            }
+            return parts
         }
         return super.bubblelessLiftParts()
     }

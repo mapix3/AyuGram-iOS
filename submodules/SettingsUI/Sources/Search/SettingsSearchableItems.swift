@@ -77,6 +77,7 @@ public struct SettingsSearchableItem {
     let icon: SettingsSearchableItemIcon
     let breadcrumbs: [String]
     let isVisible: Bool
+    let fields: AyuGramFuzzySearch.Fields?
     public let present: (AccountContext, NavigationController?, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void) -> Void
     
     init(
@@ -86,6 +87,7 @@ public struct SettingsSearchableItem {
         icon: SettingsSearchableItemIcon = .privacy,
         breadcrumbs: [String] = [],
         isVisible: Bool = true,
+        fields: AyuGramFuzzySearch.Fields? = nil,
         present: @escaping (AccountContext, NavigationController?, @escaping (SettingsSearchableItemPresentation, ViewController?) -> Void) -> Void
     ) {
         self.id = id
@@ -94,11 +96,12 @@ public struct SettingsSearchableItem {
         self.icon = icon
         self.breadcrumbs = breadcrumbs
         self.isVisible = isVisible
+        self.fields = fields
         self.present = present
     }
     
     func withUpdatedTitle(_ title: String) -> SettingsSearchableItem {
-        return SettingsSearchableItem(id: self.id, title: title, alternate: self.alternate, icon: self.icon, breadcrumbs: self.breadcrumbs, isVisible: self.isVisible,  present: self.present)
+        return SettingsSearchableItem(id: self.id, title: title, alternate: self.alternate, icon: self.icon, breadcrumbs: self.breadcrumbs, isVisible: self.isVisible, fields: self.fields, present: self.present)
     }
 }
 
@@ -3863,7 +3866,9 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             icon: icon,
             breadcrumbs: [strings.Settings_Appearance],
             present: { context, _, present in
-                present(.push, ThemeGridController(context: context))
+                present(.push, ThemeGridController(context: context, openCustomAppearance: {
+                    return ayuGramAppearanceController(context: context, scope: .conversation)
+                }))
             }
         ),
         SettingsSearchableItem(
@@ -4068,13 +4073,9 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             )
         )
     }
-    // Without bubbles Appearance hides Chat Themes and Chat Background, so search leaves out their screens too.
+    // Without bubbles Appearance hides Chat Themes, so search leaves out its screens too.
     if !context.sharedContext.currentPresentationData.with({ $0 }).chatBubbleCorners.bubbleMode {
         let hiddenIds: Set<AnyHashable> = [
-            "appearance/wallpapers",
-            "appearance/wallpapers/edit",
-            "appearance/wallpapers/set",
-            "appearance/wallpapers/choose-photo",
             "appearance/themes",
             "appearance/themes/edit",
             "appearance/themes/create"
@@ -4486,9 +4487,10 @@ func settingsSearchableItems(
             allItems.append(SettingsSearchableItem(
                 id: entry.id,
                 title: entry.title,
-                alternate: entry.keywords,
+                alternate: entry.fields.keywords,
                 icon: .custom(entry.icon),
-                breadcrumbs: entry.breadcrumbs,
+                breadcrumbs: entry.fields.breadcrumbs,
+                fields: entry.fields,
                 present: { context, _, present in
                     entry.open(context, { controller in
                         present(.push, controller)
@@ -4555,57 +4557,50 @@ private func matchStringTokens(_ tokens: [EngineDataBuffer], with other: [Engine
     return false
 }
 
-func searchSettingsItems(items: [SettingsSearchableItem], query: String) -> [SettingsSearchableItem] {
-    let showAll = query == "#all"
+private let ayuGramExtraSynonyms: [String: [String]] = [
+    "appearance/auto-night-mode": ["dark mode", "night mode", "тёмная тема", "ночной режим", "темна тема", "нічний режим"],
+    "data/proxy": ["прокси", "проксі", "vpn"],
+    "language": ["язык", "мова", "change language"],
+    "privacy/last-seen": ["был в сети", "час відвідування"],
+    "delete-account": ["удалить аккаунт", "видалити акаунт"]
+]
 
-    let queryTokens = stringTokens(query.lowercased())
-    
-    var scored: [(index: Int, score: Double, item: SettingsSearchableItem)] = []
-    for (index, item) in items.enumerated() {
-        guard item.isVisible || showAll else {
-            continue
-        }
-        var string = item.title
-        if !item.alternate.isEmpty {
-            for alternate in item.alternate {
-                let trimmed = alternate.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    string += " \(trimmed)"
-                }
-            }
-        }
-        if item.breadcrumbs.count > 1 {
-            string += " \(item.breadcrumbs.suffix(from: 1).joined(separator: " "))"
-        }
-        
-        var score: Double = 0.0
-        if showAll {
-            score = 1.0
-        } else {
-            score = ayuGramSettingsSearchScore(query: query, title: item.title, keywords: item.alternate, breadcrumbs: item.breadcrumbs)
-            let isAyuGramItem = (item.id.base as? String)?.hasPrefix("ayugram.") ?? false
-            if !isAyuGramItem && matchStringTokens(stringTokens(string), with: queryTokens) {
-                score = max(score, 0.9)
-            }
-        }
-        if score > 0.0 {
-            var item = item
+private func settingsSearchFields(_ item: SettingsSearchableItem) -> AyuGramFuzzySearch.Fields {
+    if let fields = item.fields {
+        return fields
+    }
+    let synonyms = (item.id.base as? String).flatMap { ayuGramExtraSynonyms[$0] } ?? []
+    return AyuGramFuzzySearch.Fields(title: item.title, keywords: item.alternate + synonyms, breadcrumbs: item.breadcrumbs)
+}
+
+func searchSettingsItems(items: [SettingsSearchableItem], query: String, allowPartial: Bool = true) -> [SettingsSearchableItem] {
+    if query == "#all" {
+        return items.map { item in
             if item.title.isEmpty && !item.isVisible, let id = item.id.base as? String {
-                item = item.withUpdatedTitle(id)
+                return item.withUpdatedTitle(id)
             }
-            scored.append((index, score, item))
-        }
-    }
-    if !showAll {
-        scored.sort { lhs, rhs in
-            if lhs.score != rhs.score {
-                return lhs.score > rhs.score
-            }
-            return lhs.index < rhs.index
+            return item
         }
     }
     
-    return scored.map { $0.item }
+    let visibleItems = items.filter { $0.isVisible }
+    let outcome = AyuGramFuzzySearch.search(visibleItems, query: query, allowPartial: allowPartial, fields: settingsSearchFields)
+    if !outcome.matches.isEmpty && !outcome.isPartial {
+        return outcome.matches.map { visibleItems[$0.index] }
+    }
+    
+    let queryTokens = stringTokens(query.lowercased())
+    let tokenMatches = visibleItems.filter { item in
+        if item.fields != nil {
+            return false
+        }
+        let parts = [item.title] + item.alternate.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } + item.breadcrumbs.dropFirst()
+        return matchStringTokens(stringTokens(parts.joined(separator: " ")), with: queryTokens)
+    }
+    if !tokenMatches.isEmpty {
+        return tokenMatches
+    }
+    return outcome.matches.map { visibleItems[$0.index] }
 }
 
 public func handleSettingsPathUrl(context: AccountContext, path: String, navigationController: NavigationController) {

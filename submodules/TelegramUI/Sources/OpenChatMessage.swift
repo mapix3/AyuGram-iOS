@@ -2,6 +2,7 @@ import Foundation
 import MediaPlayer
 import AVFAudio
 import SGSimpleSettings
+import SGSettingsUI
 import Display
 import AsyncDisplayKit
 import TelegramCore
@@ -278,11 +279,26 @@ func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
                             presentDocumentPreviewController(rootController: rootController, theme: presentationData.theme, strings: presentationData.strings, postbox: params.context.account.postbox, file: file, canShare: canShare)
                         }
                     }
-                    if file.mimeType.contains("image/svg") {
-                        let presentationData = params.context.sharedContext.currentPresentationData.with { $0 }
-                        params.present(textAlertController(context: params.context, title: nil, text: presentationData.strings.OpenFile_PotentiallyDangerousContentAlert, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.OpenFile_Proceed, action: { proceed() })] ), nil, .window(.root))
+                    let open = {
+                        if file.mimeType.contains("image/svg") {
+                            let presentationData = params.context.sharedContext.currentPresentationData.with { $0 }
+                            params.present(textAlertController(context: params.context, title: nil, text: presentationData.strings.OpenFile_PotentiallyDangerousContentAlert, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.OpenFile_Proceed, action: { proceed() })] ), nil, .window(.root))
+                        } else {
+                            proceed()
+                        }
+                    }
+                    let place: String
+                    if params.standalone {
+                        place = "ChannelAdminLogActivity"
+                    } else if params.navigationController?.topViewController is ChatListController {
+                        place = "FilteredSearchView"
+                    } else if params.reverseMessageGalleryOrder {
+                        place = "SharedMediaLayout"
                     } else {
-                        proceed()
+                        place = "ChatActivity"
+                    }
+                    if !AyuGramPluginManager.shared.openFile(context: params.context, message: params.message, file: file, place: place, otherwise: open) {
+                        open()
                     }
                 }
                 return true

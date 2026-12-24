@@ -10,6 +10,12 @@ import SGStrings
 
 public func ayuGramFakeNftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, ownerPeerId: EnginePeer.Id? = nil) -> GiftViewScreen {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    if ayuGramOpensAsOwnGift(ownerId: gift.owner?.peerId?.toInt64(), profileId: ownerPeerId?.toInt64(), accountId: context.account.peerId.toInt64()) {
+        return GiftViewScreen(
+            context: context,
+            subject: .uniqueGift(AyuGramFakeNftResolver.shared.cachedGift(slug: gift.slug) ?? gift, nil)
+        )
+    }
     guard let ownerPeerId, gift.owner?.peerId != ownerPeerId else {
         return GiftViewScreen(
             context: context,

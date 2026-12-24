@@ -291,7 +291,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 var dateReplies = 0
                 var starsCount: Int64?
                 var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: item.context.account.peerId, accountPeer: item.associatedData.accountPeer, message: item.topMessage)
-                if item.message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) {
+                if item.message.isRestricted(platform: "ios", contentSettings: item.context.currentContentSettings.with { $0 }) || item.bubbleStyle.isBubbleless {
                     dateReactionsAndPeers = ([], [])
                 }
                 
@@ -340,7 +340,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 } else if case let .messageOptions(_, _, info) = item.associatedData.subject, case let .link(link) = info, link.isCentered {
                     displayStatus = false
                 }
-                if item.bubbleStyle.hidesIncomingStatus {
+                if item.hidesIncomingStatus {
                     // Without bubbles the time is in the author header.
                     displayStatus = false
                 }
@@ -1661,6 +1661,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             if let blockQuoteFrame = segment.blockQuoteFrame {
                 parts.append(.block(blockQuoteFrame.offsetBy(dx: linesFrame.minX, dy: linesFrame.minY)))
             }
+        }
+        if let statusNode = self.statusNode, statusNode.supernode != nil, !statusNode.isHidden {
+            parts.append(chatMessageBubblelessStatusLiftPart(statusNode.frame))
         }
         return parts
     }

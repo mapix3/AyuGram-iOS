@@ -22,7 +22,6 @@ final class ProfileInfoCardView: UIView {
         enum Icon: Equatable {
             case qrCode
             case gift
-            /// An action row's trailing picture (the encryption key's), part of the row's tap.
             case image(UIImage)
             /// An action row's leading icon, tinted by the caller (edit mode's rows, slice 3a Decision 9): centred on a
             /// 24 pt column at x 16, the text at x 56.
@@ -67,6 +66,7 @@ final class ProfileInfoCardView: UIView {
         var ayuLink: String?
         /// Where the separator under the row starts: the card's inset, or the text's after an icon (a bot's providers).
         var separatorInset: CGFloat?
+        var phoneCover: PhoneCover?
     }
 
     struct Collapse: Equatable {
@@ -154,6 +154,7 @@ final class ProfileInfoCardView: UIView {
     static let labelLineHeight: CGFloat = 18.0
     static let valueLineHeight: CGFloat = 22.0
     static let separatorHeight: CGFloat = 0.66
+    static let phoneCoverButtonSize: CGFloat = 44.0
 
     static func labelAttributes(color: UIColor) -> [NSAttributedString.Key: Any] {
         return [.font: Font.regular(15.0), .foregroundColor: color]
@@ -269,6 +270,10 @@ final class ProfileInfoCardView: UIView {
         return self.rowViews[id]
     }
 
+    func updateHeldPhoneCover(id: String, isCovered: Bool) {
+        self.rowViews[id]?.updateHeldPhoneCover(isCovered: isCovered)
+    }
+
     static let ayuViewerRowIds: Set<String> = ["phone", "ayu.dc", "ayu.mutual"]
 
     var ayuViewerRows: [(top: CGFloat, height: CGFloat)] {
@@ -363,7 +368,9 @@ final class ProfileInfoRowView: ContextControllerSourceView {
     private let highlightView = UIView()
     private let labelView = ProfileTintText()
     private let rightLabelView = ProfileTintText()
-    private let valueView = ComponentView<Empty>()
+    private var valueView = ComponentView<Empty>()
+    private var phoneCoverTapLocation: CGPoint?
+    private var phoneDustRevealTimestamp: Double?
     private let extraView = ComponentView<Empty>()
     private let iconView = ProfileTintImageView()
     /// "more" over a fade, at the end of a collapsed text.
@@ -634,7 +641,8 @@ final class ProfileInfoRowView: ContextControllerSourceView {
         guard !self.iconView.isHidden, self.iconView.isUserInteractionEnabled else {
             return false
         }
-        let iconFrame = self.iconView.convert(self.iconView.bounds, to: self).insetBy(dx: -6.0, dy: -6.0)
+        let iconInset: CGFloat = self.row?.phoneCover != nil ? 0.0 : -6.0
+        let iconFrame = self.iconView.convert(self.iconView.bounds, to: self).insetBy(dx: iconInset, dy: iconInset)
         return iconFrame.contains(point)
     }
 
@@ -646,6 +654,9 @@ final class ProfileInfoRowView: ContextControllerSourceView {
         case .tap:
             if let control = self.customControl(at: location) {
                 control()
+            } else if self.row?.phoneCover == .covered {
+                self.phoneCoverTapLocation = location
+                self.onTap?(self.rowId, self.extracted)
             } else if let spoiler = self.concealedSpoiler(at: location) {
                 spoiler.view.textNode.dustNode?.revealAtLocation(spoiler.point)
             } else if let link = self.link(at: location) {
@@ -663,7 +674,68 @@ final class ProfileInfoRowView: ContextControllerSourceView {
     }
 
     @objc private func iconTapped() {
+        self.phoneCoverTapLocation = nil
         self.onIcon?(self.rowId)
+    }
+
+    func updateHeldPhoneCover(isCovered: Bool) {
+        guard let row = self.row, row.phoneCover != .covered else {
+            return
+        }
+        self.valueView.view?.alpha = isCovered ? 0.0 : 1.0
+    }
+
+    private func preparePhoneCover(_ cover: ProfileInfoCardView.Row.PhoneCover?) {
+        guard cover == .covered, let phoneDustRevealTimestamp = self.phoneDustRevealTimestamp else {
+            return
+        }
+        self.phoneDustRevealTimestamp = nil
+        if CACurrentMediaTime() - phoneDustRevealTimestamp < 0.9 * UIView.animationDurationFactor() {
+            self.valueView.view?.removeFromSuperview()
+            self.valueView = ComponentView<Empty>()
+        }
+    }
+
+    private func applyPhoneCover(_ cover: ProfileInfoCardView.Row.PhoneCover?, previous: ProfileInfoCardView.Row.PhoneCover?, animatesDust: Bool) {
+        let tapLocation = self.phoneCoverTapLocation
+        self.phoneCoverTapLocation = nil
+        guard let view = self.valueView.view as? MultilineTextWithEntitiesComponent.View else {
+            return
+        }
+        let wasHeldCovered = view.alpha != 1.0
+        if wasHeldCovered {
+            view.alpha = 1.0
+        }
+        guard let cover, let dustNode = view.textNode.dustNode else {
+            self.phoneDustRevealTimestamp = nil
+            if cover == nil && previous == .covered {
+                view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
+            }
+            return
+        }
+        switch cover {
+        case .covered:
+            dustNode.update(revealed: false, animated: !wasHeldCovered)
+        case .revealed:
+            guard !dustNode.isRevealed else {
+                return
+            }
+            let dustSize = dustNode.bounds.size
+            if previous == .covered && animatesDust && dustSize.width > 0.0 && dustSize.height > 0.0 {
+                var location = CGPoint(x: dustSize.width, y: dustSize.height / 2.0)
+                if let tapLocation {
+                    let mapped = self.convert(tapLocation, to: dustNode.view)
+                    location = CGPoint(x: max(0.0, min(dustSize.width, mapped.x)), y: max(0.0, min(dustSize.height, mapped.y)))
+                }
+                dustNode.revealAtLocation(location)
+                self.phoneDustRevealTimestamp = CACurrentMediaTime()
+            } else {
+                dustNode.update(revealed: true, animated: previous == .covered)
+            }
+        }
+        if let previous, previous != cover, UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(notification: .layoutChanged, argument: self)
+        }
     }
 
     /// A control inside a custom row that takes the tap instead of the row.
@@ -688,6 +760,7 @@ final class ProfileInfoRowView: ContextControllerSourceView {
             self.extracted.contentView.insertSubview(custom.view, belowSubview: self.moreView)
         }
         let height = custom.measure(width: width, transition: transition)
+        self.isAccessibilityElement = !custom.holdsControls
         self.accessibilityLabel = row.accessibilityLabel
         self.accessibilityValue = custom.accessibilityValue
         self.accessibilityHint = custom.accessibilityHint
@@ -777,6 +850,7 @@ final class ProfileInfoRowView: ContextControllerSourceView {
     /// Lays the row's text out for a card `width` wide and returns the row's height. Its text takes `colors` through
     /// `transition` (`tinted`).
     func measure(row: ProfileInfoCardView.Row, width: CGFloat, context: AccountContext, theme: PresentationTheme, colors: ProfileInfoCardView.Colors, transition: ComponentTransition) -> CGFloat {
+        let previousPhoneCover = self.row?.phoneCover
         self.row = row
         self.isGestureEnabled = row.hasMenu
         self.ayuExpansionExtraHeight = 0.0
@@ -804,6 +878,7 @@ final class ProfileInfoRowView: ContextControllerSourceView {
             }
         }
         let value = ProfileInfoRowView.tinted(shownValue, colors: colors, tintable: true)
+        self.preparePhoneCover(row.phoneCover)
         self.valueSize = self.valueView.update(
             transition: value.tintColors != nil ? transition : .immediate,
             component: AnyComponent(MultilineTextWithEntitiesComponent(
@@ -814,8 +889,9 @@ final class ProfileInfoRowView: ContextControllerSourceView {
                 placeholderColor: theme.list.mediaPlaceholderColor,
                 text: .plain(value.text),
                 maximumNumberOfLines: maximumLines,
-                spoilerColor: theme.list.itemPrimaryTextColor,
-                handleSpoilers: row.handleSpoilers,
+                spoilerColor: row.phoneCover != nil ? (value.tintColors?.first ?? colors.value) : theme.list.itemPrimaryTextColor,
+                handleSpoilers: row.handleSpoilers || row.phoneCover != nil,
+                spoilerDust: row.phoneCover != nil,
                 displaysAsynchronously: false,
                 tintColors: value.tintColors
             )),
@@ -921,6 +997,7 @@ final class ProfileInfoRowView: ContextControllerSourceView {
             }), at: 0)
         }
         self.accessibilityCustomActions = customActions.isEmpty ? nil : customActions
+        self.applyPhoneCover(row.phoneCover, previous: previousPhoneCover, animatesDust: context.sharedContext.energyUsageSettings.fullTranslucency)
 
         if row.isAction {
             // The row's font (the app's list text size) decides its height.
@@ -1022,6 +1099,12 @@ final class ProfileInfoRowView: ContextControllerSourceView {
 
         if let custom = row.custom {
             transition.setFrame(view: custom.view, frame: bounds)
+            if custom is AyuGramPluginRowContent {
+                custom.view.clipsToBounds = true
+                custom.view.layer.cornerCurve = .continuous
+                custom.view.layer.cornerRadius = self.highlightView.layer.cornerRadius
+                custom.view.layer.maskedCorners = maskedCorners
+            }
             return
         }
 
@@ -1124,7 +1207,13 @@ final class ProfileInfoRowView: ContextControllerSourceView {
             case let .image(image), let .leading(image), let .leadingWide(image):
                 self.iconView.update(image: image, color: row.iconTint?.color(colors) ?? .white, overlay: nil, transition: transition)
             }
-            self.iconView.frame = CGRect(x: size.width - ProfileInfoCardView.qrTrailingInset - ProfileInfoCardView.qrSize, y: ProfileInfoCardView.qrTop, width: ProfileInfoCardView.qrSize, height: ProfileInfoCardView.qrSize)
+            if row.phoneCover != nil {
+                let buttonSize = ProfileInfoCardView.phoneCoverButtonSize
+                let buttonMidX = size.width - ProfileInfoCardView.qrTrailingInset - ProfileInfoCardView.qrSize / 2.0
+                self.iconView.frame = CGRect(x: buttonMidX - buttonSize / 2.0, y: floorToScreenPixels((size.height - buttonSize) / 2.0), width: buttonSize, height: buttonSize)
+            } else {
+                self.iconView.frame = CGRect(x: size.width - ProfileInfoCardView.qrTrailingInset - ProfileInfoCardView.qrSize, y: ProfileInfoCardView.qrTop, width: ProfileInfoCardView.qrSize, height: ProfileInfoCardView.qrSize)
+            }
         } else {
             self.iconView.isHidden = true
         }
@@ -1149,6 +1238,10 @@ class ProfileInfoRowCustomContent: Equatable {
 
     /// The content's own views take touches (the birthday picker's wheels, slice 7b); a row's content otherwise does not.
     var takesTouches: Bool {
+        return false
+    }
+
+    var holdsControls: Bool {
         return false
     }
 

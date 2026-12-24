@@ -1,0 +1,107 @@
+__id__ = "alerts"
+__name__ = "Alerts"
+import time
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from java.lang import Runnable
+from java.util import ArrayList
+from android.graphics import Color
+from android.graphics.drawable import ColorDrawable, ShapeDrawable
+from org.telegram.messenger import AndroidUtilities, MessageObject, MessagesController, NotificationsController, R
+from org.telegram.tgnet import TLRPC
+from org.telegram.ui import LaunchActivity
+from org.telegram.ui.ActionBar import AlertDialog, Theme
+from org.telegram.ui.Components import AlertsCreator, Bulletin, BulletinFactory, CombinedDrawable, LayoutHelper
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class Finish(dynamic_proxy(Runnable)):
+    def __init__(self, action):
+        super().__init__()
+        self.action = action
+
+    def run(self):
+        self.action()
+
+
+def text(identifier, dialog, out=True):
+    message = TLRPC.TL_message()
+    message.id = identifier
+    message.message = "text"
+    message.out = out
+    message.date = int(time.time())
+    message.peer_id = TLRPC.TL_peerUser() if dialog > 0 else TLRPC.TL_peerChannel()
+    if dialog > 0:
+        message.peer_id.user_id = dialog
+    else:
+        message.peer_id.channel_id = -dialog
+    return MessageObject(0, message, False, False)
+
+
+class AlertsPlugin(BasePlugin):
+    def bulletins(self):
+        factory = BulletinFactory.of(LaunchActivity.getLastFragment())
+        factory.createSimpleLargeBulletin(R.raw.contact_check, "Large", "below").show()
+        factory.createEmojiBulletin("\U0001f525", "Hot").show()
+        factory.createUsersBulletin(ArrayList([MessagesController.getInstance(0).getUser(555)])).show()
+        factory.createDownloadBulletin(BulletinFactory.FileType.PHOTO_TO_DOWNLOADS).show()
+        BulletinFactory.makeForError(error("FLOOD_WAIT_30")).show()
+        BulletinFactory.createMuteBulletin(None, True, None).show()
+        factory.createSimpleBulletin(R.raw.contact_check, "Undo me", "Undo", Finish(lambda: log("ok undone"))).setDuration(Bulletin.DURATION_LONG).show()
+
+    def choice(self):
+        dialog = AlertsCreator.createSingleChoiceDialog(None, ["One", "Two", "Three"], "Pick", 1, lambda owner, index: eq("choice", index, 2))
+        dialog.show()
+
+    def mute(self):
+        AlertsCreator.createMuteAlert(LaunchActivity.getLastFragment(), 555, 0, None).show()
+
+    def remove(self):
+        messages = ArrayList([text(41, 555), text(42, 555)])
+        AlertsCreator.createDeleteMessagesAlert(LaunchActivity.getLastFragment(), None, None, None, None, 0, messages, None, None, 0, False, Finish(lambda: log("ok removed")), None, None)
+
+    def clear(self):
+        AlertsCreator.createClearOrDeleteDialogAlert(LaunchActivity.getLastFragment(), True, None, MessagesController.getInstance(0).getUser(555), False, True, lambda everyone: eq("clear", everyone, False))
+
+    def day(self):
+        dialog = AlertsCreator.createDatePickerDialog(None, 0, 0, 0, 15, 5, 1999, "Birthday", "OK", False, lambda year, month, day: eq("day", (year, month, day), (1999, 5, 15)))
+        dialog.show()
+
+    def error(self):
+        AlertsCreator.showFloodWaitAlert("FLOOD_WAIT_75", LaunchActivity.getLastFragment())
+        eq("no flood", AlertsCreator.showFloodWaitAlert("PEER_ID_INVALID", None), None)
+
+    def simple(self):
+        builder = AlertDialog.Builder(None)
+        builder.setTitle("Title")
+        builder.setMessage(AndroidUtilities.replaceTags("**bold** text"))
+        builder.setPositiveButton("Yes", lambda owner, which: eq("which", which, AlertDialog.BUTTON_POSITIVE))
+        builder.setOnDismissListener(lambda owner: log("ok dismissed"))
+        builder.show()
+
+    def look(self):
+        eq("params", [(item.width, item.height, item.leftMargin, item.gravity) for item in (LayoutHelper.createFrame(-1, 48, 80, 16, 0, 16, 0), LayoutHelper.createFrameMarginPx(-2, 10, 17, 5, 6, 7, 8))], [(-1, AndroidUtilities.dp(48), AndroidUtilities.dp(16), 80), (-2, AndroidUtilities.dp(10), 5, 17)])
+        eq("size", (LayoutHelper.getSize(-1), LayoutHelper.getSize(10)), (-1, AndroidUtilities.dp(10)))
+        shape = ShapeDrawable()
+        Theme.setDrawableColor(shape, 0xff102030)
+        eq("shape", shape.getPaint().getColor() & 0xffffffff, 0xff102030)
+        both = Theme.createCircleDrawableWithIcon(AndroidUtilities.dp(40), R.drawable.msg_copy)
+        Theme.setCombinedDrawableColor(both, Color.RED, False)
+        eq("combined", (isinstance(both, CombinedDrawable), both.getIntrinsicWidth()), (True, AndroidUtilities.dp(40)))
+        eq("hsv", Theme.adaptHSV(Color.HSVToColor([120.0, 0.5, 0.5]), 0.0, 0.5) & 0xff00, 0xff00)
+        eq("day theme", Theme.isCurrentThemeDay(), not Theme.isCurrentThemeDark())
+        eq("alpha", (Theme.multAlpha(0xffffffff, 0.5) >> 24) & 0xff in (127, 128), True)
+        done = []
+        LaunchActivity.whenResumed(Finish(lambda: done.append(1)))
+        eq("resumed", (done, LaunchActivity.isActive), ([1], True))
+
+
+def error(value):
+    result = TLRPC.TL_error()
+    result.code = 420
+    result.text = value
+    return result

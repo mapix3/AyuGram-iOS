@@ -1,5 +1,6 @@
 import Foundation
 import SwiftSignalKit
+import SGSimpleSettings
 import UIKit
 
 public enum ScreenCaptureEvent {
@@ -48,6 +49,27 @@ private func screenRecordingActive() -> Signal<Bool, NoError> {
             return EmptyDisposable
         }
     } |> runOn(Queue.mainQueue())
+}
+
+public func screenCaptureIsActive() -> Signal<Bool, NoError> {
+    return screenRecordingActive() |> distinctUntilChanged
+}
+
+public func ownPhoneIsCovered() -> Signal<Bool, NoError> {
+    let isEnabled = Signal<Bool, NoError> { subscriber in
+        subscriber.putNext(AyuGramSettings.shared.extra.hidePhoneWhileRecording)
+        let observer = NotificationCenter.default.addObserver(forName: AyuGramSettings.didChange, object: nil, queue: .main) { _ in
+            subscriber.putNext(AyuGramSettings.shared.extra.hidePhoneWhileRecording)
+        }
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+    return combineLatest(queue: Queue.mainQueue(), screenCaptureIsActive(), isEnabled)
+    |> map { isCaptured, isEnabled in
+        return isCaptured && isEnabled
+    }
+    |> distinctUntilChanged
 }
 
 // UIKit can deliver userDidTakeScreenshotNotification more than once for a single screenshot

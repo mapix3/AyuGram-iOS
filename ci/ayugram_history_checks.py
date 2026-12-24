@@ -163,7 +163,8 @@ def check_push_relay(source: Path):
     # The app and the relay agree on the endpoint layout: d (32) | public key (65) | auth (16) | Bark key.
     assert 'keys.count == 113' in relay and 'subdata(in: 32 ..< 97)' in relay and 'subdata(in: 97 ..< 113)' in relay
     assert 'blob.slice(113)' in worker and 'blob.slice(32, 97)' in worker
-    assert re.search(r'baseURL = "https://[^"]+"', relay), 'The relay address is set'
+    server = (source / 'Swiftgram/SGSimpleSettings/Sources/AyuGramServer.swift').read_text()
+    assert re.search(r'address = "https://[^"]+"', server) and 'AyuGramServer.address + "/p/"' in relay, 'The relay address is set'
     assert 'AyuGramPushRelay.renew(context: context)' in (source / 'Swiftgram/SGSettingsUI/Sources/AyuGramUpdatePrompt.swift').read_text()
     for plist in ['Telegram-iOS/Info.plist', 'Telegram-iOS/InfoBazel.plist', 'BUILD']:
         text = (source / 'Telegram' / plist).read_text()

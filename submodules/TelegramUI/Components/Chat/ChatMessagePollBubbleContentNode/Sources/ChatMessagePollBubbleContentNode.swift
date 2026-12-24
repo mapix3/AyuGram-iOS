@@ -2720,7 +2720,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                     switch position {
                     case .linear(_, .None), .linear(_, .Neighbour(true, _, _)):
                         if incoming {
-                            statusType = item.bubbleStyle.hidesIncomingStatus ? nil : .BubbleIncoming
+                            statusType = item.hidesIncomingStatus ? nil : .BubbleIncoming
                         } else {
                             if message.flags.contains(.Failed) {
                                 statusType = .BubbleOutgoing(.Failed)

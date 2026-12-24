@@ -50,7 +50,7 @@ public func chatMessageBubblelessCheckCenterY(_ anchor: ChatMessageBubblelessChe
     case let .firstTextLine(top, lineHeight):
         return top + ceil(lineHeight) * 0.5
     case let .block(top):
-        return top + 17.0
+        return top + chatMessageBubblelessAvatarSize * 0.5
     case let .bubble(frame):
         return frame.minY + min(frame.height * 0.5, 17.5)
     case let .strip(frame):
@@ -58,11 +58,11 @@ public func chatMessageBubblelessCheckCenterY(_ anchor: ChatMessageBubblelessChe
     }
 }
 
-/// A message taller than the screen keeps its checkmark 17pt under the visible top (level with the parked avatar) while
+/// A message taller than the screen keeps its checkmark 20pt under the visible top (level with the parked avatar) while
 /// it scrolls, and never lets it leave the row. `visibleTop` is in the row's coordinates; `-greatestFiniteMagnitude`
 /// leaves the check where it is.
 public func chatMessageBubblelessStickyCheckY(checkY: CGFloat, visibleTop: CGFloat, rowHeight: CGFloat) -> CGFloat {
-    let stickyY = floor(visibleTop + 17.0 - chatMessageSelectionCheckSize * 0.5)
+    let stickyY = floor(visibleTop + chatMessageBubblelessAvatarSize * 0.5 - chatMessageSelectionCheckSize * 0.5)
     if checkY < stickyY {
         return max(checkY, min(stickyY, rowHeight - chatMessageSelectionCheckSize - 4.0))
     }
@@ -74,6 +74,8 @@ public let chatMessageBubblelessRowBandInset: CGFloat = 8.0
 /// A band's first row starts this far above the author's name.
 public let chatMessageBubblelessRowBandNameTopPadding: CGFloat = 5.5
 public let chatMessageBubblelessSelectionBandAlpha: CGFloat = 0.10
+public let chatMessageBubblelessWallpaperSelectionBandAlpha: CGFloat = 0.35
+public let chatMessageBubblelessWallpaperHighlightBandAlpha: CGFloat = 0.35
 public let chatMessageBubblelessHighlightBandAlpha: CGFloat = 0.12
 /// A selected album item's own plate: the page mixed with this much accent.
 public let chatMessageBubblelessAlbumItemPlateAccentFraction: CGFloat = 0.08

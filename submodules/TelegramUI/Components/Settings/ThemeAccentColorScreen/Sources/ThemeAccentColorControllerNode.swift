@@ -212,6 +212,9 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
     
     var dismissed = false
     
+    private let plainPreview: PlainChatPreview?
+    private var bubbleCorners: PresentationChatBubbleCorners
+    
     private var validLayout: (ContainerViewLayout, CGFloat, CGFloat)?
     
     var requiresWallpaperChange: Bool {
@@ -234,6 +237,17 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         self.theme = theme
         self.wallpaper = self.presentationData.chatWallpaper
         let bubbleCorners = self.presentationData.chatBubbleCorners
+        self.bubbleCorners = bubbleCorners
+        
+        var peerId: EnginePeer.Id?
+        if case let .peer(peer) = resultMode {
+            peerId = peer.id
+        }
+        if case .background = mode, chatIsShownInPlainStyle(context: context, peerId: peerId) {
+            self.plainPreview = PlainChatPreview(context: context)
+        } else {
+            self.plainPreview = nil
+        }
         
         self.animationCache = context.animationCache
         self.animationRenderer = context.animationRenderer
@@ -456,9 +470,8 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         }
 
         self.backgroundNode.update(wallpaper: self.wallpaper, animated: false)
-        self.backgroundNode.updateBubbleTheme(bubbleTheme: self.theme, bubbleCorners: self.presentationData.chatBubbleCorners)
+        self.backgroundNode.updateBubbleTheme(bubbleTheme: self.theme, bubbleCorners: self.bubbleCorners)
 
-        // Without bubbles a theme's colours are previewed as the chats will show them: recoloured, on the plain page.
         var bubblelessPreview = false
         if !bubbleCorners.bubbleMode {
             switch mode {
@@ -469,7 +482,17 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
             }
         }
         
-        self.stateDisposable = (self.statePromise.get()
+        let plainThemeSettings: Signal<PresentationThemeSettings?, NoError>
+        if self.plainPreview != nil {
+            plainThemeSettings = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
+            |> map { sharedData -> PresentationThemeSettings? in
+                return sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+            }
+        } else {
+            plainThemeSettings = .single(nil)
+        }
+        
+        let previewUpdates = self.statePromise.get()
         |> deliverOn(self.queue)
         |> mapToThrottled { next -> Signal<ThemeColorState, NoError> in
             return .single(next) |> then(.complete() |> delay(0.0166667, queue: self.queue))
@@ -548,9 +571,22 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
 
             return (updatedTheme, wallpaper, serviceBackgroundColor, backgroundColors, state.rotation, patternArguments, state.preview)
         }
-        |> deliverOnMainQueue).start(next: { [weak self] theme, wallpaper, serviceBackgroundColor, backgroundColors, rotation, patternArguments, preview in
+        
+        self.stateDisposable = (combineLatest(previewUpdates, plainThemeSettings)
+        |> deliverOnMainQueue).start(next: { [weak self] previewUpdate, plainThemeSettings in
             guard let strongSelf = self else {
                 return
+            }
+
+            let (updatedTheme, wallpaper, serviceBackgroundColor, backgroundColors, _, patternArguments, preview) = previewUpdate
+            var theme = updatedTheme
+            if let plainPreview = strongSelf.plainPreview, let plainThemeSettings {
+                plainPreview.update(themeSettings: plainThemeSettings)
+                let plainPresentationData = plainPreview.presentationData(strongSelf.presentationData, wallpaper: wallpaper, night: strongSelf.presentationData.autoNightModeTriggered)
+                if theme != nil || strongSelf.theme !== plainPresentationData.theme || strongSelf.bubbleCorners != plainPresentationData.chatBubbleCorners {
+                    theme = plainPresentationData.theme
+                }
+                strongSelf.bubbleCorners = plainPresentationData.chatBubbleCorners
             }
 
             if let theme = theme {
@@ -562,14 +598,14 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
                 strongSelf.chatListBackgroundNode.backgroundColor = theme.chatList.backgroundColor
                 strongSelf.maskNode.image = generateMaskImage(color: theme.chatList.backgroundColor)
 
-                strongSelf.backgroundNode.updateBubbleTheme(bubbleTheme: theme, bubbleCorners: strongSelf.presentationData.chatBubbleCorners)
+                strongSelf.backgroundNode.updateBubbleTheme(bubbleTheme: theme, bubbleCorners: strongSelf.bubbleCorners)
             }
 
             strongSelf.serviceBackgroundColor = serviceBackgroundColor
             strongSelf.serviceBackgroundColorPromise.set(.single(serviceBackgroundColor))
 
             strongSelf.backgroundNode.update(wallpaper: wallpaper, animated: false)
-            strongSelf.backgroundNode.updateBubbleTheme(bubbleTheme: strongSelf.theme, bubbleCorners: strongSelf.presentationData.chatBubbleCorners)
+            strongSelf.backgroundNode.updateBubbleTheme(bubbleTheme: strongSelf.theme, bubbleCorners: strongSelf.bubbleCorners)
 
             strongSelf.ready.set(.single(true))
 
@@ -1068,7 +1104,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
     }
     
     private func updateMessagesLayout(layout: ContainerViewLayout, bottomInset: CGFloat, transition: ContainedViewLayoutTransition) {
-        let headerItem = self.context.sharedContext.makeChatMessageDateHeaderItem(context: self.context, timestamp:  self.referenceTimestamp, theme: self.theme, strings: self.presentationData.strings, wallpaper: self.wallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder)
+        let headerItem = self.context.sharedContext.makeChatMessageDateHeaderItem(context: self.context, timestamp:  self.referenceTimestamp, theme: self.theme, strings: self.presentationData.strings, wallpaper: self.wallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.bubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder)
         
         var items: [ListViewItem] = []
         let peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1))
@@ -1111,7 +1147,7 @@ final class ThemeAccentColorControllerNode: ASDisplayNode, ASScrollViewDelegate 
         sampleMessages.append(message8)
         
         items = sampleMessages.reversed().map { message in
-            let item = self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message)], theme: self.theme, strings: self.presentationData.strings, wallpaper: self.wallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.presentationData.chatBubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: !message.media.isEmpty ? FileMediaResourceStatus(mediaStatus: .playbackStatus(.paused), fetchStatus: .Local) : nil, tapMessage: { [weak self] message in
+            let item = self.context.sharedContext.makeChatMessagePreviewItem(context: self.context, messages: [EngineMessage(message)], theme: self.theme, strings: self.presentationData.strings, wallpaper: self.wallpaper, fontSize: self.presentationData.chatFontSize, chatBubbleCorners: self.bubbleCorners, dateTimeFormat: self.presentationData.dateTimeFormat, nameOrder: self.presentationData.nameDisplayOrder, forcedResourceStatus: !message.media.isEmpty ? FileMediaResourceStatus(mediaStatus: .playbackStatus(.paused), fetchStatus: .Local) : nil, tapMessage: { [weak self] message in
                 guard let strongSelf = self else {
                     return
                 }

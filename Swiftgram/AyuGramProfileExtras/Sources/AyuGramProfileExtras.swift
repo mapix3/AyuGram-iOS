@@ -342,6 +342,8 @@ public func ayuGramFakeEmojiStatus(gift: StarGift.UniqueGift) -> PeerEmojiStatus
 
 public func ayuGramProfileErrorText(_ error: AyuGramProfileError, locale: String) -> String {
     switch error {
+    case .serverOff:
+        return i18n("Ayu.Server.Needed", locale)
     case .network:
         return i18n("Ayu.ProfileExtras.Error.Network", locale)
     case .unavailable:

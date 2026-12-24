@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import MergeLists
 import ItemListUI
 import PresentationDataUtils
@@ -184,13 +185,21 @@ final class ThemeColorsGridControllerNode: ASDisplayNode {
         var wallpapers: [TelegramWallpaper] = []
         wallpapers.append(contentsOf: gradients.map { TelegramWallpaper.gradient(TelegramWallpaper.Gradient(id: nil, colors: $0, settings: WallpaperSettings())) })
         wallpapers.append(contentsOf: colors.map { TelegramWallpaper.color($0) })
-        let transition = context.sharedContext.presentationData
-        |> map { presentationData -> (ThemeColorsGridEntryTransition, Bool) in
+        let transition = combineLatest(context.sharedContext.presentationData, context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings]))
+        |> map { presentationData, sharedData -> (ThemeColorsGridEntryTransition, Bool) in
+            let currentWallpaper: TelegramWallpaper?
+            if presentationData.chatBubbleCorners.bubbleMode {
+                currentWallpaper = presentationData.chatWallpaper
+            } else {
+                let themeSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+                currentWallpaper = userChatWallpaper(themeSettings: themeSettings, autoNightModeTriggered: presentationData.autoNightModeTriggered)
+            }
+            
             var entries: [ThemeColorsGridControllerEntry] = []
             var index = 0
             
             for wallpaper in wallpapers {
-                let selected = presentationData.chatWallpaper == wallpaper
+                let selected = currentWallpaper == wallpaper
                 entries.append(ThemeColorsGridControllerEntry(index: index, wallpaper: wallpaper, selected: selected))
                 index += 1
             }

@@ -9,6 +9,8 @@ import AccountContext
 import AuthorizationUtils
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
+import ScreenCaptureDetection
+import SGStrings
 
 private func generateButtonImage(backgroundColor: UIColor, highlightColor: UIColor?) -> UIImage? {
     return generateImage(CGSize(width: 66.0, height: 52.0), contextGenerator: { size, context in
@@ -50,6 +52,8 @@ final class PrivacyIntroControllerNode: ViewControllerTracingNode {
     private let noticeNode: ASTextNode
     
     private var validLayout: (ContainerViewLayout, CGFloat)?
+    private var ownPhoneCoverDisposable: Disposable?
+    private var isOwnPhoneCovered = false
     
     init(context: AccountContext, mode: PrivacyIntroControllerMode, proceedAction: @escaping () -> Void) {
         self.context = context
@@ -112,6 +116,22 @@ final class PrivacyIntroControllerNode: ViewControllerTracingNode {
         self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
         
         self.updatePresentationData(context.sharedContext.currentPresentationData.with { $0 })
+        
+        if case .changePhoneNumber = mode {
+            self.ownPhoneCoverDisposable = ownPhoneIsCovered().startStrict(next: { [weak self] isCovered in
+                guard let self, self.isOwnPhoneCovered != isCovered else {
+                    return
+                }
+                self.isOwnPhoneCovered = isCovered
+                if let presentationData = self.presentationData {
+                    self.updatePresentationData(presentationData)
+                }
+            })
+        }
+    }
+    
+    deinit {
+        self.ownPhoneCoverDisposable?.dispose()
     }
     
     func updatePresentationData(_ presentationData: PresentationData) {
@@ -121,7 +141,11 @@ final class PrivacyIntroControllerNode: ViewControllerTracingNode {
         if self.animationNode.isHidden {
             self.iconNode.image = self.mode.icon(theme: presentationData.theme)
         }
-        self.titleNode.attributedText = NSAttributedString(string: self.mode.title(context: self.context, strings: presentationData.strings), font: titleFont, textColor: presentationData.theme.list.sectionHeaderTextColor, paragraphAlignment: .center)
+        var title = self.mode.title(context: self.context, strings: presentationData.strings)
+        if self.isOwnPhoneCovered {
+            title = coveredPhoneNumber(title)
+        }
+        self.titleNode.attributedText = NSAttributedString(string: title, font: titleFont, textColor: presentationData.theme.list.sectionHeaderTextColor, paragraphAlignment: .center)
         self.textNode.attributedText = NSAttributedString(string: self.mode.text(strings: presentationData.strings), font: textFont, textColor: presentationData.theme.list.freeTextColor, paragraphAlignment: .center)
         self.noticeNode.attributedText = NSAttributedString(string: self.mode.notice(strings: presentationData.strings), font: textFont, textColor: presentationData.theme.list.freeTextColor, paragraphAlignment: .center)
         self.buttonTextNode.attributedText = NSAttributedString(string: self.mode.buttonTitle(strings: presentationData.strings), font: buttonFont, textColor: presentationData.theme.list.itemAccentColor, paragraphAlignment: .center)
@@ -133,7 +157,7 @@ final class PrivacyIntroControllerNode: ViewControllerTracingNode {
         let titleRepeatsNavigationTitle = titleString == self.mode.controllerTitle(strings: presentationData.strings)
         self.titleNode.isAccessibilityElement = !titleRepeatsNavigationTitle
         self.titleNode.accessibilityElementsHidden = titleRepeatsNavigationTitle
-        self.titleNode.accessibilityLabel = titleString
+        self.titleNode.accessibilityLabel = self.isOwnPhoneCovered ? i18n("Ayu.HidePhoneRecording.Covered", presentationData.strings.baseLanguageCode) : titleString
         self.titleNode.accessibilityTraits = [.header]
         self.textNode.isAccessibilityElement = true
         self.textNode.accessibilityLabel = self.textNode.attributedText?.string

@@ -640,7 +640,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     isIncoming: item.message.effectivelyIncoming(item.context.account.peerId),
                     constrainedWidth: maxReactionsWidth,
                     centerAligned: false,
-                    colorType: item.presentationData.chatBubbleCorners.bubbleMode ? .freeform : .incoming
+                    colorType: item.presentationData.chatBubbleCorners.standsOnPlainPage ? .incoming : .freeform
                 ))
                 maxContentWidth = max(maxContentWidth, minWidth)
                 reactionButtonsFinalize = buttonsLayout

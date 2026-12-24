@@ -510,7 +510,7 @@ final class AyuGramBackgroundNotifier {
     }
 
     private static var usesBark: Bool {
-        if !UserDefaults.standard.bool(forKey: "ayuGram.pushRelay.disablePending"), let barkKey = UserDefaults.standard.string(forKey: "ayuGram.pushRelay.barkKey"), !barkKey.isEmpty {
+        if AyuGramServer.isEnabled, !UserDefaults.standard.bool(forKey: "ayuGram.pushRelay.disablePending"), let barkKey = UserDefaults.standard.string(forKey: "ayuGram.pushRelay.barkKey"), !barkKey.isEmpty {
             return true
         }
         return false

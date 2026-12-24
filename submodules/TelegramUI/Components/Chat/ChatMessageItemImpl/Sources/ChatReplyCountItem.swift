@@ -138,7 +138,7 @@ public class ChatReplyCountItemNode: ListViewItemNode {
                 text = item.presentationData.strings.Conversation_DiscussionStarted
             }
             
-            let isBubbleless = !item.presentationData.chatBubbleCorners.bubbleMode
+            let isBubbleless = item.presentationData.chatBubbleCorners.standsOnPlainPage
             let textColor = isBubbleless ? item.presentationData.theme.theme.list.itemPrimaryTextColor : serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
             
             let attributedString = NSAttributedString(string: text, font: Font.regular(13.0), textColor: textColor)

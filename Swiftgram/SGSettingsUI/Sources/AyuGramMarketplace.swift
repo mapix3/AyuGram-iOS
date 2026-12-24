@@ -212,7 +212,7 @@ private final class AyuGramMarketUploadDelegate: NSObject, URLSessionDataDelegat
 
 final class AyuGramMarketClient {
     static let shared = AyuGramMarketClient()
-    static let base = AyuGramSecurity.relayURL + "/market"
+    static let base = AyuGramServer.address + "/market"
     static let site = "https://marketplace.mapixdev.com"
 
     private let session: URLSession
@@ -225,7 +225,7 @@ final class AyuGramMarketClient {
     }
 
     private func request(_ path: String, method: String = "GET", accountId: Int64? = nil) -> URLRequest? {
-        guard let url = URL(string: AyuGramMarketClient.base + path) else {
+        guard AyuGramServer.isEnabled, let url = URL(string: AyuGramMarketClient.base + path) else {
             return nil
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30.0)
@@ -300,6 +300,10 @@ final class AyuGramMarketClient {
     }
 
     func download(_ plugin: AyuGramMarketPlugin, progress: ((CGFloat) -> Void)? = nil, completion: @escaping (URL?) -> Void) {
+        guard AyuGramServer.isEnabled else {
+            completion(nil)
+            return
+        }
         if let progress, let url = plugin.downloadURL {
             let ext = plugin.fileExt.isEmpty ? "js" : plugin.fileExt
             let expectedSha = plugin.sha256.lowercased()
@@ -373,7 +377,7 @@ final class AyuGramMarketClient {
         delegate.progress = progress
         delegate.completion = completion
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-        session.uploadTask(with: request, from: body).resume()
+        AyuGramServer.start(session.uploadTask(with: request, from: body))
     }
 }
 
@@ -458,6 +462,10 @@ private final class AyuGramMarketImages {
     func load(_ media: AyuGramMarketMedia, completion: @escaping (UIImage?) -> Void) {
         if let image = self.cache.object(forKey: media.url as NSURL) {
             completion(image)
+            return
+        }
+        guard AyuGramServer.isEnabled else {
+            completion(nil)
             return
         }
         self.lock.lock()
@@ -591,7 +599,7 @@ private final class AyuGramMarketZoomPage: UIScrollView, UIScrollViewDelegate {
         if media.isVideo {
             self.maximumZoomScale = 1.0
             let playerVC = AVPlayerViewController()
-            playerVC.player = AVPlayer(url: media.url)
+            playerVC.player = AyuGramServer.isEnabled ? AVPlayer(url: media.url) : nil
             host.addChild(playerVC)
             self.addSubview(playerVC.view)
             playerVC.view.frame = self.bounds
@@ -810,7 +818,7 @@ func ayuGramMarketScanText(_ scan: AyuGramMarketScan, locale: String) -> String 
 private func ayuMarketErrorText(_ status: Int, _ object: [String: Any], locale: String) -> String {
     let code = object["error"] as? String ?? ""
     if status == 0 {
-        return i18n("Ayu.Market.Error.Network", locale)
+        return i18n(AyuGramServer.isEnabled ? "Ayu.Market.Error.Network" : "Ayu.Server.Needed", locale)
     }
     let known = ["unverified", "media_required", "slug_taken", "version_not_newer", "rate_limited", "bad_plugin", "bad_plugin_id", "file_too_large", "media_too_large", "too_many_media", "bad_description", "bad_name", "author_blocked", "plugin_blocked", "too_many_plugins", "unsupported_media", "bad_media", "storage_full", "banned", "too_large"]
     if known.contains(code) {
@@ -2378,8 +2386,11 @@ private final class AyuGramMarketDetailController: ViewController, UIScrollViewD
             }
             ayuGramPresentPluginInstall(context: self.context, package: package, notice: plugin.scan.map { ayuGramMarketScanText($0, locale: self.locale) }, present: { [weak self] controller in
                 self?.present(controller, in: .window(.root))
-            }, completion: { [weak self] in
-                AyuGramMarketInstalls.record(pluginId: package.info.id, slug: plugin.slug)
+            }, completion: { [weak self] info in
+                guard let info else {
+                    return
+                }
+                AyuGramMarketInstalls.record(pluginId: info.id, slug: plugin.slug)
                 self?.apply()
             })
         })

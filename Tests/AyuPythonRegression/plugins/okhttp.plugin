@@ -1,0 +1,147 @@
+__id__ = "okhttp"
+__name__ = "OkHttp"
+from base_plugin import BasePlugin
+from android_utils import log
+from java import dynamic_proxy
+from java.util.concurrent import TimeUnit, CountDownLatch
+from java.io import BufferedReader, InputStreamReader, IOException
+from okhttp3 import OkHttpClient, Request, RequestBody, MediaType, MultipartBody, FormBody, Callback, HttpUrl, Interceptor, WebSocketListener, Credentials, CookieJar
+from okio import ByteString
+
+PORT = "@PORT@"
+BASE = "http://127.0.0.1:" + PORT
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class Add(dynamic_proxy(Interceptor)):
+    def intercept(self, chain):
+        return chain.proceed(chain.request().newBuilder().header("X-Added", "yes").build())
+
+
+class Back(dynamic_proxy(Callback)):
+    def __init__(self, latch):
+        super().__init__()
+        self.latch = latch
+        self.found = None
+
+    def onResponse(self, call, response):
+        self.found = response.body().string()
+        response.close()
+        self.latch.countDown()
+
+    def onFailure(self, call, error):
+        self.found = type(error).__name__ + str(isinstance(error, IOException))
+        self.latch.countDown()
+
+
+class Jar(dynamic_proxy(CookieJar)):
+    def __init__(self):
+        super().__init__()
+        self.kept = []
+
+    def loadForRequest(self, url):
+        return self.kept
+
+    def saveFromResponse(self, url, cookies):
+        self.kept = cookies
+
+
+class Listener(WebSocketListener):
+    def __init__(self, latch):
+        super().__init__()
+        self.latch = latch
+        self.events = []
+
+    def onOpen(self, socket, response):
+        super().onOpen(socket, response)
+        self.events.append("open " + str(response.code()))
+        socket.send("hi")
+        socket.send(ByteString.of(b"\x01\x02"))
+        socket.send("x" * 70000)
+
+    def onMessage(self, socket, value):
+        self.events.append(value if isinstance(value, str) and len(value) < 10 else len(value) if isinstance(value, str) else value.hex())
+        if len(self.events) == 4:
+            socket.close(1000, "bye")
+
+    def onClosed(self, socket, code, reason):
+        self.events.append("closed " + str(code) + " " + reason)
+        self.latch.countDown()
+
+    def onFailure(self, socket, error, response):
+        self.events.append("failed " + str(error))
+        self.latch.countDown()
+
+
+class Ok(BasePlugin):
+    def on_plugin_load(self):
+        import threading
+        threading.Thread(target=self.run).start()
+
+    def run(self):
+        for name in sorted(dir(self)):
+            if name.startswith("check_"):
+                try:
+                    getattr(self, name)()
+                except Exception:
+                    import traceback
+                    log("BAD " + name + " " + traceback.format_exc())
+        log("done")
+
+    client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).addInterceptor(Add()).build()
+
+    def check_get(self):
+        url = HttpUrl.parse(BASE + "/a b").newBuilder().addPathSegment("c/d").addQueryParameter("q", "\u043f \u0438").addQueryParameter("z", "1&2").build()
+        eq("url", url.toString(), BASE + "/a%20b/c%2Fd?q=%D0%BF%20%D0%B8&z=1%262")
+        response = self.client.newCall(Request.Builder().url(url).addHeader("Accept", "text/x").build()).execute()
+        body = response.body().string()
+        eq("get", [response.code(), response.isSuccessful(), response.header("X-Test"), response.body().contentType().toString()], [200, True, "1", "text/plain; charset=utf-8"])
+        eq("sent", body.split("\n")[0], "GET /a%20b/c%2Fd?q=%D0%BF%20%D0%B8&z=1%262")
+        eq("headers", ["x-added: yes" in body, "accept: text/x" in body, "user-agent: okhttp" in body], [True, True, True])
+
+    def check_post(self):
+        body = RequestBody.create(MediaType.parse("application/json; charset=utf-8"), '{"a": 1}')
+        text = self.client.newCall(Request.Builder().url(BASE + "/post").post(body).build()).execute().body().string()
+        eq("json", [text.split("\n")[0], "content-type: application/json; charset=utf-8" in text, text.endswith('{"a": 1}')], ["POST /post", True, True])
+        text = self.client.newCall(Request.Builder().url(BASE + "/form").post(FormBody.Builder().add("a b", "\u044f&").build()).build()).execute().body().string()
+        eq("form", text.split("\n")[-1], "a+b=%D1%8F%26")
+        body = MultipartBody.Builder("XX").setType(MultipartBody.FORM).addFormDataPart("n", "v").addFormDataPart("f", "a.txt", RequestBody.create("data", MediaType.parse("text/plain"))).build()
+        text = self.client.newCall(Request.Builder().url(BASE + "/multi").post(body).build()).execute().body().string()
+        eq("multipart", ['multipart/form-data; boundary=XX' in text, 'form-data; name="f"; filename="a.txt"' in text, text.rstrip().endswith("--XX--")], [True, True, True])
+
+    def check_async(self):
+        latch = CountDownLatch(1)
+        back = Back(latch)
+        self.client.newCall(Request.Builder().url(BASE + "/later").build()).enqueue(back)
+        latch.await_(5, TimeUnit.SECONDS)
+        eq("async", back.found.split("\n")[0], "GET /later")
+        latch = CountDownLatch(1)
+        back = Back(latch)
+        self.client.newCall(Request.Builder().url("http://127.0.0.1:1/").build()).enqueue(back)
+        latch.await_(5, TimeUnit.SECONDS)
+        eq("failure", back.found, "ConnectExceptionTrue")
+
+    def check_stream(self):
+        response = self.client.newCall(Request.Builder().url(BASE + "/lines").build()).execute()
+        reader = BufferedReader(InputStreamReader(response.body().byteStream()))
+        found = [reader.readLine() for _ in range(2)]
+        eq("stream", found[0], "GET /lines")
+        response.close()
+
+    def check_cookies(self):
+        jar = Jar()
+        client = self.client.newBuilder().cookieJar(jar).build()
+        client.newCall(Request.Builder().url(BASE + "/cookie").build()).execute().close()
+        eq("jar", [jar.kept[0].name(), jar.kept[0].value()], ["sid", "42"])
+        eq("jar sent", "cookie: sid=42" in client.newCall(Request.Builder().url(BASE + "/x").build()).execute().body().string(), True)
+        eq("basic", Credentials.basic("a", "b"), "Basic YTpi")
+
+    def check_socket(self):
+        latch = CountDownLatch(1)
+        listener = Listener(latch)
+        self.client.newWebSocket(Request.Builder().url("ws://127.0.0.1:@WS@/ws").build(), listener)
+        latch.await_(5, TimeUnit.SECONDS)
+        eq("socket", listener.events, ["open 101", "hi", "0102", 70000, "closed 1000 bye"])

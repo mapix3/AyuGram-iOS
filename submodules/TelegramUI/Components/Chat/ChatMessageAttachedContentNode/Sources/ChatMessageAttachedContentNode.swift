@@ -722,7 +722,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                 var dateReplies = 0
                 var starsCount: Int64?
                 var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: context.account.peerId, accountPeer: associatedData.accountPeer, message: message)
-                if message.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) || presentationData.isPreview {
+                if message.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) || presentationData.isPreview || bubbleStyle.isBubbleless {
                     dateReactionsAndPeers = ([], [])
                 }
                 for attribute in message.attributes {
@@ -768,7 +768,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                 var statusLayoutAndContinue: (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageDateAndStatusNode))?
                 if case .customChatContents = associatedData.subject {
                 } else if !presentationData.chatBubbleCorners.hasTails {
-                } else if bubbleStyle.hidesIncomingStatus {
+                } else if bubbleStyle.hidesIncomingStatus && message.ayuHistory?.deletedAt == nil {
                     // Without bubbles the time is in the author header.
                 } else if case let .messageOptions(_, _, info) = associatedData.subject, case let .link(link) = info, link.isCentered {
                 } else if case let .linear(_, bottom) = position {
@@ -1725,7 +1725,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                 var dateReplies = 0
                 var starsCount: Int64?
                 var dateReactionsAndPeers = mergedMessageReactionsAndPeers(accountPeerId: context.account.peerId, accountPeer: associatedData.accountPeer, message: message)
-                if message.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) || presentationData.isPreview {
+                if message.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) || presentationData.isPreview || bubbleStyle.isBubbleless {
                     dateReactionsAndPeers = ([], [])
                 }
                 for attribute in message.attributes {
@@ -1760,7 +1760,7 @@ public final class ChatMessageAttachedContentNode: ASDisplayNode {
                 var statusLayoutAndContinue: (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageDateAndStatusNode))?
                 if case .customChatContents = associatedData.subject {
                 } else if !presentationData.chatBubbleCorners.hasTails {
-                } else if bubbleStyle.hidesIncomingStatus {
+                } else if bubbleStyle.hidesIncomingStatus && message.ayuHistory?.deletedAt == nil {
                 } else if case let .messageOptions(_, _, info) = associatedData.subject, case let .link(link) = info, link.isCentered {
                 } else if case let .linear(_, bottom) = position {
                     switch bottom {
