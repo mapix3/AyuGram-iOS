@@ -13,6 +13,9 @@ export const SCENE_JS = `const makeScene = () => {
   const svh = () => { const e = document.getElementById("svh"); return e && e.offsetHeight || innerHeight; };
 
   const HILL = \`float hill(vec2 p){float s=p.x*p.x/1156.;return 6.5*s/(1.+.85*s)+sin(p.x*.09+p.y*.05)*1.1+sin(p.y*.037)*1.7+sin(p.x*.03-p.y*.021)*1.5;}\`;
+
+  const ASIDE = \`vec3 aside(vec3 p,vec2 v,float tall,float far){float most=tall+far,rise=min(max(v.y,0.)*.3,tall*.5),l=length(v)+1e-5;v*=pow(1.+pow(l/most,3.),-.3333);l=min(length(v)/max(tall*1.4,.05),.7);
+    return vec3(p.x+v.x,hill(vec2(p.x+v.x,T+p.z+v.y))+tall*sqrt(1.-l*l)+rise,p.z+v.y);}\`;
   const hill = (x, z) => { const s = x * x / 1156; return 6.5 * s / (1 + .85 * s) + Math.sin(x * .09 + z * .05) * 1.1 + Math.sin(z * .037) * 1.7 + Math.sin(x * .03 - z * .021) * 1.5; };
   const Z1 = f1((FAR + NEAR) / (FAR - NEAR)), Z2 = f1(2 * FAR * NEAR / (FAR - NEAR));
   const VIEW = \`uniform vec3 cam;uniform vec2 rot;uniform float asp;
@@ -85,7 +88,7 @@ export const SCENE_JS = `const makeScene = () => {
     \${soft ? \`uniform highp sampler2D sheet;
     vec3 bend(vec2 n){vec2 g=clamp(n*.5+.5,0.,1.)*vec2(\${sheet.w - 1}.,\${sheet.h - 1}.),i=floor(g),f=g-i,s=vec2(\${sheet.w}.,\${sheet.h}.);i+=.5;
       return mix(mix(texture2D(sheet,i/s).xyz,texture2D(sheet,(i+vec2(1.,0.))/s).xyz,f.x),mix(texture2D(sheet,(i+vec2(0.,1.))/s).xyz,texture2D(sheet,(i+vec2(1.,1.))/s).xyz,f.x),f.y);}\` : "vec3 bend(vec2 n){return vec3(0.);}"}
-    varying vec3 col;varying float kind,seed,fade,lit,soft,shut,dark;varying vec2 off;\${HILL}\${VIEW}
+    varying vec3 col;varying float kind,seed,fade,lit,soft,shut,dark;varying vec2 off;\${HILL}\${ASIDE}\${VIEW}
     float rnd(float k){return fract(sin(seed*127.1+k*7.31)*43758.5453);}
     void main(){
       col=c;off=vec2(0.);kind=a.w;seed=a.z;lit=0.;soft=0.;shut=0.;dark=part>1.5?1.:0.;
@@ -141,7 +144,9 @@ export const SCENE_JS = `const makeScene = () => {
       }
       if(kind>1.5){float awake=1.-wake;fade*=mix(step(rnd(3.7),.6),.15+.85*pow(.5+.5*sin(t*(.7+s)+seed*50.),3.),awake);col=mix(col,vec3(1.,.95,.82),awake*.8);}
       vec3 b=bend(n);
-      if(kind<1.5)n+=b.xy/vec2(asp,1.)*(1.+min(px/H*2.5,.6));
+      if(kind<1.5){vec2 o=b.xy*(1.+min(px/H*2.5,.6));float on=(1.-fly)*(1.-m)*(1.-k0);vec4 g=vec4(0.);
+        if(on>0.)g=see(aside(vec3(p.x,0.,d),o*w1/\${FOCAL}*vec2(1.,.7),max(p.y-hill(vec2(p.x,z)),.05),d*(kind<.5?.1:.03))-vec3(cam.xy,0.));
+        n+=o/vec2(asp,1.);if(on>0.){float w2=max(g.w,.5);n=mix(n,g.xy/w2,on);dep=mix(dep,clamp(g.z/w2,-1.,1.),on);}}
       shut*=1.-smoothstep(.03,.26,b.z);
       lit=b.z;
       vec2 v=(n-wave.xy)*vec2(asp,1.);float vl=length(v)+1e-4,ringw=exp(-pow((vl-wave.z*1.5)*7.,2.))*exp(-wave.z*1.7);
@@ -188,7 +193,7 @@ export const SCENE_JS = `const makeScene = () => {
     const sim = [top + \`layout(location=0) in vec4 a;layout(location=1) in vec4 w;layout(location=2) in vec2 e;
       layout(location=4) in vec4 i0;layout(location=5) in vec4 i1;layout(location=6) in vec4 i2;layout(location=7) in vec4 i3;layout(location=8) in vec4 i4;
       out vec4 o0,o1,o2,o3,o4,o5;
-      uniform float T,T0,t,dt,grow,up,orb,spin,share,wake,word,anew,gust,fresh,moved,fall;uniform vec3 wave,planet;uniform vec4 hand,was,seat;uniform vec2 reach;uniform mat3 pose;uniform sampler2D sheet;\${HILL}\${EYE}\${SPIN}
+      uniform float T,T0,t,dt,grow,up,orb,spin,share,wake,word,anew,gust,fresh,moved,fall;uniform vec3 wave,planet;uniform vec4 hand,was,seat;uniform vec2 reach;uniform mat3 pose;uniform sampler2D sheet;\${HILL}\${ASIDE}\${EYE}\${SPIN}
       float seed;
       float rnd(float k){return fract(sin(seed*127.1+k*7.31)*43758.5453);}
       vec3 bend(vec2 n){vec2 g=clamp(n*.5+.5,0.,1.)*vec2(\${sheet.w - 1}.,\${sheet.h - 1}.),i=floor(g),k=g-i,s=vec2(\${sheet.w}.,\${sheet.h}.);i+=.5;
@@ -251,7 +256,7 @@ export const SCENE_JS = `const makeScene = () => {
         k=mix(k,.45,smoothstep(.05,.75,lz));zeta=mix(zeta,max(zeta,.9),root*(1.-att)*(1.-smoothstep(0.,.5,lz)));
         vec3 push=vec3(b.xy*(1.+min(size*1.65/max(H.z,.5)*2.5,.6))*(1.-wd*.25)*H.z/\${F},0.);
         k=mix(k,max(k,9.),smoothstep(0.,.05,length(b.xy))*(1.-lz));
-        float lam=length(push);vec3 goal=H+push-sky*(tall-sqrt(max(tall*tall-lam*lam,.05*tall*tall)))*root,D=goal-P;D/=1.+length(D)/mix(60.,9.,fly*(1.-m)*(1.-wd));
+        vec3 goal=H+push,D;if(root>0.)goal=mix(goal,eye(aside(vec3(a.x,0.,d),push.xy*vec2(1.,.7),tall,d*(flower?.1:.03))-vec3(cam.xy,0.)),root);D=goal-P;D/=1.+length(D)/mix(60.,9.,fly*(1.-m)*(1.-wd));
         vec3 A=k*k*D;
         float gust1=.25+.75*smoothstep(-.3,1.,sin(a.x*.1+z*.17-t*1.25+2.*sin(z*.045+t*.21)));
         A+=k*k*root*(1.-lz)*tall*vec3(gust1*.3+.1*sin(t*(2.1+seed)+seed*30.),0.,.12*sin(t*1.7+seed*17.));
@@ -270,14 +275,14 @@ export const SCENE_JS = `const makeScene = () => {
         vec3 u=V-air;float un=dot(u,n);V=mix(V,air+n*un*exp(-dt*3.4)+(u-n*un)*exp(-dt*.75),free);
         float most=6.+P.z*4.5,quick=length(V);if(quick>most&&root<.9)V*=mix(1.,most/quick,1.-exp(-dt*16.));
         P+=V*dt;
-        if(free>.01&&(wd<.5||lz>.1)&&P.z>.3&&P.z<80.){
-          vec3 g=land(P);float low=hill(vec2(g.x+cam.x,T+g.z))-cam.y+.1-g.y;
+        if((free>.01&&(wd<.5||lz>.1)&&P.z<80.||root>.5)&&P.z>.3){
+          vec3 g=land(P);float low=hill(vec2(g.x+cam.x,T+g.z))-cam.y+mix(.1,min(.1,tall*.4),step(.5,root)*(1.-smoothstep(0.,.5,lz)))-g.y;
           if(low>0.){P+=sky*min(low,dt*22.)*(1.-smoothstep(0.,.35,m));float vn=dot(V,sky);if(vn<0.)V-=sky*vn*1.35;V*=1.-min(1.,dt*7.);O*=1.-min(1.,dt*6.);}}
         if(ring*m>0.&&P.z>1.){
           vec2 c0=planet.xy*vec2(asp,1.);vec3 g=vec3(P.xy*\${F}/P.z-c0,(P.z/46.-1.)*5.)/planet.z;float l0=length(g),r1=1.03*smoothstep(0.,.7,m*ring);
           if(l0<r1){g*=mix(l0,r1,1.-exp(-dt*22.))/max(l0,.02);vec3 P0=P;P.z=46.*(1.+g.z*planet.z*.2);P.xy=(g.xy*planet.z+c0)*P.z/\${F};vec3 o=P-P0;float l=length(o);if(l>1e-5){o/=l;V-=o*min(0.,dot(V,o));}}}
         loose=max(0.,loose-dt/3.4);
-        vec3 want=wd>.5?normalize(face+rr*.5):normalize(rest+clamp((P-H)/max(tall,.3),-1.6,1.6)*.6*root);
+        vec3 want=wd>.5?normalize(face+rr*.5):normalize(rest+clamp((P-H)*vec3(1.,1.,.35)/max(tall,.3),-1.6,1.6)*.6*root);
         float ka=mix(root*52.,64.,wd)*(1.-smoothstep(0.,.4,lz));
         O+=cross(n,normalize(view+rr*1.7))*(1.-root)*(1.-wd)*mix(.5,1.5,m)*dt;
         O+=(ka*cross(n,want)+free*(vec3(sin(t*1.1+seed*70.),cos(t*.9+seed*31.),sin(t*.8+seed*83.))*1.7+cross(n,-u)*.35/deep+n*un*.5/deep))*dt;
