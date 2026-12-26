@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 PLUGIN_TESTS = 'Tests/AyuPythonRegression'
 HOST_SOURCES = ['AyuGramPluginReply.swift', 'AyuGramPythonLibrary.swift', 'AyuGramPythonSandbox.swift', 'AyuGramPythonHost.swift']
@@ -31,17 +32,17 @@ def check_archives(root, temp, compiler):
     settings = root / 'Swiftgram/SGSettingsUI/Sources'
     binary = folder / 'AyuGramPluginArchive'
     sources = [settings / 'AyuGramPluginArchive.swift', settings / 'AyuGramPluginStorage.swift', root / PLUGIN_TESTS / 'Archive.swift']
-    subprocess.run(compiler + ['-swift-version', '5', '-I', modules, *sources, *objects, '-lz', '-framework', 'Security', '-framework', 'CoreFoundation', '-o', binary], cwd=root, check=True, timeout=300)
+    subprocess.run(compiler + ['-swift-version', '5', '-I', modules, *sources, *objects, '-lz', '-liconv', '-framework', 'Security', '-framework', 'CoreFoundation', '-o', binary], cwd=root, check=True, timeout=300)
     subprocess.run([binary], cwd=root, check=True, timeout=90)
 
 
-def check_plugins(root, temp, compiler, environment):
+def check_plugins(root, temp, compiler, environment, attempt):
     from ayugram_python import MODULES, SCHEMA, prepare
     python = environment.get('AYUGRAM_PYTHON311') or 'python3.11'
     stage = prepare(root, Path(temp) / 'payload', python)
     packages = stage / 'AyuPython/packages.zip'
     values = dict(environment, PYTHONDONTWRITEBYTECODE='1', AYU_PYTHON_WHEELS=str(packages))
-    subprocess.run([python, root / PLUGIN_TESTS / 'runtime.py'], cwd=root, check=True, timeout=600, env=values)
+    attempt('Plugin tests', lambda: subprocess.run([python, root / PLUGIN_TESTS / 'runtime.py'], cwd=root, check=True, timeout=600, env=values))
     details = json.loads(subprocess.run([python, '-I', '-c', DESCRIBE_PYTHON], check=True, stdout=subprocess.PIPE, text=True).stdout)
     if details['library'] is None:
         print('warning: this Python has no shared library, the host test is skipped', flush=True)
@@ -86,27 +87,49 @@ def check(root):
     if sys.platform == 'darwin':
         suites.append((root / 'Swiftgram/SGSimpleSettings/Sources/AyuGramHiddenChats.swift', 'Tests/AyuPrivacyRegression/HiddenChats.swift'))
     compiler = ['xcrun', 'swiftc'] if sys.platform == 'darwin' else ['swiftc']
+    failed = []
+
+    def attempt(name, action, *arguments):
+        try:
+            action(*arguments)
+        except Exception:
+            traceback.print_exc()
+            sys.stderr.flush()
+            print('::error::' + name + ' failed', flush=True)
+            failed.append(name)
+
+    def run_suite(sources, test, temp):
+        sources = sources if isinstance(sources, list) else [sources]
+        if sys.platform == 'linux' and not shutil.which('clang'):
+            subprocess.run(['swift', '-frontend', '-interpret', '-parse-as-library', '-swift-version', '5',
+                            *sources, root / test], cwd=root, check=True, timeout=180)
+            return
+        binary = Path(temp) / sources[-1].stem
+        subprocess.run(compiler + ['-swift-version', '5', *sources, root / test, '-o', binary],
+                       cwd=root, check=True, timeout=180)
+        subprocess.run([binary], cwd=root, check=True, timeout=90)
+
+    def run_script(script, timeout):
+        subprocess.run([sys.executable, script], cwd=root, check=True, timeout=timeout)
+
     with tempfile.TemporaryDirectory() as temp:
         for sources, test in suites:
-            sources = sources if isinstance(sources, list) else [sources]
-            if sys.platform == 'linux' and not shutil.which('clang'):
-                subprocess.run(['swift', '-frontend', '-interpret', '-parse-as-library', '-swift-version', '5',
-                                *sources, root / test], cwd=root, check=True, timeout=180)
-                continue
-            binary = Path(temp) / sources[-1].stem
-            subprocess.run(compiler + ['-swift-version', '5', *sources, root / test, '-o', binary],
-                           cwd=root, check=True, timeout=180)
-            subprocess.run([binary], cwd=root, check=True, timeout=90)
+            attempt(test, run_suite, sources, test, temp)
         if sys.platform == 'darwin':
-            check_archives(root, temp, compiler)
-        check_plugins(root, temp, compiler, dict(os.environ))
-    subprocess.run([sys.executable, 'Tests/AyuProfileRegression/run.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuProfileRegression/run_header.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuLinkConsentRegression/run.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuSettingsBackupRegression/run.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuPerformanceRegression/run.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuParticleDialRegression/run.py'], cwd=root, check=True, timeout=180)
-    subprocess.run([sys.executable, 'Tests/AyuSettingsSearchRegression/run.py'], cwd=root, check=True, timeout=300)
+            attempt('Plugin archives', check_archives, root, temp, compiler)
+        attempt('Plugin runtime', check_plugins, root, temp, compiler, dict(os.environ), attempt)
+    for script, timeout in (
+        ('Tests/AyuProfileRegression/run.py', 180),
+        ('Tests/AyuProfileRegression/run_header.py', 180),
+        ('Tests/AyuLinkConsentRegression/run.py', 180),
+        ('Tests/AyuSettingsBackupRegression/run.py', 180),
+        ('Tests/AyuPerformanceRegression/run.py', 180),
+        ('Tests/AyuParticleDialRegression/run.py', 180),
+        ('Tests/AyuSettingsSearchRegression/run.py', 300),
+    ):
+        attempt(script, run_script, script, timeout)
+    if failed:
+        raise SystemExit('Failed checks: ' + ', '.join(failed))
 
 
 if __name__ == '__main__':
