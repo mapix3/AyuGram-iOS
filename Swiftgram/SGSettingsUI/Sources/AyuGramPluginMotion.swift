@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 struct AyuGramPluginTrack {
     static let names = ["alpha", "scaleX", "scaleY", "rotation", "rotationX", "rotationY", "translationX", "translationY"]
