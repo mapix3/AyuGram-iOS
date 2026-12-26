@@ -84,6 +84,12 @@ struct CompatibilityValue { func with<T>(_ f: (CompatibilityPresentationData) ->
 struct CompatibilitySharedContext { var currentPresentationData = CompatibilityValue() }
 final class AccountContext { var sharedContext = CompatibilitySharedContext() }
 func i18n(_ key: String, _ language: String) -> String { key }
+enum CompatibilityPresentationContext { case root }
+enum CompatibilityPresentationTarget { case window(CompatibilityPresentationContext) }
+class ViewController: UIViewController {
+    func present(_ controller: ViewController, in target: CompatibilityPresentationTarget) {}
+}
+func confirmPlainChatWallpaper(context: AccountContext, peerId: Int64?, present: (ViewController) -> Void, cancelled: (() -> Void)? = nil, proceed: @escaping () -> Void) {}
 func ayuUIFont(_ size: CGFloat, _ weight: UIFont.Weight = .regular) -> UIFont { UIFont.systemFont(ofSize: size, weight: weight) }
 func ayuStyleSegmented(_ control: UISegmentedControl, size: CGFloat = 13.0) {}
 '''
