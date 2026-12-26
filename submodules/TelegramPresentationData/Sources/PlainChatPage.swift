@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import Display
-import Postbox
 import TelegramCore
 import TelegramUIPreferences
 
@@ -99,17 +98,6 @@ public func userChatWallpaper(themeSettings: PresentationThemeSettings, autoNigh
         return nil
     }
     return result
-}
-
-func plainChatPage(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool, wallpaper: TelegramWallpaper?) -> PlainChatPage {
-    let theme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
-    guard let wallpaper else {
-        return PlainChatPage(theme: ayuOLEDAdjustedTheme(theme), wallpaper: bubblelessChatWallpaper(theme: theme), onWallpaper: false)
-    }
-    guard plainWallpaperNeedsShade(wallpaper, dark: theme.overallDarkAppearance) else {
-        return PlainChatPage(theme: ayuOLEDAdjustedTheme(theme), wallpaper: wallpaper, onWallpaper: false)
-    }
-    return PlainChatPage(theme: ayuOLEDAdjustedTheme(bubblelessThemeOnWallpaper(theme)), wallpaper: wallpaper, onWallpaper: true)
 }
 
 public func plainPreviewPresentationData(_ presentationData: PresentationData, wallpaper: TelegramWallpaper, shade: Int32) -> PresentationData {

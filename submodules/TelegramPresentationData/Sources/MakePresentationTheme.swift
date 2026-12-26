@@ -228,3 +228,14 @@ public func makeBubblelessPresentationTheme(mediaBox: MediaBox, themeSettings: P
     let theme = makePresentationTheme(mediaBox: mediaBox, themeReference: reference, baseTheme: preferredBaseTheme, accentColor: colors?.colorFor(baseTheme: preferredBaseTheme ?? .day), bubbleColors: bubbleColors, wallpaper: wallpaper, baseColor: colors?.baseColor, serviceBackgroundColor: nil) ?? defaultPresentationTheme
     return bubblelessPresentationTheme(theme)
 }
+
+func plainChatPage(mediaBox: MediaBox, themeSettings: PresentationThemeSettings, autoNightModeTriggered: Bool, wallpaper: TelegramWallpaper?) -> PlainChatPage {
+    let theme = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
+    guard let wallpaper else {
+        return PlainChatPage(theme: ayuOLEDAdjustedTheme(theme), wallpaper: bubblelessChatWallpaper(theme: theme), onWallpaper: false)
+    }
+    guard plainWallpaperNeedsShade(wallpaper, dark: theme.overallDarkAppearance) else {
+        return PlainChatPage(theme: ayuOLEDAdjustedTheme(theme), wallpaper: wallpaper, onWallpaper: false)
+    }
+    return PlainChatPage(theme: ayuOLEDAdjustedTheme(bubblelessThemeOnWallpaper(theme)), wallpaper: wallpaper, onWallpaper: true)
+}

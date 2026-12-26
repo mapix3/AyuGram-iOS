@@ -3,7 +3,6 @@ import UIKit
 import SwiftSignalKit
 
 import Display
-import Postbox
 import TelegramCore
 import TelegramUIPreferences
 import Emoji
@@ -89,7 +88,7 @@ public final class ChatLookCache {
     public init() {
     }
 
-    fileprivate func plainTheme(mediaBox: MediaBox, settings: PresentationThemeSettings, night: Bool, onWallpaper: Bool) -> PresentationTheme {
+    fileprivate func plainTheme(resources: ChatLookThemeResources, settings: PresentationThemeSettings, night: Bool, onWallpaper: Bool) -> PresentationTheme {
         let isOLED = AyuGramOLEDMode.isEnabled
         let known = self.entries.with { entries in
             return entries.first(where: { $0.night == night && $0.onWallpaper == onWallpaper && $0.isOLED == isOLED && $0.settings == settings })
@@ -97,7 +96,7 @@ public final class ChatLookCache {
         if let known {
             return known.theme
         }
-        let base = makeBubblelessPresentationTheme(mediaBox: mediaBox, themeSettings: settings, autoNightModeTriggered: night)
+        let base = makeBubblelessPresentationTheme(mediaBox: resources.mediaBox, themeSettings: settings, autoNightModeTriggered: night)
         let theme = ayuOLEDAdjustedTheme(onWallpaper ? bubblelessThemeOnWallpaper(base) : base)
         let entry = Entry(settings: settings, night: night, onWallpaper: onWallpaper, isOLED: isOLED, theme: theme)
         let _ = self.entries.modify { entries in
@@ -151,7 +150,7 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
     var themeSettings = inputs.themeSettings
     if inputs.forcesBubbleFreeMode && look.bubbleCorners.bubbleMode && !themeSettings.chatBubbleSettings.agentChatsKeepBubbles {
         themeSettings.chatBubbleSettings.bubbleMode = false
-        let theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: inputs.autoNightModeTriggered, onWallpaper: false)
+        let theme = cache.plainTheme(resources: resources, settings: themeSettings, night: inputs.autoNightModeTriggered, onWallpaper: false)
         look = ChatLook(theme: theme, wallpaper: bubblelessChatWallpaper(theme: theme), bubbleCorners: look.bubbleCorners.withPlainPage(onWallpaper: false, settings: themeSettings.chatBubbleSettings))
     }
     let modeTheme = look.theme
@@ -204,7 +203,7 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
             }
         } else if let darkAppearancePreview = darkAppearancePreview, !look.bubbleCorners.bubbleMode {
             useDarkAppearance = darkAppearancePreview
-            look.theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: darkAppearancePreview, onWallpaper: false)
+            look.theme = cache.plainTheme(resources: resources, settings: themeSettings, night: darkAppearancePreview, onWallpaper: false)
             look.bubbleCorners = look.bubbleCorners.withPlainPage(onWallpaper: false, settings: themeSettings.chatBubbleSettings)
         } else if let darkAppearancePreview = darkAppearancePreview {
             useDarkAppearance = darkAppearancePreview
@@ -318,7 +317,7 @@ public func resolveChatLook(_ inputs: ChatLookInputs, resources: ChatLookThemeRe
             let theme = bubblelessPresentationTheme(look.theme)
             look.theme = ayuOLEDAdjustedTheme(onWallpaper ? bubblelessThemeOnWallpaper(theme) : theme)
         } else if inputs.forcedTheme == nil && look.bubbleCorners.plainOnWallpaper != onWallpaper {
-            look.theme = cache.plainTheme(mediaBox: mediaBox, settings: themeSettings, night: night, onWallpaper: onWallpaper)
+            look.theme = cache.plainTheme(resources: resources, settings: themeSettings, night: night, onWallpaper: onWallpaper)
         }
         look.wallpaper = ownWallpaper ?? bubblelessChatWallpaper(theme: look.theme)
         look.bubbleCorners = look.bubbleCorners.withPlainPage(onWallpaper: onWallpaper, settings: themeSettings.chatBubbleSettings)
