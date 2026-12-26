@@ -137,7 +137,7 @@ class Plugin(BasePlugin):
 
     def values(self):
         value = ValueAnimator.ofInt(0, 100)
-        value.setDuration(500)
+        value.setDuration(1200)
         value.setInterpolator(LinearInterpolator())
         value.setRepeatCount(1)
         value.setRepeatMode(ValueAnimator.REVERSE)

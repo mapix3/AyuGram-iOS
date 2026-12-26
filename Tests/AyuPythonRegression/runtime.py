@@ -437,7 +437,7 @@ def test_motion():
     step("springs", "spring over False 90.0", "held over", "frames done")
     spring = tracks(2)[-1]["translationY"]["v"]
     assert max(spring) > 32 and spring[-1] == 30.0 and views[2].getTranslationY() == 90.0, spring
-    assert plug.seen[-1] == 1.0 and len(plug.seen) > 4, plug.seen
+    assert plug.seen[-1] == 1.0 and plug.seen == sorted(plug.seen), plug.seen
     step("layouts")
     bench.wait(lambda: any(change["id"] == root["id"] and change.get("full") and change["props"].get("glide") == 300 for args in bench.seen("ui.update") for change in args[0]["changes"]))
     step("transition")
@@ -446,7 +446,7 @@ def test_motion():
     assert step("curves") == [1.128, 0.828, 0.876, 1.097], step("curves")
     level = step("smooth")
     assert level.set(0.0) == 0.0 and level.set(1.0) < 0.2
-    time.sleep(0.15)
+    time.sleep(0.1)
     assert 0.3 < level.set(1.0) < 1.0
     time.sleep(0.7)
     assert level.set(1.0) == 1.0 and not level.isInProgress()
