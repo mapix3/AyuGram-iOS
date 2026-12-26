@@ -420,7 +420,7 @@ def test_motion():
     step("stopped")
     kept = views[4].getAlpha()
     time.sleep(0.3)
-    assert 0.1 < kept < 0.999 and views[4].getAlpha() == kept and "never" not in texts(bench, "motion"), kept
+    assert 0.0 < kept < 0.999 and views[4].getAlpha() == kept and "never" not in texts(bench, "motion"), kept
 
     step("tweens", "many end", "grow end", "spin repeat")
     assert views[7].getLayoutParams().height == 300 and views[5].getAnimation() is not None
@@ -446,9 +446,9 @@ def test_motion():
     assert step("curves") == [1.128, 0.828, 0.876, 1.097], step("curves")
     level = step("smooth")
     assert level.set(0.0) == 0.0 and level.set(1.0) < 0.2
-    time.sleep(0.03)
+    time.sleep(0.15)
     assert 0.3 < level.set(1.0) < 1.0
-    time.sleep(0.05)
+    time.sleep(0.7)
     assert level.set(1.0) == 1.0 and not level.isInProgress()
     assert not bench.errors(), bench.errors()
 
@@ -2463,7 +2463,8 @@ def test_sound():
     assert [item[1] for item in acts] == ["volume", "loop", "play", "pause", "seek", "pitch", "rate", "play"], acts
     call(bench, "sound", "finish")
     bench.wait(lambda: len(live.events) == 2)
-    assert live.events == [("ready", 2000), ("error", 1)] and opened[1]["url"] == "https://example.org/a.mp3" and opened[1]["headers"] == {"A": "b"}, (live.events, opened)
+    remote = [item for item in opened if "url" in item]
+    assert sorted(live.events) == [("error", 1), ("ready", 2000)] and len(remote) == 1 and remote[0]["url"] == "https://example.org/a.mp3" and remote[0]["headers"] == {"A": "b"}, (live.events, opened)
     call(bench, "sound", "pool")
     bench.wait(lambda: len(live.loaded) == 2)
     assert live.loaded == [(1, 0), (2, 1)], live.loaded

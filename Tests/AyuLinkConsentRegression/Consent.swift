@@ -96,7 +96,8 @@ let session = URLSession(configuration: silence)
 func request(_ address: String) -> (task: URLSessionTask, finished: DispatchSemaphore) {
     let finished = DispatchSemaphore(value: 0)
     let task = session.dataTask(with: URL(string: address)!, completionHandler: { _, _, error in
-        precondition((error as? URLError)?.code == .cancelled)
+        let code = (error as NSError?)?.code
+        precondition(code == NSURLErrorCancelled, "unexpected answer: \(String(describing: error))")
         finished.signal()
     })
     AyuGramServer.start(task)

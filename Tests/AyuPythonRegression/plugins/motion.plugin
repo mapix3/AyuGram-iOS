@@ -137,7 +137,7 @@ class Plugin(BasePlugin):
 
     def values(self):
         value = ValueAnimator.ofInt(0, 100)
-        value.setDuration(100)
+        value.setDuration(500)
         value.setInterpolator(LinearInterpolator())
         value.setRepeatCount(1)
         value.setRepeatMode(ValueAnimator.REVERSE)
@@ -156,7 +156,7 @@ class Plugin(BasePlugin):
         self.screen.views[3].animate().alpha(0.0).translationY(60.0).setDuration(100).withStartAction(Task("shown begins")).withEndAction(Task("shown ends")).setListener(Ends("shown")).start()
 
     def replaced(self):
-        self.screen.views[4].animate().alpha(0.0).setDuration(300).withEndAction(Task("never"))
+        self.screen.views[4].animate().alpha(0.0).setDuration(2000).withEndAction(Task("never"))
 
     def stopped(self):
         self.screen.views[4].animate().cancel()
@@ -212,5 +212,5 @@ class Plugin(BasePlugin):
         return [round(kind.getInterpolation(0.6), 3) for kind in kinds]
 
     def smooth(self):
-        self.level = getattr(self, "level", None) or AnimatedFloat(self.screen.views[0], 60, CubicBezierInterpolator.EASE_OUT_QUINT)
+        self.level = getattr(self, "level", None) or AnimatedFloat(self.screen.views[0], 600, CubicBezierInterpolator.EASE_OUT_QUINT)
         return self.level
