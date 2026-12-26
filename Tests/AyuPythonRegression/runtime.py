@@ -2326,7 +2326,7 @@ def test_screens_app():
         return ["555", "556"] if options.get("multiple") else ["555"]
     bench = Bench(peers={555: user(555, first_name="Ann"), 556: user(556, first_name="Bob")}, actions={"chat.pickPeer": pick})
     assert bench.load(plugin("screens"), "screens", "Screens")["ok"], bench.errors()
-    bench.wait(lambda: any(text.startswith("users ") for text in texts(bench)) and any(text.startswith("ids ") for text in texts(bench)), 10)
+    bench.wait(lambda: all(any(text.startswith(start) for text in texts(bench)) for start in ("users ", "ids ", "contact ")), 10)
     pages = "appearance/night-mode appearance privacy/bio privacy/active-websites devices notifications/private-chats language devices/link-desktop calls/all appearance/stickers-and-emoji/emoji appearance/stickers-and-emoji privacy/passcode premium folders stars"
     links = ["tg://settings/" + item for item in pages.split()] + ["tg://contacts", "tg://new/group", "ayugram://settings", "ayugram://ghost", "https://youtu.be/dQw4w9WgXcQ", "tg://post/photo", "tg://settings/qr-code/scan"]
     assert [args[0] for args in bench.seen("chat.openURL")] == links, bench.seen("chat.openURL")
@@ -2390,8 +2390,9 @@ def test_classes_app():
     bench.tell("classes_app", "event", {"name": "app.background"})
     bench.tell("classes_app", "event", {"name": "app.foreground"})
     bench.wait(lambda: "resumed LaunchActivity" in texts(bench))
+    assert "paused" in texts(bench), texts(bench)
     import _ayu
-    assert "paused" in texts(bench) and list(_ayu.spaces["classes_app"].state["plugin"].adapter._values) == ["apple", "avocado"]
+    bench.wait(lambda: list(_ayu.spaces["classes_app"].state["plugin"].adapter._values) == ["apple", "avocado"], what="the filtered adapter")
     assert not bench.errors(), bench.errors()
     verdict(bench, "classes_app", 40)
 
