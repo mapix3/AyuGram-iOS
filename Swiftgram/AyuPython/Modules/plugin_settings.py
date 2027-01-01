@@ -5,6 +5,9 @@ def _space(plugin_id):
     mine = _ayu.current()
     if not plugin_id or str(plugin_id) == mine.id:
         return mine
+    if mine.id:
+        _ayu.log("warn", "Settings of " + str(plugin_id) + " belong to another plugin")
+        return None
     found = _ayu.spaces.get(str(plugin_id))
     if found is None:
         _ayu.log("warn", "Settings of " + str(plugin_id) + " are not available while it is off")

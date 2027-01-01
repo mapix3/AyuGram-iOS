@@ -329,7 +329,7 @@ final class AyuGramMarketClient {
                 return
             }
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            guard plugin.sha256.isEmpty || digest == plugin.sha256.lowercased() else {
+            guard !plugin.sha256.isEmpty, digest == plugin.sha256.lowercased() else {
                 DispatchQueue.main.async {
                     completion(nil)
                 }
@@ -410,7 +410,7 @@ private final class AyuGramMarketDownloadDelegate: NSObject, URLSessionDownloadD
         var result: URL?
         if let data = try? Data(contentsOf: location), !data.isEmpty {
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            if self.expectedSha.isEmpty || digest == self.expectedSha {
+            if !self.expectedSha.isEmpty && digest == self.expectedSha {
                 let target = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + self.ext)
                 try? FileManager.default.removeItem(at: target)
                 if (try? data.write(to: target, options: .atomic)) != nil {

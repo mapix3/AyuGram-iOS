@@ -144,6 +144,29 @@ class _Mapped:
         return repr(self._function)
 
 
+def _attach(action, first, second, base, source):
+    if action != 24 or first in ("", ":memory:"):
+        return 0
+    if not isinstance(first, str):
+        return 1
+    try:
+        sys.audit("sqlite3.connect", first)
+    except BaseException:
+        return 1
+    return 0
+
+
+def _guarded(function):
+    def connect(*args, **kwargs):
+        found = function(*args, **kwargs)
+        found.set_authorizer(_attach)
+        return found
+
+    connect.__name__ = getattr(function, "__name__", "connect")
+    connect.__doc__ = getattr(function, "__doc__", None)
+    return connect
+
+
 def install():
     shutil._use_fd_functions = False
     for names, count in ((_SINGLE, 1), (_DOUBLE, 2)):
@@ -161,6 +184,6 @@ def install():
     builtins.open = opener
     try:
         import sqlite3
-        sqlite3.connect = sqlite3.dbapi2.connect = _Mapped(sqlite3.connect, 1)
+        sqlite3.connect = sqlite3.dbapi2.connect = _Mapped(_guarded(sqlite3.connect), 1)
     except ImportError:
         pass
