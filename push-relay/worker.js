@@ -31,6 +31,8 @@ const encoder = new TextEncoder();
 
 const NOTIFY_DELAY_MS = 0;
 const SEEN_TTL = 120;
+const PUSH_MAX_BODY = 16384;
+const PUSH_MAX_DELETED = 200;
 const ACTIVE_MAX_SECONDS = 300;
 const SENT_TTL_MS = 10 * 60 * 1000;
 const SHOWN_TTL_MS = ARCHIVE_TTL * 1000;
@@ -1460,8 +1462,14 @@ export default {
     } catch {
       return new Response('bad subscription\n', { status: 400 });
     }
+    if (Number(request.headers.get('content-length') || 0) > PUSH_MAX_BODY) {
+      return new Response('too large\n', { status: 413 });
+    }
     try {
       const body = new Uint8Array(await request.arrayBuffer());
+      if (body.length > PUSH_MAX_BODY) {
+        return new Response('too large\n', { status: 413 });
+      }
       const encoding = (request.headers.get('content-encoding') || 'aes128gcm').toLowerCase();
       const plain = encoding === 'aesgcm'
         ? await decryptAesgcm(body, request.headers, route)
@@ -1642,7 +1650,7 @@ export function seenUpdate(data) {
     return { chat, maxId: Number(data.custom.max_id) };
   }
   if (key.startsWith('MESSAGE_DELETED') && data.custom.messages !== undefined) {
-    const deleted = String(data.custom.messages).split(',').map((value) => value.trim()).filter((value) => /^\d+$/.test(value));
+    const deleted = String(data.custom.messages).split(',').map((value) => value.trim()).filter((value) => /^\d+$/.test(value)).slice(0, PUSH_MAX_DELETED);
     return deleted.length ? { chat, deleted } : null;
   }
   return null;
@@ -1736,6 +1744,9 @@ export function describe(data) {
 async function decryptAes128gcm(body, route) {
   const salt = body.slice(0, 16);
   const recordSize = new DataView(body.buffer, body.byteOffset + 16, 4).getUint32(0);
+  if (body.length < 21 || recordSize < 18) {
+    throw new Error('bad record size');
+  }
   const idLength = body[20];
   const senderKey = body.slice(21, 21 + idLength);
   const ciphertext = body.slice(21 + idLength);

@@ -62,6 +62,10 @@ ExecStart=/usr/local/bin/workerd serve $APP/config.capnp
 Restart=always
 RestartSec=2
 MemoryMax=700M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
 [Install]
 WantedBy=multi-user.target
 EOF
@@ -87,20 +91,40 @@ if [ ! -f "$CERT/cert.pem" ]; then
   install -d -m 700 "$CERT"
   openssl req -x509 -nodes -newkey rsa:2048 -days 3650 -subj "/CN=relay.mapixdev.com" -keyout "$CERT/key.pem" -out "$CERT/cert.pem" 2>/dev/null
 fi
+EDGE4="$(curl -fsS -m 30 https://www.cloudflare.com/ips-v4)"
+EDGE6="$(curl -fsS -m 30 https://www.cloudflare.com/ips-v6)"
+EDGE="$(printf '%s\n%s\n' "$EDGE4" "$EDGE6" | grep -E '^[0-9a-fA-F:.]+/[0-9]+$' || true)"
+[ "$(printf '%s\n' "$EDGE" | grep -c .)" -ge 10 ] || { echo "Cloudflare address list is incomplete, nginx is left as it was"; exit 1; }
 {
   echo 'real_ip_header CF-Connecting-IP;'
-  for r in $(curl -fsS https://www.cloudflare.com/ips-v4) $(curl -fsS https://www.cloudflare.com/ips-v6); do echo "set_real_ip_from $r;"; done
+  for r in $EDGE; do echo "set_real_ip_from $r;"; done
+  echo 'geo $realip_remote_addr $ayu_edge {'
+  echo '  default 0;'
+  for r in $EDGE; do echo "  $r 1;"; done
+  echo '}'
+  echo 'log_format ayu_push '"'"'$remote_addr - - [$time_local] "$request_method /p/X $server_protocol" $status $body_bytes_sent "-" "$http_user_agent"'"'"';'
   echo 'server {'
   echo '  listen 443 ssl default_server;'
   echo '  listen [::]:443 ssl default_server;'
   echo "  ssl_certificate $CERT/cert.pem;"
   echo "  ssl_certificate_key $CERT/key.pem;"
   echo '  client_max_body_size 28m;'
+  echo '  if ($ayu_edge = 0) { return 444; }'
   echo '  location = /__cron { return 404; }'
+  echo '  location ^~ /p/ {'
+  echo '    client_max_body_size 16k;'
+  echo '    access_log /var/log/nginx/access.log ayu_push;'
+  echo '    proxy_pass http://127.0.0.1:8787;'
+  echo '    proxy_http_version 1.1;'
+  echo '    proxy_set_header Host $host;'
+  echo '    proxy_set_header CF-Connecting-IP $remote_addr;'
+  echo '    proxy_read_timeout 30s;'
+  echo '  }'
   echo '  location / {'
   echo '    proxy_pass http://127.0.0.1:8787;'
   echo '    proxy_http_version 1.1;'
   echo '    proxy_set_header Host $host;'
+  echo '    proxy_set_header CF-Connecting-IP $remote_addr;'
   echo '    proxy_read_timeout 120s;'
   echo '    proxy_request_buffering off;'
   echo '  }'
