@@ -972,8 +972,8 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
         remoteRate = state.remoteRate == 0 ? 48000 : state.remoteRate;
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSData *mic = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:micPath.c_str()]];
-        NSData *remote = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:remotePath.c_str()]];
+        NSData *mic = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:micPath.c_str()] options:NSDataReadingMappedAlways error:nil];
+        NSData *remote = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:remotePath.c_str()] options:NSDataReadingMappedAlways error:nil];
         [[NSFileManager defaultManager] removeItemAtPath:[NSString stringWithUTF8String:micPath.c_str()] error:nil];
         [[NSFileManager defaultManager] removeItemAtPath:[NSString stringWithUTF8String:remotePath.c_str()] error:nil];
         const int16_t *micSamples = (const int16_t *)mic.bytes;

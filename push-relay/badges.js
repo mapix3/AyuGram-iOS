@@ -791,7 +791,7 @@ export async function badgeStorage(storage, request, url, now) {
       return Response.json({ error: 'limit' }, { status: 429 });
     }
     await storage.put(limitKey, count + 1);
-    if (existingCode) {
+    if (existingCode && !(existing && now - (existing.time || 0) < PENDING_DAYS * 86400000)) {
       await storage.delete('breq:' + existingCode);
     }
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

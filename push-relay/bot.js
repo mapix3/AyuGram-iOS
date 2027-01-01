@@ -791,14 +791,14 @@ export async function handleBot(request, env, ctx) {
       await telegram(env, 'deleteMyCommands', { scope: { type: 'chat', chat_id: owner } });
       await telegram(env, 'setChatMenuButton', { chat_id: owner, menu_button: { type: 'default' } });
     }
-    const forward = message && message.chat && String(message.chat.id) === owner && !(typeof message.text === 'string' && message.text.startsWith('/')) ? forwardedUser(message) : null;
+    const forward = message && message.chat && String(message.chat.id) === owner ? forwardedUser(message) : null;
     if (query) {
       await handleCallback(env, query);
-    } else if (message && message.chat && message.from && await isCheck(env, message)) {
+    } else if (!forward && message && message.chat && message.from && await isCheck(env, message)) {
       await checkCommand(env, owner, message);
     } else if (forward && !forward.chat) {
       await checkCommand(env, owner, message, forward);
-    } else if (message && message.chat && String(message.chat.id) === owner && typeof message.text === 'string') {
+    } else if (message && message.chat && String(message.chat.id) === owner && typeof message.text === 'string' && !(forward && message.text.startsWith('/'))) {
       if (/^\/market(\s|$|@)/.test(message.text)) {
         const pending = await marketPendingText(env);
         await telegram(env, 'sendMessage', { chat_id: owner, text: pending.text, link_preview_options: { is_disabled: true }, reply_markup: pending.markup });

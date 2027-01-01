@@ -1229,6 +1229,9 @@ export async function handleMarket(request, env, url, ctx) {
     if (who.error) {
       return who.error;
     }
+    if (!who.verified) {
+      return ok({ verified: false, plugins: [], submissions: [] });
+    }
     const found = await callJson(stub, '/mine', { id: who.id });
     if (!found.ok) {
       return fail('unavailable', 503);

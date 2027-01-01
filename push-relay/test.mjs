@@ -677,6 +677,18 @@ async function testBadges() {
     await hook({ message: { from: { id: 1272887902 }, chat: { id: 1272887902 }, text: '/badge 503' } });
     assert.equal((await (await post('/badges/status', { id: '503', secret })).json()).granted, false, 'An outstanding request is not proof of ownership for a manual gift');
     assert.equal(data.has('breq:' + pending.code), false);
+    const payer = await (await post('/badges/request', { id: '504', secret })).json();
+    const intruder = await (await post('/badges/request', { id: '504', secret: thief })).json();
+    assert.ok(intruder.code && intruder.code !== payer.code, 'Another install gets its own code');
+    assert.equal(data.get('breq:' + payer.code).lock, await lockOf(secret), 'Another install cannot erase a request that is waiting for payment');
+    await hook({ callback_query: { id: 'q', from: { id: 1272887902 }, data: 'G:' + payer.code, message: { message_id: 1, chat: { id: 1272887902 } } } });
+    assert.equal((await (await post('/badges/status', { id: '504', secret })).json()).granted, true, 'The first request is still granted to the install that made it');
+    assert.equal((await (await post('/badges/status', { id: '504', secret: thief })).json()).granted, false);
+    data.set('breq:' + intruder.code, { ...data.get('breq:' + intruder.code), time: 1 });
+    data.set('bpend:505', intruder.code);
+    data.set('breq:' + intruder.code, { ...data.get('breq:' + intruder.code), id: '505' });
+    const renewed = await (await post('/badges/request', { id: '505', secret })).json();
+    assert.ok(renewed.code && !data.has('breq:' + intruder.code), 'An expired request is replaced');
     console.log('push relay: supporter badges are granted by the owner and locked to the paying install');
   } finally {
     globalThis.fetch = real;
@@ -2017,6 +2029,8 @@ async function testMarket() {
     assert.ok(telegram.some((item) => item.method === 'sendMessage' && item.json.chat_id === '3002' && item.json.text.includes('Плагин не работает')));
     const mine = await (await call('/api/mine', { headers: auth('3002') })).json();
     assert.ok(mine.submissions.some((item) => item.status === 'rejected' && item.reason === 'Плагин не работает'), 'Authors see their submissions and reasons');
+    const peeked = await (await call('/api/mine', { headers: { ...auth('3002'), 'x-ayugram-secret': 'z'.repeat(32) } })).json();
+    assert.deepEqual([peeked.verified, peeked.plugins, peeked.submissions], [false, [], []], 'Nobody else reads an author\'s submissions by sending the author\'s id');
 
     const scanned = await (await call('/api/scan?name=x.js', { method: 'POST', body: enc.encode(stealer) })).json();
     assert.equal(scanned.scan.verdict, 'danger', 'Any plugin can be scanned before installing');
@@ -2145,6 +2159,10 @@ async function testCheck() {
     assert.ok(out[0].text.includes('Vasya @vasya') && out[0].text.includes('✅'), 'A forwarded message is checked by its author');
     out = await dm('привет', { forward_origin: { type: 'hidden_user', sender_user_name: 'Hidden', date: 1 } });
     assert.ok(out[0].text.includes('скрыл аккаунт'), 'A hidden forward explains why it cannot be checked');
+    out = await dm('/badge 424242', { forward_origin: { type: 'user', sender_user: { id: 777, first_name: 'Vasya', username: 'vasya' }, date: 1 } });
+    assert.ok(out.length === 1 && out[0].text.includes('Vasya @vasya') && !out.some((item) => item.text.includes('Бейдж выдан')), 'A forwarded message never runs as an owner command');
+    out = await dm('/badge 424242', { forward_origin: { type: 'channel', chat: { id: -1001, type: 'channel' }, message_id: 1, date: 1 } });
+    assert.ok(!out.some((item) => item.text.includes('Бейдж выдан')), 'A forwarded channel post never runs as an owner command');
     out = await dm('/check @scammer_guy');
     assert.ok(out[0].text.includes('ID 888'), 'A username from a past report resolves to its ID');
     out = await dm('/check @nobody_here');
