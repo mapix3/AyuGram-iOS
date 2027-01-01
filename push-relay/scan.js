@@ -16,7 +16,7 @@ const API_PERMISSION = [
 ];
 
 const PYTHON_PERMISSION = [
-  [/^\s*(?:import|from)\s+(?:requests|urllib3?|http|aiohttp|httpx|websockets?|socket|ftplib|smtplib)\b|\bHttpURLConnection\b|\bokhttp3\b|\bnew_call\s*\(/m, 'network.client'],
+  [/^[ \t]*(?:import|from)[ \t]+(?:requests|urllib3?|http|aiohttp|httpx|websockets?|socket|ftplib|smtplib)\b|\bHttpURLConnection\b|\bokhttp3\b|\bnew_call\s*\(/m, 'network.client'],
   [/\b(?:on_update_hook|on_updates_hook|pre_request_hook|post_request_hook|MessageObject|MessagesController|MessagesStorage|didReceive\w*Message|TL_updateNew\w*Message|get_messages?_controller)\b/, 'messages.read'],
   [/\b(?:on_send_message_hook|add_on_send_message_hook)\b/, 'messages.intercept'],
   [/\bsend_(?:text|photo|document|video|audio|voice|message|request)\s*\(|\bsendMessage\s*\(|\bTL_messages_send\w*/, 'messages.send'],
@@ -155,11 +155,47 @@ function pythonFields(source) {
   return fields;
 }
 
+function yamlValue(rest) {
+  const quote = rest[0];
+  if (quote === '"' || quote === "'") {
+    const end = rest.indexOf(quote, 1);
+    if (end > 0) {
+      const tail = rest.slice(end + 1).trim();
+      const after = tail.startsWith(',') ? tail.slice(1).trim() : tail;
+      if (!after || after.startsWith('#')) {
+        return rest.slice(1, end).trim();
+      }
+    }
+  }
+  const stop = rest.search(/[#{[]/);
+  if (stop >= 0 && rest[stop] !== '#') {
+    return '';
+  }
+  const body = (stop >= 0 ? rest.slice(0, stop) : rest).trim();
+  return body.endsWith(',') ? body.slice(0, -1).trim() : body;
+}
+
 function yamlFields(source) {
   const fields = {};
-  for (const match of String(source || '').matchAll(/^\s*["']?([A-Za-z_]+)["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n#{[]+?))\s*,?\s*(?:#.*)?$/gm)) {
+  const lines = String(source || '').split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^[ \t]*["']?([A-Za-z_]+)["']?[ \t]*:([\s\S]*)$/.exec(lines[index]);
+    if (!match) {
+      continue;
+    }
     const key = match[1].toLowerCase();
-    const value = (match[2] || match[3] || match[4] || '').trim();
+    const rest = match[2].trim();
+    let value = rest ? yamlValue(rest) : '';
+    if (!rest) {
+      let next = index + 1;
+      while (next < lines.length && !lines[next].trim()) {
+        next += 1;
+      }
+      value = next < lines.length ? yamlValue(lines[next].trim()) : '';
+      if (value) {
+        index = next;
+      }
+    }
     if (value && fields[key] === undefined) {
       fields[key] = value;
     }
@@ -606,6 +642,10 @@ export function scanPlugin(unpacked) {
     if (!used.has(permission)) {
       add('info', 'unused_permission', 'Просит ' + permission + ', но не использует', null);
     }
+  }
+  const entryFile = (unpacked.files || []).find((file) => file.main);
+  if (entryFile && (unpacked.extras || []).some((item) => item.name === entryFile.name)) {
+    add('danger', 'unreadable_entry', 'Главный файл нельзя прочитать и проверить: ' + entryFile.name, null);
   }
   const compiled = (unpacked.extras || []).filter((item) => /\.(?:pyc|pyo|so|dylib|dex|jar|apk)$/i.test(item.name));
   if (compiled.length) {
