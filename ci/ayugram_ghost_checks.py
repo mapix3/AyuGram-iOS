@@ -73,6 +73,9 @@ def check_sources(source: Path, variant: str):
     assert 'return .retry' not in validate, 'Local reads ahead of the server never restart validation forever'
     manager = (source / 'submodules/TelegramCore/Sources/State/ManagedSynchronizePeerReadStates.swift').read_text()
     assert 'readStateRetryDelay(failures: failures)' in manager, 'Read state retries back off'
+    core_reads = (source / 'submodules/TelegramCore/Sources/State/Core/SyncCoreReadStateExecutors.swift').read_text()
+    core_push = core_reads.split('SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))', 1)[1].split('Api.functions.', 1)[0]
+    assert 'AyuGramSettings.shared.snapshot.suppressRead' in core_push, 'The lean sync core never reports reads in Ghost Mode'
     history = (source / 'Swiftgram/SGSettingsUI/Sources/AyuGramHistoryController.swift').read_text()
     cards = (source / 'Swiftgram/SGSettingsUI/Sources/AyuGramHistoryCardItem.swift').read_text()
     assert 'public func ayuGramHistoryController(context: AccountContext, messageId: MessageId? = nil, deletedIn: EnginePeer.Id? = nil' in history, 'Message context menu keeps its entry point'

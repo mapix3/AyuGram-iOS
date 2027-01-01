@@ -258,6 +258,10 @@ final class AyuTikTokDownloader {
         if self.cancelled {
             return
         }
+        guard url.scheme?.lowercased() == "https", url.host != nil else {
+            fallback()
+            return
+        }
         var request = URLRequest(url: url)
         request.setValue(ayuTikTokUserAgent, forHTTPHeaderField: "User-Agent")
         if let referer {

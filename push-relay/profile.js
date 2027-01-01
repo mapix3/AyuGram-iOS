@@ -14,6 +14,7 @@ const NOW_PLAYING_PER_ID = 1500;
 const NOW_PLAYING_PER_IP = 3000;
 const NOW_PLAYING_TTL = 20 * 60 * 1000;
 const NOW_PLAYING_SOURCES = new Set(['telegram', 'spotify', 'applemusic']);
+const NOW_PLAYING_COVER_HOSTS = ['scdn.co', 'spotifycdn.com', 'mzstatic.com'];
 const UPLOADS_PER_ID = 8;
 const UPLOADS_PER_IP = 12;
 const UPLOADS_TOTAL = 3000;
@@ -402,7 +403,8 @@ export function cleanNowPlaying(input) {
   if (typeof input.cover === 'string' && input.cover.length <= 500) {
     try {
       const parsed = new URL(input.cover);
-      if (parsed.protocol === 'https:') {
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.port && NOW_PLAYING_COVER_HOSTS.some((name) => host.endsWith('.' + name))) {
         cover = parsed.href;
       }
     } catch (error) {

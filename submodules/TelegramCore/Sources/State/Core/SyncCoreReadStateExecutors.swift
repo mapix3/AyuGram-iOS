@@ -1,3 +1,4 @@
+import SGSimpleSettings
 import Foundation
 import Postbox
 import SwiftSignalKit
@@ -139,6 +140,9 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
             return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
         }
         let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
+        if AyuGramSettings.shared.snapshot.suppressRead {
+            return .single(.pushed(content: pushed))
+        }
         let sent: Signal<Void, SyncCoreRequestError>
         if peerId.namespace == Namespaces.Peer.SecretChat {
             // A read date of zero (nothing read yet, or a push no read accompanied) is not one the server takes

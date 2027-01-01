@@ -196,6 +196,15 @@ final class AyuProfileNowPlayingView: UIView {
         return height
     }
 
+    private static let coverHosts = ["scdn.co", "spotifycdn.com", "mzstatic.com"]
+
+    private static func isTrustedCover(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil, let host = url.host?.lowercased() else {
+            return false
+        }
+        return AyuProfileNowPlayingView.coverHosts.contains(where: { host.hasSuffix("." + $0) })
+    }
+
     private func loadCover(_ cover: String?) {
         if self.coverURL == cover {
             return
@@ -205,7 +214,7 @@ final class AyuProfileNowPlayingView: UIView {
         self.task = nil
         self.coverView.image = AyuProfileNowPlayingView.placeholderImage
         self.discLabelView.image = AyuProfileNowPlayingView.placeholderImage
-        guard let cover, let url = URL(string: cover), url.scheme == "https" else {
+        guard let cover, let url = URL(string: cover), AyuProfileNowPlayingView.isTrustedCover(url) else {
             return
         }
         if let cached = AyuProfileNowPlayingView.imageCache.object(forKey: cover as NSString) {
