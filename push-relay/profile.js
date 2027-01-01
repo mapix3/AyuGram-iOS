@@ -19,6 +19,14 @@ const UPLOADS_PER_ID = 8;
 const UPLOADS_PER_IP = 12;
 const UPLOADS_TOTAL = 3000;
 const CLAIMS_PER_IP = 6;
+const UPLOADS_AT_ONCE = 4;
+const ORPHAN_AGE = 600000;
+const BUDGET_WARN = 0.8;
+const VERIFY_PER_WIDE = 300;
+const KNOWN_TTL = 300;
+const UNKNOWN_TTL = 60;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+const uploading = new Set();
 const VERIFY_TTL = 600000;
 const VERIFY_PER_ID = 10;
 const VERIFY_PER_IP = 30;
@@ -75,11 +83,28 @@ async function hex(bytes) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function sound(value) {
+  return value.replace(LONE_SURROGATE, '');
+}
+
+function soundDeep(value) {
+  if (typeof value === 'string') {
+    return sound(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(soundDeep);
+  }
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, soundDeep(item)]));
+  }
+  return value;
+}
+
 function label(value) {
   if (typeof value !== 'string') {
     return '';
   }
-  const clean = value.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim();
+  const clean = sound(value).normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff<>&"'`\\]/g, '').replace(/\s+/g, ' ').trim();
   return [...clean].slice(0, 48).join('');
 }
 
@@ -199,7 +224,7 @@ export function cleanBio(value) {
   if (typeof value !== 'string') {
     return { error: 'bad_bio' };
   }
-  const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  const text = sound(value).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\n{3,}/g, '\n\n').trim();
   if ([...text].length > PROFILE_LIMITS.bio) {
     return { error: 'bio_too_long', extra: { max: PROFILE_LIMITS.bio } };
   }
@@ -392,7 +417,7 @@ export function cleanNowPlaying(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { error: 'bad_now_playing' };
   }
-  const text = (value, max) => (typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '');
+  const text = (value, max) => (typeof value === 'string' ? [...sound(value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim()].slice(0, max).join('').trim() : '');
   const title = text(input.title, 120);
   const artist = text(input.artist, 120);
   const source = typeof input.source === 'string' && NOW_PLAYING_SOURCES.has(input.source) ? input.source : '';
@@ -743,7 +768,7 @@ function emptyRecord(lock, now) {
 
 function dataOf(record) {
   const source = record || {};
-  return {
+  return soundDeep({
     nfts: source.nfts || [],
     usernames: source.usernames || [],
     bubbles: source.bubbles === true,
@@ -756,10 +781,10 @@ function dataOf(record) {
     style: styleOf(source.style),
     listBackground: source.listBackground || null,
     nowPlaying: freshNowPlaying(source.nowPlaying, Date.now()),
-    bio: typeof source.bio === 'string' && source.bio ? source.bio.slice(0, PROFILE_LIMITS.bio * 2) : null,
+    bio: typeof source.bio === 'string' && source.bio ? [...source.bio].slice(0, PROFILE_LIMITS.bio).join('') : null,
     stickers: stickersOf(source.stickers),
     updatedAt: source.updatedAt || 0,
-  };
+  });
 }
 
 function publicData(record) {
@@ -1021,7 +1046,7 @@ export class Profiles {
     await storage.put('sweep', { day, prefix, after });
   }
 
-  async allow(checks, now) {
+  async allow(checks, now, peek) {
     const storage = this.state.storage;
     const day = Math.floor(now / 86400000);
     await this.sweep(now, day);
@@ -1034,7 +1059,7 @@ export class Profiles {
       }
       counts.push([key, count]);
     }
-    for (const [key, count] of counts) {
+    for (const [key, count] of peek ? [] : counts) {
       await storage.put(key, count + 1);
     }
     return true;
@@ -1089,13 +1114,19 @@ export class Profiles {
     let record = taken ? null : stored || null;
     let created = false;
     if (!record && claim) {
-      if (!(await this.allow([['c', input.ip, CLAIMS_PER_IP]], now))) {
+      if (!(await this.allow([['c', input.ip, CLAIMS_PER_IP]], now, true))) {
         return { error: fail('rate_limited', 429) };
       }
       record = emptyRecord(input.lock, now);
       created = true;
     }
     return { record, taken, created };
+  }
+
+  async claimed(auth, input, now) {
+    if (auth.created) {
+      await this.allow([['c', input.ip, CLAIMS_PER_IP]], now);
+    }
   }
 
   async verifyUse(input, now) {
@@ -1174,6 +1205,22 @@ export class Profiles {
       }
       return Response.json({ items });
     }
+    if (url.pathname === '/known-media') {
+      const input = await request.json();
+      const record = accountId(input.id) ? await storage.get('p:' + input.id) : null;
+      return Response.json({ known: mediaItems(record).some((item) => item.version === input.version) });
+    }
+    if (url.pathname === '/top-media') {
+      const items = [];
+      for (const [name, record] of await storage.list({ prefix: 'p:' })) {
+        const size = mediaItems(record).reduce((sum, item) => sum + (item.size || 0), 0);
+        if (size) {
+          items.push({ id: name.slice(2), size });
+        }
+      }
+      items.sort((a, b) => b.size - a.size);
+      return Response.json({ bytes: (await storage.get('bytes')) || 0, items: items.slice(0, 8) });
+    }
     if (['/me', '/verify-status', '/upload-check'].includes(url.pathname)) {
       return this.handle(request, url, now);
     }
@@ -1233,7 +1280,7 @@ export class Profiles {
       if (await storage.get('blk:' + input.id)) {
         return fail('blocked', 403);
       }
-      if (!(await this.allow([['vs', input.id + '.' + input.lock.slice(0, 16), VERIFY_PER_ID], ['vi', input.ip, VERIFY_PER_IP], ['va', 'all', VERIFY_TOTAL]], now))) {
+      if (!(await this.allow([['vs', input.id + '.' + input.lock.slice(0, 16), VERIFY_PER_ID], ['vi', input.ip, VERIFY_PER_IP], ['vw', input.wide, VERIFY_PER_WIDE], ['va', 'all', VERIFY_TOTAL]], now))) {
         return fail('rate_limited', 429);
       }
       const nonce = randomHex(16);
@@ -1257,6 +1304,7 @@ export class Profiles {
       }
       const evicted = auth.taken ? await this.evict(key, auth.taken) : '';
       const record = { ...auth.record, nowPlaying: value ? { ...value, at: now } : null, updatedAt: now };
+      await this.claimed(auth, input, now);
       await storage.put(key, record);
       if (auth.created) {
         await this.reindex(input.id, null, record);
@@ -1327,13 +1375,20 @@ export class Profiles {
         drops.push(await this.dropBackground(key, record, now, patch.stickers));
       }
       record.updatedAt = now;
+      await this.claimed(auth, input, now);
       await storage.put(key, record);
       await this.reindex(input.id, before, record);
       return this.reply({ record, previous: [...drops, evicted].filter(Boolean).join(',') });
     }
     if (url.pathname === '/upload-check') {
       const auth = await this.authorize(input, now, false);
-      return auth.error || Response.json({ ok: true });
+      if (auth.error) {
+        return auth.error;
+      }
+      if (!(await this.allow([['u', input.id, UPLOADS_PER_ID], ['ui', input.ip, UPLOADS_PER_IP], ['ua', 'all', UPLOADS_TOTAL]], now, true))) {
+        return fail('rate_limited', 429);
+      }
+      return Response.json({ ok: true });
     }
     if (url.pathname === '/upload-begin') {
       const size = Number.isInteger(input.size) && input.size > 0 ? input.size : 0;
@@ -1348,15 +1403,23 @@ export class Profiles {
       const currentMedia = slotMedia(auth.record, slot);
       const current = currentMedia ? currentMedia.size || 0 : 0;
       const squatted = auth.taken ? mediaItems(auth.taken).reduce((sum, item) => sum + (item.size || 0), 0) : 0;
-      if (((await storage.get('bytes')) || 0) - current - squatted + size > MEDIA_BUDGET) {
+      const used = ((await storage.get('bytes')) || 0) - current - squatted + size;
+      if (used > MEDIA_BUDGET) {
         return fail('storage_full', 507);
       }
       if (!(await this.allow([['u', input.id, UPLOADS_PER_ID], ['ui', input.ip, UPLOADS_PER_IP], ['ua', 'all', UPLOADS_TOTAL]], now))) {
         return fail('rate_limited', 429);
       }
       const evicted = auth.taken ? await this.evict(key, auth.taken) : '';
+      await this.claimed(auth, input, now);
       await storage.put(key, auth.record);
-      return this.reply({ ok: true, previous: evicted });
+      const day = Math.floor(now / 86400000);
+      let nearFull = 0;
+      if (used > MEDIA_BUDGET * BUDGET_WARN && (await storage.get('fullday')) !== day) {
+        await storage.put('fullday', day);
+        nearFull = Math.round((used / MEDIA_BUDGET) * 100);
+      }
+      return this.reply({ ok: true, previous: evicted, keep: mediaItems(auth.record).map((item) => item.version), nearFull });
     }
     if (url.pathname === '/background-set') {
       const background = input.background;
@@ -1409,35 +1472,57 @@ export class Profiles {
         return fail('bad_request', 400);
       }
       const chunks = Math.ceil(bytes.length / CHUNK);
+      const meta = { mime, size: bytes.length, chunks, time: Date.now() };
+      await storage.put('m:' + version, { ...meta, partial: true });
       for (let index = 0; index < chunks; index += 1) {
         await storage.put('c:' + version + ':' + index, bytes.slice(index * CHUNK, (index + 1) * CHUNK).buffer);
       }
-      await storage.put('m:' + version, { mime, size: bytes.length, chunks, time: Date.now() });
+      await storage.put('m:' + version, meta);
+      if (request.headers.has('x-keep')) {
+        const keep = new Set((request.headers.get('x-keep') || '').split(',').filter(Boolean));
+        keep.add(version);
+        for (const [name, other] of await storage.list({ prefix: 'm:' })) {
+          if (!keep.has(name.slice(2)) && meta.time - ((other && other.time) || 0) > ORPHAN_AGE) {
+            await this.dropVersion(name.slice(2));
+          }
+        }
+      }
       return Response.json({ ok: true });
     }
     if (request.method === 'GET' && url.pathname === '/media-get') {
       const version = url.searchParams.get('v') || '';
       const meta = /^[0-9a-f]{16}$/.test(version) ? await storage.get('m:' + version) : null;
-      if (!meta) {
+      if (!meta || meta.partial) {
         return fail('not_found', 404);
       }
-      const keys = Array.from({ length: meta.chunks }, (_, index) => 'c:' + version + ':' + index);
-      const found = await storage.get(keys);
-      const out = new Uint8Array(meta.size);
+      if (url.searchParams.get('head') === '1') {
+        return Response.json({ size: meta.size, mime: meta.mime });
+      }
+      const from = url.searchParams.has('start') ? Number(url.searchParams.get('start')) : 0;
+      const to = url.searchParams.has('end') ? Number(url.searchParams.get('end')) : meta.size - 1;
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to >= meta.size || from > to) {
+        return fail('bad_range', 416);
+      }
+      const first = Math.floor(from / CHUNK);
+      const last = Math.floor(to / CHUNK);
+      const found = await storage.get(Array.from({ length: last - first + 1 }, (_, index) => 'c:' + version + ':' + (first + index)));
+      const out = new Uint8Array(to - from + 1);
       let at = 0;
-      for (const key of keys) {
-        const part = found.get(key);
+      for (let index = first; index <= last; index += 1) {
+        const part = found.get('c:' + version + ':' + index);
         if (!part) {
           return fail('not_found', 404);
         }
         const view = part instanceof Uint8Array ? part : new Uint8Array(part);
-        if (at + view.length > out.length) {
+        const begin = index === first ? from - first * CHUNK : 0;
+        const finish = index === last ? to - last * CHUNK + 1 : view.length;
+        if (begin > finish || finish > view.length || at + finish - begin > out.length) {
           return fail('not_found', 404);
         }
-        out.set(view, at);
-        at += view.length;
+        out.set(view.subarray(begin, finish), at);
+        at += finish - begin;
       }
-      if (at !== meta.size) {
+      if (at !== out.length) {
         return fail('not_found', 404);
       }
       return new Response(out, { headers: { 'content-type': meta.mime } });
@@ -1519,7 +1604,7 @@ async function purgeMedia(id, version) {
   const cache = edgeCache();
   if (cache && typeof cache.delete === 'function' && version) {
     for (const item of String(version).split(',').filter(Boolean)) {
-      await cache.delete(new Request(MEDIA_CACHE + id + '/' + item)).catch(() => false);
+      await cache.delete(new Request(MEDIA_CACHE + 'known/' + id + '/' + item)).catch(() => false);
     }
   }
 }
@@ -1590,6 +1675,11 @@ export function network(ip) {
   return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
 
+function wideNetwork(net) {
+  const match = /^([0-9a-f]{1,4}):([0-9a-f]{1,4}):([0-9a-f]{1,4}):[0-9a-f]{1,4}::\/64$/.exec(net);
+  return match ? match[1] + ':' + match[2] + ':' + match[3] + '::/48' : '';
+}
+
 async function identify(request, env) {
   const id = accountId(request.headers.get('x-ayugram-id') || '');
   const lock = await lockOf(request.headers.get('x-ayugram-secret') || '');
@@ -1609,7 +1699,8 @@ async function identify(request, env) {
     return { error: fail('banned', 403) };
   }
   const ip = network(request.headers.get('cf-connecting-ip') || '');
-  return { id, base: { id, lock, ip: ip ? await ipTag(ip) : '' } };
+  const wide = wideNetwork(ip);
+  return { id, base: { id, lock, ip: await ipTag(ip || 'none'), wide: wide ? await ipTag(wide) : '' } };
 }
 
 export async function marketIdentity(request, env) {
@@ -1842,46 +1933,69 @@ function byteRange(header, size) {
   return start > end || start >= size ? { invalid: true } : { start, end };
 }
 
-async function serveMedia(request, env, ctx, id, version, ext) {
+async function mediaKnown(ctx, stub, id, version) {
+  const cache = edgeCache();
+  const key = new Request(MEDIA_CACHE + 'known/' + id + '/' + version);
+  const hit = cache ? await cache.match(key).catch(() => null) : null;
+  const parsed = hit ? await hit.json().catch(() => null) : null;
+  if (parsed && typeof parsed.known === 'boolean') {
+    return parsed.known;
+  }
+  const response = await call(stub, '/known-media', { id, version }).catch(() => null);
+  if (!response || !response.ok) {
+    return false;
+  }
+  const known = (await response.json()).known === true;
+  if (cache) {
+    await later(ctx, cache.put(key, new Response(JSON.stringify({ known }), { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=' + (known ? KNOWN_TTL : UNKNOWN_TTL) } })));
+  }
+  return known;
+}
+
+async function serveMedia(request, env, ctx, stub, id, version, ext) {
   const etag = '"' + version + '"';
-  const base = { etag, 'accept-ranges': 'bytes', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin' };
+  const base = { etag, 'accept-ranges': 'bytes', 'cache-control': 'public, max-age=31536000, immutable', 'cloudflare-cdn-cache-control': 'max-age=' + MEDIA_EDGE_TTL, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin' };
   if (request.headers.get('if-none-match') === etag) {
     return new Response(null, { status: 304, headers: base });
   }
-  const cache = edgeCache();
-  const key = new Request(MEDIA_CACHE + id + '/' + version);
-  let bytes = null;
-  let mime = '';
-  const hit = cache ? await cache.match(key).catch(() => null) : null;
-  if (hit && hit.ok) {
-    mime = (hit.headers.get('content-type') || '').split(';')[0];
-    bytes = new Uint8Array(await hit.arrayBuffer());
+  if (!(await mediaKnown(ctx, stub, id, version))) {
+    return fail('not_found', 404);
   }
-  if (!bytes || !bytes.length || MEDIA_EXT[mime] !== ext) {
-    const response = await mediaStub(env, id).fetch(INTERNAL + '/media-get?v=' + version);
-    if (!response.ok) {
-      return fail('not_found', 404);
-    }
-    mime = (response.headers.get('content-type') || '').split(';')[0];
-    bytes = new Uint8Array(await response.arrayBuffer());
-    if (MEDIA_EXT[mime] !== ext) {
-      return fail('not_found', 404);
-    }
-    if (cache) {
-      await later(ctx, cache.put(key, new Response(bytes, { headers: { 'content-type': mime, 'cache-control': 'public, max-age=' + MEDIA_EDGE_TTL } })));
-    }
+  const media = mediaStub(env, id);
+  const probe = await media.fetch(INTERNAL + '/media-get?v=' + version + '&head=1');
+  const meta = probe.ok ? await probe.json().catch(() => null) : null;
+  if (!meta || MEDIA_EXT[meta.mime] !== ext || !(meta.size > 0)) {
+    return fail('not_found', 404);
   }
-  const size = bytes.length;
+  const size = meta.size;
   const range = byteRange(request.headers.get('range'), size);
-  const head = request.method === 'HEAD';
   if (range && range.invalid) {
     return new Response(null, { status: 416, headers: { ...base, 'content-range': 'bytes */' + size } });
   }
-  if (range) {
-    const part = bytes.subarray(range.start, range.end + 1);
-    return new Response(head ? null : part, { status: 206, headers: { ...base, 'content-type': mime, 'content-length': String(part.length), 'content-range': 'bytes ' + range.start + '-' + range.end + '/' + size } });
+  const length = range ? range.end - range.start + 1 : size;
+  const headers = { ...base, 'content-type': meta.mime, 'content-length': String(length), ...(range ? { 'content-range': 'bytes ' + range.start + '-' + range.end + '/' + size } : {}) };
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: range ? 206 : 200, headers });
   }
-  return new Response(head ? null : bytes, { headers: { ...base, 'content-type': mime, 'content-length': String(size) } });
+  const part = await media.fetch(INTERNAL + '/media-get?v=' + version + (range ? '&start=' + range.start + '&end=' + range.end : ''));
+  if (!part.ok) {
+    return fail('not_found', 404);
+  }
+  return new Response(part.body, { status: range ? 206 : 200, headers });
+}
+
+async function mediaAlert(env, stub, percent) {
+  if (!env || !env.REPORT_BOT_TOKEN || !env.REPORT_CHAT_ID) {
+    return;
+  }
+  const response = await call(stub, '/top-media', {});
+  const top = response.ok ? await response.json() : { items: [] };
+  const megabytes = (bytes) => Math.round(bytes / 1048576) + ' МБ';
+  const lines = ['💾 Медиа профилей занимают ' + percent + '% места (' + megabytes(top.bytes || 0) + ' из ' + megabytes(MEDIA_BUDGET) + '). На 100% новые загрузки остановятся.'];
+  if (top.items && top.items.length) {
+    lines.push('', 'Самые тяжёлые:', ...top.items.map((item) => 'ID ' + item.id + ' · ' + megabytes(item.size)), '', 'Убрать медиа: /unbg ID');
+  }
+  await fetch('https://api.telegram.org/bot' + env.REPORT_BOT_TOKEN + '/sendMessage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: env.REPORT_CHAT_ID, text: lines.join('\n') }) });
 }
 
 async function upload(request, env, url, ctx, stub, who, slot) {
@@ -1898,6 +2012,18 @@ async function upload(request, env, url, ctx, stub, who, slot) {
   if (!checked.ok) {
     return passError(checked);
   }
+  if (uploading.has(who.id) || uploading.size >= UPLOADS_AT_ONCE) {
+    return fail('rate_limited', 429, { reason: 'busy' });
+  }
+  uploading.add(who.id);
+  try {
+    return await uploadChecked(request, env, url, ctx, stub, who, slot, kind, limit);
+  } finally {
+    uploading.delete(who.id);
+  }
+}
+
+async function uploadChecked(request, env, url, ctx, stub, who, slot, kind, limit) {
   const read = await readLimited(request, limit);
   if (read.error) {
     return read.error;
@@ -1914,30 +2040,40 @@ async function upload(request, env, url, ctx, stub, who, slot) {
   if (!begun.ok) {
     return passError(begun);
   }
-  const squatter = (await begun.json()).previous;
-  if (squatter) {
+  const start = await begun.json();
+  if (start.previous) {
     await dropMedia(env, who.id, null);
-    await purgeMedia(who.id, squatter);
+    await purgeMedia(who.id, start.previous);
+  }
+  if (start.nearFull) {
+    await later(ctx, mediaAlert(env, stub, start.nearFull));
   }
   const version = [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  const stored = await mediaStub(env, who.id).fetch(INTERNAL + '/media-put', { method: 'POST', headers: { 'x-version': version, 'x-mime': media.mime }, body: bytes });
-  if (!stored.ok) {
+  try {
+    const stored = await mediaStub(env, who.id).fetch(INTERNAL + '/media-put', { method: 'POST', headers: { 'x-version': version, 'x-mime': media.mime, 'x-keep': (Array.isArray(start.keep) ? start.keep : []).join(',') }, body: bytes });
+    if (!stored.ok) {
+      await dropMedia(env, who.id, version);
+      return fail('store_failed', 502);
+    }
+    const now = Date.now();
+    const background = { type: media.type, version, ext: media.ext, mime: media.mime, width: media.width, height: media.height, size: bytes.length, duration: media.duration, updatedAt: now };
+    const set = await invoke(stub, '/background-set', { ...who.base, background, slot });
+    if (!set.ok) {
+      await dropMedia(env, who.id, set.status === 409 ? null : version);
+      return passError(set);
+    }
+    const { record, previous } = await set.json();
+    if (previous) {
+      await dropMedia(env, who.id, previous);
+    }
+    await purge(who.id);
+    await purgeMedia(who.id, previous);
+    await purgeMedia(who.id, version);
+    return ok(presentOwn(who.id, record, url.origin));
+  } catch (error) {
+    await dropMedia(env, who.id, version).catch(() => null);
     return fail('store_failed', 502);
   }
-  const now = Date.now();
-  const background = { type: media.type, version, ext: media.ext, mime: media.mime, width: media.width, height: media.height, size: bytes.length, duration: media.duration, updatedAt: now };
-  const set = await invoke(stub, '/background-set', { ...who.base, background, slot });
-  if (!set.ok) {
-    await dropMedia(env, who.id, set.status === 409 ? null : version);
-    return passError(set);
-  }
-  const { record, previous } = await set.json();
-  if (previous) {
-    await dropMedia(env, who.id, previous);
-  }
-  await purge(who.id);
-  await purgeMedia(who.id, previous);
-  return ok(presentOwn(who.id, record, url.origin));
 }
 
 export async function handleProfile(request, env, url, ctx) {
@@ -1949,7 +2085,7 @@ export async function handleProfile(request, env, url, ctx) {
   const method = request.method;
   const media = /^\/profile\/media\/([1-9][0-9]{0,15})\/([0-9a-f]{16})\.(jpg|png|heic|mp4|mov)$/.exec(path);
   if (media) {
-    return method === 'GET' || method === 'HEAD' ? serveMedia(request, env, ctx, media[1], media[2], media[3]) : fail('method_not_allowed', 405);
+    return method === 'GET' || method === 'HEAD' ? serveMedia(request, env, ctx, stub, media[1], media[2], media[3]) : fail('method_not_allowed', 405);
   }
   const admin = /^\/profile\/admin\/([1-9][0-9]{0,15})(?:\/(background|block|unblock))?$/.exec(path);
   if (admin) {

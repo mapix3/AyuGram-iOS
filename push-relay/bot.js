@@ -41,7 +41,7 @@ function installLine(install) {
   const lines = [parts.filter(Boolean).join(' · ')];
   lines.push('первый запуск ' + when(install.first) + ', последняя активность ' + when(install.seen));
   if (install.team || install.teamName || install.cert) {
-    lines.push('сертификат: ' + [install.team, install.teamName, install.cert].filter(Boolean).join(' / '));
+    lines.push('сертификат: ' + [install.team, install.teamName, install.cert].filter(Boolean).join(' / ') + (install.own ? ' (подписал сам, имя скрыто)' : ''));
   }
   if (install.profile || install.bundle) {
     lines.push('профиль: ' + [install.profile, install.bundle].filter(Boolean).join(' / '));
@@ -281,20 +281,50 @@ function bansText(data) {
   return lines.join('\n').slice(0, 4000);
 }
 
-function bansMenu(data) {
+const BANS_PAGE = 40;
+
+function bansRows(data) {
   const rows = [];
   for (const ban of data.accounts) {
     if (ban.id) {
-      rows.push([{ text: '✅ Разбанить ' + (ban.name || ban.id), callback_data: 'V:' + ban.id }]);
+      rows.push({ text: '✅ Разбанить ' + (ban.name || ban.id), data: 'V:' + ban.id });
     } else if (ban.rid) {
-      rows.push([{ text: '✅ Разбанить ' + (ban.name || ban.rid), callback_data: 'U:' + ban.rid }]);
+      rows.push({ text: '✅ Разбанить ' + (ban.name || ban.rid), data: 'U:' + ban.rid });
     }
   }
   for (const copy of data.copies) {
-    rows.push([{ text: '✅ Разблокировать ' + copyLabel(copy), callback_data: 'X:' + copy.cid }]);
+    rows.push({ text: '✅ Разблокировать ' + copyLabel(copy), data: 'X:' + copy.cid });
   }
-  rows.push([{ text: '🔄 Обновить', callback_data: 'L:x' }]);
-  return { inline_keyboard: rows.map((row) => row.map((button) => ({ ...button, text: button.text.slice(0, 60) }))) };
+  return rows;
+}
+
+function bansStart(data, offset) {
+  const total = bansRows(data).length;
+  const wanted = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
+  return Math.min(wanted, Math.max(0, Math.floor((total - 1) / BANS_PAGE) * BANS_PAGE));
+}
+
+function bansMenu(data, offset) {
+  const all = bansRows(data);
+  const start = bansStart(data, offset);
+  const rows = all.slice(start, start + BANS_PAGE).map((row) => [{ text: row.text.slice(0, 60), callback_data: row.data + ':' + start }]);
+  const turn = [];
+  if (start > 0) {
+    turn.push({ text: '◀', callback_data: 'L:' + (start - BANS_PAGE) });
+  }
+  turn.push({ text: '🔄 Обновить', callback_data: 'L:' + start });
+  if (start + BANS_PAGE < all.length) {
+    turn.push({ text: '▶', callback_data: 'L:' + (start + BANS_PAGE) });
+  }
+  rows.push(turn);
+  return { inline_keyboard: rows };
+}
+
+function bansPage(data, offset) {
+  const total = bansRows(data).length;
+  const start = bansStart(data, offset);
+  const note = total > BANS_PAGE ? 'Кнопки: ' + (start + 1) + '–' + Math.min(total, start + BANS_PAGE) + ' из ' + total + '. Листай ◀ ▶ или снимай по ID: /unban ID\n\n' : '';
+  return { text: (note + bansText(data)).slice(0, 4000), link_preview_options: { is_disabled: true }, reply_markup: bansMenu(data, offset) };
 }
 
 async function banById(env, chatId, text) {
@@ -340,10 +370,14 @@ async function banByIdWithReason(env, query, id, reason, answer, note) {
 async function sendBans(env, chatId) {
   const response = await stats(env, '/bans');
   const data = response && response.ok ? await response.json() : { accounts: [], copies: [] };
-  await telegram(env, 'sendMessage', { chat_id: chatId, text: bansText(data), link_preview_options: { is_disabled: true }, reply_markup: bansMenu(data) });
+  const page = bansPage(data, 0);
+  const sent = await telegram(env, 'sendMessage', { chat_id: chatId, ...page });
+  if (!sent || !sent.ok) {
+    await telegram(env, 'sendMessage', { chat_id: chatId, text: page.text, link_preview_options: page.link_preview_options });
+  }
 }
 
-async function handleBansCallback(env, query, action, id, answer) {
+async function handleBansCallback(env, query, action, id, answer, offset) {
   const message = query.message;
   if (action === 'U') {
     const review = await stats(env, '/review/' + id);
@@ -363,14 +397,17 @@ async function handleBansCallback(env, query, action, id, answer) {
   const response = await stats(env, '/bans');
   const data = response && response.ok ? await response.json() : { accounts: [], copies: [] };
   if (message) {
-    await telegram(env, 'editMessageText', { chat_id: message.chat.id, message_id: message.message_id, text: bansText(data), link_preview_options: { is_disabled: true }, reply_markup: bansMenu(data) });
+    await telegram(env, 'editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...bansPage(data, action === 'L' ? id : offset) });
+    if (action === 'L') {
+      await answer();
+    }
   }
 }
 
 async function handleCallback(env, query, note) {
   const message = query.message;
   const [action, rid, reason] = String(query.data || '').split(':');
-  const answer = (text, alert) => (query.id ? telegram(env, 'answerCallbackQuery', { callback_query_id: query.id, text: text || undefined, show_alert: Boolean(alert) }) : null);
+  const answer = (text, alert) => (query.id ? telegram(env, 'answerCallbackQuery', { callback_query_id: query.id, text: text || undefined, show_alert: Boolean(alert) }) : (text && Array.isArray(query.said) ? query.said.push(text) : null));
   if (['MA', 'MR', 'MB', 'MU', 'MV', 'MO', 'MH', 'MX', 'MS'].includes(action)) {
     await marketCallback(env, query, action, rid, reason, note, answer, (data) => stats(env, '/pending', 'POST', { data, chat: message.chat.id, message: message.message_id }));
     return;
@@ -417,7 +454,7 @@ async function handleCallback(env, query, note) {
     return;
   }
   if (['U', 'V', 'X', 'L'].includes(action)) {
-    await handleBansCallback(env, query, action, rid, answer);
+    await handleBansCallback(env, query, action, rid, answer, reason);
     return;
   }
   if (action === 'Z') {
@@ -535,7 +572,8 @@ async function checkTarget(env, message, argument) {
     const response = await stats(env, '/check-name?name=' + encodeURIComponent(username[1].toLowerCase()));
     if (response && response.ok) {
       const found = await response.json();
-      return { id: String(found.id), name: '@' + username[1] + ' (ID ' + found.id + ')' };
+      const others = (Array.isArray(found.ids) ? found.ids : []).filter((item) => String(item.id) !== String(found.id)).map((item) => item.id + ' ×' + item.count);
+      return { id: String(found.id), name: '@' + username[1] + ' (ID ' + found.id + ', взят из жалобы, не проверен' + (others.length ? '; в других жалобах: ' + others.join(', ') : '') + ')' };
     }
     return { error: 'По @' + username[1] + ' ID не нашёл: Telegram не даёт ботам искать людей по юзернейму. Перешли мне любое его сообщение, ответь /check на его сообщение в группе или напиши /check ID.' };
   }
@@ -847,8 +885,9 @@ export async function handleBot(request, env, ctx) {
         const pending = taken && taken.ok ? await taken.json() : null;
         const note = reasonNote(message.text);
         if (pending && note) {
-          await handleCallback(env, { data: pending.data, message: { chat: { id: pending.chat }, message_id: pending.message } }, note);
-          await telegram(env, 'sendMessage', { chat_id: owner, text: '⛔ Готово. Причина: ' + note });
+          const said = [];
+          await handleCallback(env, { data: pending.data, message: { chat: { id: pending.chat }, message_id: pending.message }, said }, note);
+          await telegram(env, 'sendMessage', { chat_id: owner, text: (said.length ? said[said.length - 1] : 'Готово.') + '\nПричина: ' + note });
         }
       } else if (message.text.startsWith('/start')) {
         await telegram(env, 'sendMessage', { chat_id: owner, text: 'Готов. Жалобы на скам и заявки в маркетплейс плагинов приходят сюда. /bans — список банов и блокировок с кнопками снятия. /market — плагины, которые ждут проверки. /stats — рост: новые установки за день, неделю и всё время. /check — стоит ли у человека AyuGram: ответь так на его сообщение в группе, перешли мне его сообщение или напиши /check ID. /links — опасные домены, /blocklink домен — добавить, /unblocklink домен — убрать. /blockrepo владелец/репо причина — заблокировать все сборки из чужого репозитория, /unblockrepo — снять.' });

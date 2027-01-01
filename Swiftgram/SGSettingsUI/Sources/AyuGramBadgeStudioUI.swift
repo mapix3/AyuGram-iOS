@@ -34,7 +34,7 @@ private final class AyuStudioTicker: NSObject {
 
 private let ayuStudioPalette: [String] = ["FFFFFF", "000000", "8E61F2", "D4C2FF", "FF4D6D", "FF7A00", "FFD60A", "FFE7A0", "C9971C", "2ECC71", "00B4D8", "7DF9FF", "3A86FF", "FF006E", "FF2BD6", "30264A", "5B3FA8", "0B3D91", "101018"]
 
-private let ayuStudioSymbols: [String] = ["sparkles", "star.fill", "heart.fill", "flame.fill", "bolt.fill", "crown.fill", "moon.stars.fill", "sun.max.fill", "snowflake", "leaf.fill", "pawprint.fill", "gamecontroller.fill", "music.note", "headphones", "airplane", "paperplane.fill", "eye.fill", "theatermasks.fill", "wand.and.stars", "diamond.fill", "shield.fill", "checkmark.seal.fill", "hare.fill", "tortoise.fill", "ant.fill", "ladybug.fill", "fish.fill", "drop.fill", "cloud.fill", "atom", "infinity", "hand.peace.fill", "gift.fill", "balloon.2.fill", "party.popper.fill", "camera.fill", "lock.fill", "globe", "cpu", "terminal.fill"]
+private let ayuStudioSymbols: [String] = ["sparkles", "star.fill", "heart.fill", "flame.fill", "bolt.fill", "crown.fill", "moon.stars.fill", "sun.max.fill", "snowflake", "leaf.fill", "pawprint.fill", "gamecontroller.fill", "music.note", "headphones", "airplane", "paperplane.fill", "eye.fill", "theatermasks.fill", "wand.and.stars", "diamond.fill", "shield.fill", "hare.fill", "tortoise.fill", "ant.fill", "ladybug.fill", "fish.fill", "drop.fill", "cloud.fill", "atom", "infinity", "hand.peace.fill", "gift.fill", "balloon.2.fill", "party.popper.fill", "camera.fill", "lock.fill", "globe", "cpu", "terminal.fill"]
 
 final class AyuBadgeStudioView: UIView, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate, UIDocumentPickerDelegate, UITextFieldDelegate {
     private var ayuLastTouchX: CGFloat = 0.0

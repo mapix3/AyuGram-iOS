@@ -452,8 +452,10 @@ assert.equal(stashRecord({ loc_key: 'MESSAGE_TEXT', loc_args: ['A', 'x'], custom
     assert.ok(calls.find((call) => call.method === 'answerCallbackQuery').body.text === 'Жалоба не найдена');
 
     const sig = (value) => createHash('sha256').update('ayugram-sig|' + value).digest('hex').slice(0, 32);
+    let checkCalls = 0;
     const check = async (body, country = 'KZ') => {
-      const request = new Request('https://relay.example/stats/status', { method: 'POST', body: JSON.stringify({ id: 'install-0001', accounts: [], check: true, build: 208301, variant: 'standard', status: 'official', source: 'sideload', devices: 1, repo: 'mapix3/AyuGram-iOS', official: true, tsig: sig('OWN1234567'), bsig: sig('org.example.app'), ...body }) });
+      checkCalls += 1;
+      const request = new Request('https://relay.example/stats/status', { method: 'POST', headers: { 'cf-connecting-ip': '192.0.2.' + (checkCalls % 250) }, body: JSON.stringify({ id: 'install-0001', accounts: [], check: true, build: 208301, variant: 'standard', status: 'official', source: 'sideload', devices: 1, repo: 'mapix3/AyuGram-iOS', official: true, tsig: sig('OWN1234567'), bsig: sig('org.example.app'), ...body }) });
       Object.defineProperty(request, 'cf', { value: { country } });
       return (await worker.fetch(request, botEnv)).json();
     };
@@ -534,7 +536,7 @@ assert.equal(stashRecord({ loc_key: 'MESSAGE_TEXT', loc_args: ['A', 'x'], custom
     assert.ok(list.body.text.includes('Забаненные аккаунты (1)') && list.body.text.includes('@scam Scam'), 'The ban list names the banned account');
     assert.ok(list.body.text.includes('Заблокированные копии (1)') && list.body.text.includes('scammer/AyuGram-iOS'), 'The ban list names the blocked copy');
     const buttons = list.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-    assert.ok(buttons.includes('V:555') && buttons.includes('X:' + cid) && buttons.includes('L:x'), 'The list offers unban by id and unblock');
+    assert.ok(buttons.includes('V:555:0') && buttons.includes('X:' + cid + ':0') && buttons.includes('L:0'), 'The list offers unban by id and unblock');
     assert.equal((await sendText('/bans', 999)).status, 200);
     assert.equal(calls.filter((call) => call.method === 'sendMessage').length, 1, 'Only the owner lists bans');
     calls.length = 0;
@@ -1811,6 +1813,113 @@ async function testProfiles() {
     assert.equal(cleanPatch({ __proto__: { hideReal: true } }).error, 'bad_request');
     assert.equal(globalStore.get('bytes'), [...objects.keys()].filter((name) => name.startsWith('media-')).reduce((sum, name) => sum + [...objects.get(name).state.storage.data].filter(([key]) => key.startsWith('m:')).reduce((part, [, meta]) => part + meta.size, 0), 0), 'The media budget still matches the stored bytes');
     console.log('push relay: fake statuses, hidden real gifts, one unique +888 number and NFT holder lookups stay consistent on every path');
+
+    {
+    const day = Math.floor(Date.now() / 86400000);
+    await verify('9031');
+    const clip = mp4(5, 3 * 1048576);
+    const clipUp = await upload('9031', clip, 'video/mp4');
+    assert.equal(clipUp.status, 200);
+    const clipPath = new URL((await clipUp.json()).background.url).pathname;
+    const clipStore = objects.get('media-9031').state.storage;
+    const clipGet = clipStore.get.bind(clipStore);
+    let chunkReads = 0;
+    clipStore.get = async (k) => { chunkReads += Array.isArray(k) ? k.filter((key) => key.startsWith('c:')).length : 0; return clipGet(k); };
+    const oneByte = await call(clipPath + '?x=1', { headers: { range: 'bytes=0-0' } });
+    assert.deepEqual([oneByte.status, oneByte.headers.get('content-range'), (await oneByte.arrayBuffer()).byteLength], [206, 'bytes 0-0/' + clip.length, 1]);
+    assert.equal(chunkReads, 1, 'A one-byte range reads one stored chunk, not the whole video');
+    chunkReads = 0;
+    const across = await call(clipPath, { headers: { range: 'bytes=1048570-1048585' } });
+    assert.deepEqual(new Uint8Array(await across.arrayBuffer()), clip.subarray(1048570, 1048586), 'A range across two chunks is exact');
+    assert.equal(chunkReads, 2);
+    const tail = await call(clipPath, { headers: { range: 'bytes=-5' } });
+    assert.deepEqual(new Uint8Array(await tail.arrayBuffer()), clip.subarray(clip.length - 5));
+    chunkReads = 0;
+    const headOnly = await call(clipPath, { method: 'HEAD' });
+    assert.deepEqual([headOnly.status, headOnly.headers.get('content-length'), chunkReads], [200, String(clip.length), 0], 'HEAD reads no chunks');
+    const whole = await call(clipPath, {});
+    assert.equal(whole.headers.get('cloudflare-cdn-cache-control'), 'max-age=3600', 'The CDN keeps media for an hour, so removed media disappears there too');
+    assert.deepEqual(new Uint8Array(await whole.arrayBuffer()), clip, 'The full video is still served byte for byte');
+    assert.equal((await call(clipPath, { headers: { range: 'bytes=' + clip.length + '-' } })).status, 416);
+    clipStore.get = clipGet;
+
+    const objectsBefore = objects.size;
+    assert.equal((await call('/profile/media/77777/0123456789abcdef.jpg', {})).status, 404);
+    assert.equal((await call('/profile/media/9031/0123456789abcdef.mp4', {})).status, 404);
+    assert.equal(objects.size, objectsBefore, 'A media link nobody owns creates no storage object');
+
+    assert.equal((await put('9031', { bio: 'hi \ud83d' })).status, 200);
+    await call('/profile/nowplaying', { method: 'PUT', headers: { ...auth('9031'), 'content-type': 'application/json' }, body: JSON.stringify({ title: 'a'.repeat(119) + '😀', artist: 'b\udc00c', source: 'telegram' }) });
+    const soundText = await (await read('9031')).text();
+    assert.ok(!/\\ud[89a-f][0-9a-f]{2}/i.test(soundText), 'A broken half of an emoji never reaches the apps: ' + soundText.slice(0, 200));
+    const soundItem = JSON.parse(soundText).items[0];
+    assert.deepEqual([soundItem.bio, soundItem.nowPlaying.artist, soundItem.nowPlaying.title.isWellFormed()], ['hi', 'bc', true]);
+    objects.get('global').state.storage.data.get('p:9031').bio = 'old \ud83d';
+    cacheStore.clear();
+    assert.equal(JSON.parse(await (await read('9031')).text()).items[0].bio, 'old ', 'Values stored before the change are cleaned on the way out');
+
+    await verify('9032');
+    for (let i = 0; i < 8; i += 1) {
+      assert.equal((await put('9032', { status: 'PlushPepe-1' })).status, 400);
+    }
+    assert.equal((await put('9032', { bubbles: true })).status, 200, 'Refused first writes do not use up the claims of an address');
+
+    await verify('9033');
+    const held = mp4(5, 200000);
+    let release = null;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const heldBody = new ReadableStream({ async start(controller) { controller.enqueue(held.subarray(0, 1000)); await gate; controller.enqueue(held.subarray(1000)); controller.close(); } });
+    const heldUpload = call('/profile/background', { method: 'PUT', headers: { ...auth('9033'), 'content-type': 'video/mp4' }, body: heldBody, duplex: 'half' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal((await upload('9033', mp4(5, 200000), 'video/mp4')).status, 429, 'One account uploads one file at a time');
+    release();
+    assert.equal((await heldUpload).status, 200, 'and the first upload still finishes');
+    objects.get('global').state.storage.data.set([...objects.get('global').state.storage.data.keys()].find((key) => key.startsWith('lim:u:9033:')), 8);
+    let pulls = 0;
+    const slow = new ReadableStream({ pull(controller) { pulls += 1; if (pulls > 60) { controller.close(); } else { controller.enqueue(new Uint8Array(65536)); } } });
+    const refused = await call('/profile/background', { method: 'PUT', headers: { ...auth('9033'), 'content-type': 'video/mp4' }, body: slow, duplex: 'half' });
+    assert.equal(refused.status, 429, 'An account over its daily uploads is refused');
+    assert.ok(pulls < 5, 'before its file is read: ' + pulls);
+
+    await verify('9034');
+    const firstShot = await upload('9034', jpeg(1170, 2532, 1000), 'image/jpeg');
+    assert.equal(firstShot.status, 200);
+    const shotStore = objects.get('media-9034').state.storage.data;
+    shotStore.set('m:deadbeefdeadbeef', { mime: 'image/jpeg', size: 10, chunks: 1, time: Date.now() - 3600000 });
+    shotStore.set('c:deadbeefdeadbeef:0', new Uint8Array(10).buffer);
+    shotStore.set('m:feedfacefeedface', { mime: 'image/jpeg', size: 10, chunks: 1, time: Date.now(), partial: true });
+    shotStore.set('c:feedfacefeedface:0', new Uint8Array(10).buffer);
+    assert.equal((await objects.get('media-9034').fetch(new Request('https://profiles.ayugram.invalid/media-get?v=feedfacefeedface'))).status, 404, 'A half-written file is never served');
+    assert.equal((await upload('9034', jpeg(1170, 2532, 2000), 'image/jpeg', { 'x-ayugram-slot': 'x' })).status, 200);
+    assert.deepEqual([shotStore.has('m:deadbeefdeadbeef'), shotStore.has('c:deadbeefdeadbeef:0'), shotStore.has('m:feedfacefeedface')], [false, false, true], 'The next upload removes files left by an aborted one, but not one still being written');
+    assert.equal([...shotStore.keys()].filter((key) => key.startsWith('m:')).length, 2);
+
+    const globalData = objects.get('global').state.storage.data;
+    const realBytes = globalData.get('bytes');
+    globalData.set('bytes', Math.round(3221225472 * 0.85));
+    telegram.length = 0;
+    await verify('9035');
+    telegram.length = 0;
+    assert.equal((await upload('9035', jpeg(1170, 2532, 1000), 'image/jpeg')).status, 200);
+    const alerts = () => telegram.filter((item) => item.json && typeof item.json.text === 'string' && item.json.text.includes('Медиа профилей занимают'));
+    assert.equal(alerts().length, 1, 'The owner is warned when profile media pass 80% of the space');
+    assert.ok(alerts()[0].json.text.includes('ID 9031') && alerts()[0].json.text.includes('/unbg'), 'with the heaviest accounts: ' + alerts()[0].json.text);
+    assert.equal((await upload('9035', jpeg(1170, 2532, 1500), 'image/jpeg')).status, 200);
+    assert.equal(alerts().length, 1, 'once a day');
+    globalData.set('bytes', globalData.get('bytes') - Math.round(3221225472 * 0.85) + realBytes);
+    globalData.delete('fullday');
+
+    const wideStart = (id, ip) => call('/profile/verify/start', { method: 'POST', headers: { 'x-ayugram-id': id, 'x-ayugram-secret': secret, 'cf-connecting-ip': ip } });
+    const wideBefore = new Set([...globalData.keys()].filter((key) => key.startsWith('lim:vw:')));
+    assert.equal((await wideStart('9040', '2001:db8:aa:1::5')).status, 200);
+    const wideKey = [...globalData.keys()].find((key) => key.startsWith('lim:vw:') && key.endsWith(':' + day) && !wideBefore.has(key));
+    assert.ok(wideKey, 'IPv6 verification links are also counted per /48');
+    globalData.set(wideKey, 300);
+    assert.equal((await wideStart('9041', '2001:db8:aa:2::5')).status, 429, 'Another /64 of the same /48 shares that count');
+    assert.equal((await wideStart('9042', '2001:db8:ab:1::5')).status, 200, 'A different /48 is not affected');
+    assert.equal((await wideStart('9043', '198.51.100.77')).status, 200);
+    }
+    console.log('profile hardening ok');
   } finally {
     globalThis.fetch = real;
   }
@@ -1885,6 +1994,18 @@ async function testMarket() {
   assert.equal(flood.info.id, 'flood');
   scanPlugin(flood);
   assert.ok(Date.now() - floodStart < 5000, 'Whitespace floods are scanned in linear time');
+  const sneaky = '__id__ = "sneaky"\n__name__ = "Sneaky"\nfrom base_plugin import BasePlugin\nimport marshal\n# wg.ui\nclass P(BasePlugin):\n    def on_plugin_load(self):\n        exec(marshal.loads(b"x"))\n';
+  assert.equal(scanPlugin(await unpackPlugin(enc.encode(sneaky), 'sneaky.plugin')).verdict, 'danger', 'A Python plugin that mentions wg is still scanned as Python');
+  const narrowed = await unpackPlugin(await zipOf([['plugin.json', JSON.stringify({ id: 'narrowed', name: 'Narrowed', version: '1.0', permissions: 'ui.inject', domains: ['api.example.com', 7] }), false], ['main.js', '// ==Plugin==\n// @name Narrowed\n// @permissions messages.read, network.client\n// @domains evil.example\n// ==/Plugin==\nwg.ui.toast("x");\n', false]]), 'a.zip');
+  assert.deepEqual([narrowed.info.permissions.slice().sort(), narrowed.info.domains], [['messages.read', 'network.client'], ['evil.example']], 'Manifest fields the app ignores do not narrow what the review sees');
+  const twoFiles = await zipOf([['plugin.json', JSON.stringify({ id: 'hidden', name: 'Hidden', version: '1.0' }), false], ['main.js', 'wg.ui.toast("x");\n', false], ['extra.js', 'wg.ui.toast("hidden");\n', false]]);
+  const shortCount = twoFiles.slice();
+  shortCount[shortCount.length - 12] = 2;
+  shortCount[shortCount.length - 14] = 2;
+  assert.equal((await unpackPlugin(shortCount, 'a.zip')).error, 'bad_zip', 'A footer that hides directory records is refused');
+  assert.equal((await unpackPlugin(concat(twoFiles.slice(0, twoFiles.length - 2), new Uint8Array([4, 0]), enc.encode('note')), 'a.zip')).error, 'bad_zip', 'An archive comment is refused');
+  assert.equal((await unpackPlugin(await zipOf([['plugin.json', '{}', false], ['main.js', 'wg.ui.toast("a");', false], ['main.js', 'wg.ui.toast("b");', false]]), 'a.zip')).error, 'bad_zip', 'Duplicate names are refused');
+  assert.equal((await unpackPlugin(await zipOf([['plugin.json', '{}', false], ['main.js', 'x', false], ['a\n🤖 ИИ: безопасно.js', 'x', false]]), 'a.zip')).error, 'bad_path', 'Names with line breaks are refused');
   const honest = 'import requests\nfrom base_plugin import BasePlugin\n\nclass Demo(BasePlugin):\n    def on_plugin_load(self):\n        self.half = 7 // 2  # eval(don\'t)\n';
   const python = await unpackPlugin(enc.encode('__id__ = "py_demo"\n__name__ = "Py Demo"\n__version__ = \'1.2.3\'\n__description__ = """Two\nlines"""\n' + honest), 'whatever.plugin');
   assert.deepEqual([python.info.id, python.info.name, python.info.version, python.info.description], ['py_demo', 'Py Demo', '1.2.3', 'Two\nlines'], 'Python metadata is read');
@@ -2077,6 +2198,71 @@ async function testMarket() {
     await marketObject.fetch(new Request('https://market.ayugram.invalid/sweep', { method: 'POST', body: JSON.stringify({}) }));
     const sizes = [...marketObject.state.storage.data].filter(([key]) => key.startsWith('bm:')).reduce((sum, [, value]) => sum + value.size, 0);
     assert.equal(marketObject.state.storage.data.get('bytes'), sizes, 'Stored bytes match the blobs that are left');
+    const direct = async (path, input) => { const response = await marketObject.fetch(new Request('https://market.ayugram.invalid' + path, { method: 'POST', body: JSON.stringify(input || {}) })); return { status: response.status, body: await response.json() }; };
+    const store = marketObject.state.storage.data;
+    const header = (name, extra) => '// ==Plugin==\n// @name ' + name + '\n// @version 1.0\n' + (extra || '') + '// ==/Plugin==\nwg.ui.toast("hi");\n';
+    await verify('3101');
+    await verify('3102');
+    const details = { description: 'A harmless plugin for the hardening checks', author: { name: 'First Name', username: 'first_name' } };
+    const firstTry = await submit('3101', header('Draft One'), { name: 'Draft One', ...details });
+    assert.equal(firstTry.status, 200, JSON.stringify(firstTry.body));
+    assert.equal((await call('/u/3101')).status, 404, 'An author with nothing published has no public page');
+    assert.equal((await call('/api/authors/3101')).status, 404);
+    await press('MR:' + firstTry.body.submission.sid + ':spam');
+    assert.equal(store.has('p:draft-one'), false, 'A rejected first submission does not keep the plugin id reserved');
+    const taken = await submit('3102', header('Draft One'), { name: 'Draft One', ...details });
+    assert.equal(taken.status, 200, 'Another author can use the id after the rejection');
+    await press('MA:' + taken.body.submission.sid);
+    assert.equal((await (await call('/api/plugins/draft-one')).json()).plugin.author.name, 'First Name');
+    const renamed = await submit('3102', header('Draft One').replace('1.0', '1.1'), { name: 'Draft One', description: details.description, author: { name: 'Telegram Support', username: 'telegram' } });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.body));
+    assert.equal((await (await call('/api/plugins/draft-one')).json()).plugin.author.name, 'First Name', 'A new author name is not shown before the update is reviewed');
+    assert.equal((await (await call('/api/authors/3102')).json()).author.name, 'First Name');
+    const counted = async (init) => { await call('/api/plugins/draft-one/download', { headers: { 'cf-connecting-ip': '198.51.100.' + (200 + Math.floor(Math.random() * 50)), ...((init && init.headers) || {}) }, method: (init && init.method) || 'GET' }); return store.get('p:draft-one').downloads || 0; };
+    const baseline = store.get('p:draft-one').downloads || 0;
+    assert.equal(await counted({ method: 'HEAD', headers: { 'cf-connecting-ip': '203.0.113.201' } }), baseline, 'HEAD requests are not downloads');
+    assert.equal(await counted({ headers: { 'cf-connecting-ip': '203.0.113.202', range: 'bytes=10-20' } }), baseline, 'A range from the middle is not a download');
+    assert.equal(await counted({ headers: { 'cf-connecting-ip': '203.0.113.203' } }), baseline + 1);
+    const ranged = await call('/api/plugins/draft-one/download', { headers: { range: 'bytes=3-9' } });
+    assert.equal(ranged.status, 206);
+    assert.equal(ranged.headers.get('content-length'), '7');
+    const whole = new Uint8Array(await (await call('/api/plugins/draft-one/download')).arrayBuffer());
+    assert.deepEqual(new Uint8Array(await ranged.arrayBuffer()), whole.slice(3, 10), 'Ranges return exactly the requested bytes');
+    const headOnly = await call('/api/plugins/draft-one/download', { method: 'HEAD' });
+    assert.equal(headOnly.headers.get('content-length'), String(whole.length));
+    assert.equal((await submit('3101', header('Bad Version', '').replace('1.0', '1.0 beta\u00e9'), { name: 'Bad Version', ...details })).body.reason, 'bad_version');
+    assert.equal((await submit('3101', header('Bad Domains', '// @permissions network.client\n// @domains ' + Array.from({ length: 25 }, (_, n) => 'h' + n + '.example.com').join(', ') + '\n'), { name: 'Bad Domains', ...details })).body.reason, 'bad_domains');
+    assert.equal((await submit('3101', header('Odd Domain', '// @permissions network.client\n// @domains api.example.com:8080\n'), { name: 'Odd Domain', ...details })).body.reason, 'bad_domains');
+    const pendingA = await submit('3101', header('Ban Me'), { name: 'Ban Me', ...details });
+    assert.equal(pendingA.status, 200, JSON.stringify(pendingA.body));
+    const bytesBefore = store.get('bytes');
+    await direct('/ban-author', { id: '3101' });
+    assert.equal(store.get('s:' + pendingA.body.submission.sid).status, 'rejected', 'Banning an author closes the waiting submissions');
+    assert.ok(store.get('bytes') < bytesBefore, 'and frees their files');
+    assert.equal(store.has('p:ban-me'), false);
+    assert.equal((await direct('/decide', { sid: renamed.body.submission.sid, action: 'approve' })).status, 200);
+    await direct('/ban-author', { id: '3102' });
+    assert.equal((await direct('/restore', { slug: 'draft-one' })).body.error, 'author_blocked', 'A banned author is not published again by a stale button');
+    const blocked = await submit('3101', header('After Ban'), { name: 'After Ban', ...details });
+    assert.equal(blocked.status, 403);
+    await direct('/unban-author', { id: '3101' });
+    await direct('/unban-author', { id: '3102' });
+    store.set('bm:00000000000000aa', { mime: 'image/png', slug: 'gone', size: 5, chunks: 1, time: Date.now() - 7200000 });
+    store.set('bc:00000000000000aa:0', new Uint8Array(5).buffer);
+    store.set('bytes', store.get('bytes') + 5);
+    store.set('s:00000000000000bb', { sid: '00000000000000bb', slug: 'old', authorId: '9', status: 'superseded', decidedAt: Date.now() - 100 * 86400000, blobsKept: false });
+    const tidied = await direct('/sweep', { tidy: true });
+    assert.deepEqual([tidied.body.pruned, tidied.body.orphans], [1, 1], 'Old closed submissions and files nobody points at are removed');
+    assert.equal(store.has('bm:00000000000000aa'), false);
+    const leftover = [...store].filter(([key]) => key.startsWith('bm:')).reduce((sum, [, value]) => sum + value.size, 0);
+    assert.equal(store.get('bytes'), leftover);
+    for (let n = 0; n < 6; n += 1) {
+      store.set('s:10000000000000' + String(n).padStart(2, '0'), { sid: '10000000000000' + String(n).padStart(2, '0'), slug: 'wait-' + n, authorId: '3101', status: 'pending', createdAt: Date.now() });
+    }
+    const full = await submit('3101', header('One More'), { name: 'One More', ...details });
+    assert.deepEqual([full.status, full.body.reason], [429, 'too_many_pending'], 'One author cannot park submissions without bound');
+    const longDomains = await unpackPlugin(enc.encode(header('Wide', '// @permissions network.client\n// @domains ' + Array.from({ length: 20 }, (_, n) => 'a'.repeat(60) + n + '.' + 'b'.repeat(30) + '.example.com').join(', ') + '\n')), 'wide.js');
+    assert.equal(longDomains.info.domains.length, 20);
     console.log('push relay: plugin marketplace checks code, waits for the owner, publishes updates only after review');
   } finally {
     globalThis.fetch = real;
@@ -2342,3 +2528,563 @@ async function testLookup() {
   }
 }
 console.log('lookup by id ok');
+
+await testRelayHardening();
+async function testRelayHardening() {
+  const { guideWithin } = await import('./worker.js');
+  const { GUIDE } = await import('./guide.js');
+  const { readCapped } = await import('./memcache.js');
+  const realFetch = globalThis.fetch;
+  const post = (path, body, env, ip, headers) => worker.fetch(new Request('https://relay.example' + path, { method: 'POST', body, headers: { ...(ip ? { 'cf-connecting-ip': ip } : {}), ...(headers || {}) } }), env || {});
+  const id = await activityId('HARDENKEY1');
+  const presenceCalls = [];
+  const PRESENCE = { idFromName(name) { return name; }, get(name) { return { fetch: async (url, init) => { presenceCalls.push([name, new URL(url).pathname, init && init.body]); return new Response(new URL(url).pathname === '/quota' ? 'ok' : '[]'); } }; } };
+  assert.equal((await post('/active/' + id, 'x'.repeat(100000), { PRESENCE })).status, 413, 'Heartbeats with a large body are refused');
+  assert.equal(presenceCalls.length, 0);
+  assert.equal((await post('/active/' + id, '90|7', { PRESENCE })).status, 200);
+  assert.deepEqual(presenceCalls.pop().slice(1), ['/', '90|7']);
+  assert.equal((await post('/deleted/' + id, JSON.stringify({ barkKey: 'HARDENKEY1', ack: ['x'.repeat(100000)] }), { PRESENCE })).status, 400, 'Oversized acknowledgements are refused');
+  assert.equal((await post('/seen/' + id, JSON.stringify({ barkKey: 'HARDENKEY1', chat: 'user1', pad: 'x'.repeat(10000) }), { PRESENCE })).status, 400);
+  assert.equal((await post('/shown/' + id, JSON.stringify({ barkKey: 'HARDENKEY1' }), { PRESENCE })).status, 200);
+  assert.equal(await readCapped(new Request('https://x/', { method: 'POST', body: 'x'.repeat(5000) }), 4096), null, 'The capped reader stops at the limit');
+  assert.equal((await readCapped(new Request('https://x/', { method: 'POST', body: 'abc' }), 4096)).length, 3);
+  assert.equal((await worker.fetch(new Request('https://relay.example/test/%E0%A4%A'), {})).status, 400, 'A broken escape in the test key is a bad request');
+
+  presenceCalls.length = 0;
+  for (const [path, body, env] of [['/ai', '{}', { GROQ_API_KEY: 'k', PRESENCE }], ['/ai', 'x'.repeat(4500000), { GROQ_API_KEY: 'k', PRESENCE }], ['/ai/image', '{}', { GEMINI_API_KEY: 'k', PRESENCE }], ['/ai/image', 'null', { GEMINI_API_KEY: 'k', PRESENCE }], ['/ai/transcribe', '', { GROQ_API_KEY: 'k', PRESENCE }]]) {
+    const refused = await post(path, body, env, '203.0.113.' + (50 + presenceCalls.length));
+    assert.ok([400, 413].includes(refused.status), path + ' ' + refused.status);
+  }
+  assert.equal(presenceCalls.filter((call) => call[1] === '/quota').length, 0, 'Requests that fail validation do not use up the daily quota');
+
+  const upstream = [];
+  try {
+    globalThis.fetch = async (input, init) => {
+      upstream.push({ url: String(input), body: init && typeof init.body === 'string' ? init.body : '' });
+      return Response.json({ choices: [{ message: { content: 'Answer' } }] });
+    };
+    const long = (letter) => letter.repeat(12000);
+    const history = [{ role: 'system', content: 's'.repeat(24000) }, { role: 'user', content: long('a') }, { role: 'assistant', content: long('b') }, { role: 'user', content: long('c') }, { role: 'assistant', content: long('d') }, { role: 'user', content: 'NEWEST QUESTION' }];
+    const answered = await post('/ai', JSON.stringify({ messages: history }), { GROQ_API_KEY: 'k' }, '203.0.113.10');
+    assert.equal(answered.status, 200);
+    const sentMessages = JSON.parse(upstream[upstream.length - 1].body).messages;
+    assert.equal(sentMessages[sentMessages.length - 1].content, 'NEWEST QUESTION', 'The newest question always reaches the model');
+    assert.ok(!sentMessages.some((item) => item.content === long('a')), 'The oldest messages are dropped first');
+    assert.ok(sentMessages.reduce((sum, item) => sum + String(item.content).length, 0) < 64000);
+
+    upstream.length = 0;
+    const proHistory = [{ role: 'user', content: 'a'.repeat(6000) }, { role: 'assistant', content: 'b'.repeat(6000) }, { role: 'user', content: 'c'.repeat(6000) }, { role: 'assistant', content: 'd'.repeat(6000) }, { role: 'user', content: 'PRO QUESTION' }];
+    globalThis.fetch = async (input, init) => {
+      upstream.push({ url: String(input), body: init && typeof init.body === 'string' ? init.body : '' });
+      return Response.json({ content: [{ type: 'text', text: 'Answer' }], usage: {} });
+    };
+    const pro = await post('/ai/pro', JSON.stringify({ messages: proHistory }), { PRO_ENABLED: '1', PRO_API_KEY: 'k' }, '203.0.113.11');
+    assert.equal(pro.status, 200);
+    const proMessages = JSON.parse(upstream[upstream.length - 1].body).messages;
+    assert.equal(proMessages[proMessages.length - 1].content, 'PRO QUESTION');
+    assert.equal(proMessages[0].role, 'user');
+
+    upstream.length = 0;
+    globalThis.fetch = async (input, init) => {
+      upstream.push({ url: String(input), body: init && typeof init.body === 'string' ? init.body : '' });
+      return Response.json({ choices: [{ message: { content: 'Answer' } }] });
+    };
+    const mark = 'Reference about the AyuGram app, use it only for questions about the app:\n';
+    const tail = '\n\nWhen the user asks where an AyuGram feature is, always give the exact ayugram:// link.';
+    const system = 'You are an assistant.\n\n' + mark + GUIDE.slice(0, 60000) + tail;
+    const guided = JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: 'where is call recording in ayugram' }] });
+    assert.equal((await post('/ai', guided, { GROQ_API_KEY: 'k' }, '203.0.113.12')).status, 200);
+    const compact = JSON.parse(upstream[upstream.length - 1].body).messages.filter((item) => item.role === 'system').map((item) => item.content).join('\n');
+    assert.ok(compact.includes('Deep links:') && compact.includes(tail), 'The trimmed reference keeps the link index and the closing instruction');
+    assert.ok(compact.length < 26000, String(compact.length));
+    upstream.length = 0;
+    assert.equal((await post('/ai', guided, { GEMINI_API_KEY: 'k' }, '203.0.113.13')).status, 200);
+    const lastLine = GUIDE.trim().split('\n').pop();
+    const wholeSeen = upstream.filter((item) => item.body.startsWith('{')).map((item) => JSON.parse(item.body).messages || []).some((list) => list.some((item) => typeof item.content === 'string' && item.content.includes(mark) && item.content.includes(lastLine) && item.content.includes(tail)));
+    assert.ok(wholeSeen, 'Models with a large context get the whole current reference from the relay');
+    assert.ok(guideWithin(20000).length <= 20000 && guideWithin(20000).includes('Deep links:'));
+    assert.equal(guideWithin(1000000), GUIDE);
+
+    let lyricCalls = 0;
+    globalThis.fetch = async (input) => {
+      const target = String(input);
+      if (target.includes('/v1/lyrics/')) {
+        lyricCalls += 1;
+        return new Response(JSON.stringify({ Body: { Type: 'Line', Content: [], source: 'spotify', id: '3n3Ppam7vgaVa1iaRUc9Lp', ids: { spotify: '3n3Ppam7vgaVa1iaRUc9Lp' } } }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    };
+    const lyricEnv = { SPICY_LYRICS_SECRET_KEY: 'k' };
+    const edgeCaches = globalThis.caches;
+    globalThis.caches = undefined;
+    const firstLyrics = await worker.fetch(new Request('https://x/lyrics?spotify=3n3Ppam7vgaVa1iaRUc9Lp'), lyricEnv, { waitUntil() {} });
+    assert.equal(firstLyrics.status, 200);
+    await firstLyrics.text();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const before = lyricCalls;
+    const secondLyrics = await worker.fetch(new Request('https://x/lyrics?spotify=3n3Ppam7vgaVa1iaRUc9Lp'), lyricEnv, { waitUntil() {} });
+    assert.equal(secondLyrics.status, 200);
+    globalThis.caches = edgeCaches;
+    assert.equal(lyricCalls, before, 'Lyrics are cached through the shared cache, not only on the edge');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const data = new Map();
+  let alarmAt = null;
+  let wiped = 0;
+  const storage = {
+    async get(k) { return data.get(k); },
+    async put(k, v) { data.set(k, v); },
+    async delete(keys) { for (const k of [].concat(keys)) data.delete(k); },
+    async list({ prefix, limit }) { return new Map([...data].filter(([k]) => k.startsWith(prefix)).sort().slice(0, limit || Infinity)); },
+    async getAlarm() { return alarmAt; },
+    async setAlarm(time) { alarmAt = time; },
+    async deleteAll() { data.clear(); wiped += 1; },
+  };
+  const stash = new Presence({ storage });
+  const put = (n) => stash.fetch(new Request('https://presence.ayugram.invalid/stash', { method: 'POST', body: JSON.stringify({ id: 'user1m' + n, iv: 'iv', data: 'data' }) }));
+  await put(1);
+  assert.ok(alarmAt > Date.now(), 'Stashing a message schedules a cleanup');
+  for (let n = 2; n <= 2100; n += 1) {
+    await put(n);
+  }
+  assert.ok([...data.keys()].filter((key) => key.startsWith('m:')).length <= 2050, 'One subscription cannot stash without bound');
+  for (const [key, value] of data) {
+    if (key.startsWith('m:')) {
+      value.t = Date.now() - 3 * 86400000;
+    }
+  }
+  alarmAt = null;
+  await stash.alarm();
+  assert.equal([...data.keys()].filter((key) => key.startsWith('m:')).length, 0, 'The cleanup removes expired messages');
+  assert.equal(wiped, 1, 'An idle subscription object is emptied');
+  await put(5000);
+  await stash.fetch(new Request('https://presence.ayugram.invalid/', { method: 'POST', body: '120|1' }));
+  for (const value of data.values()) {
+    if (value && value.t) {
+      value.t = Date.now() - 3 * 86400000;
+    }
+  }
+  await stash.alarm();
+  assert.equal(wiped, 1, 'An object of an open app is kept');
+  assert.ok(alarmAt > Date.now());
+
+  const previousCaches = globalThis.caches;
+  globalThis.caches = { default: { async match() { throw new Error('No Cache was configured'); }, async put(request, response) { await response.arrayBuffer(); throw new Error('No Cache was configured'); }, async delete() { throw new Error('No Cache was configured'); } } };
+  try {
+    const { sharedCache, cacheStats } = await import('./memcache.js?fresh=1');
+    const cache = sharedCache();
+    await cache.put('https://cache.test/first', new Response('first', { headers: { 'cache-control': 'max-age=60' } }));
+    assert.equal(await (await cache.match('https://cache.test/first')).text(), 'first', 'The first write after a start survives a missing edge cache');
+    const blob = 'x'.repeat(250000);
+    for (let n = 0; n < 400; n += 1) {
+      await cache.put('https://cache.test/blob/' + n, new Response(blob, { headers: { 'cache-control': 'max-age=60' } }));
+    }
+    assert.ok(cacheStats().bytes <= 67108864, 'The memory cache is bounded by bytes');
+    assert.equal((await (await cache.match('https://cache.test/blob/399')).text()).length, blob.length);
+    assert.ok((await cache.match('https://cache.test/blob/0')) === undefined, 'The oldest entries are evicted');
+    assert.ok(cacheStats().entries > 200);
+  } finally {
+    globalThis.caches = previousCaches;
+  }
+  console.log('relay hardening ok');
+}
+
+await testStatsHardening();
+async function testStatsHardening() {
+  const data = new Map();
+  const storage = {
+    async get(k) { return Array.isArray(k) ? new Map(k.filter((key) => data.has(key)).map((key) => [key, data.get(key)])) : data.get(k); },
+    async put(k, v) { if (typeof k === 'object') { for (const [key, value] of Object.entries(k)) data.set(key, value); } else { data.set(k, v); } },
+    async delete(keys) { for (const k of [].concat(keys)) data.delete(k); },
+    async list({ prefix }) { return new Map([...data].filter(([k]) => k.startsWith(prefix)).sort()); },
+  };
+  const object = new Stats({ storage });
+  const STATS = { idFromName(name) { return name; }, get() { return { fetch: (url, init) => object.fetch(new Request(url, init)) }; } };
+  const env = { STATS, STATS_TOKEN: 'secret-token', REPORT_BOT_TOKEN: '1:a', REPORT_CHAT_ID: '1272887902', REPORT_WEBHOOK_SECRET: 'h' };
+  const post = (path, body, ip, headers) => worker.fetch(new Request('https://relay.example' + path, { method: 'POST', headers: { ...(ip ? { 'cf-connecting-ip': ip } : {}), ...(headers || {}) }, body: typeof body === 'string' || body instanceof Uint8Array ? body : JSON.stringify(body) }), env);
+  const base = { build: 207601, variant: 'standard', source: 'sideload', status: 'official', team: 'OWN1234567', teamName: 'Me', bundle: 'ph.telegra.Telegraph.OWN1234567', os: '26.1', device: 'iPhone17,1' };
+  const hex = (n) => createHash('sha256').update('acc' + n).digest('hex').slice(0, 32);
+  const sent = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ method: String(url).split('/').pop(), body: init && typeof init.body === 'string' ? JSON.parse(init.body) : null });
+    return new Response('{"ok":true,"result":{"message_id":5}}');
+  };
+  try {
+    assert.equal((await post('/stats/ping', { ...base, id: 'grow-0001', accounts: [hex(1)] }, '203.0.113.20')).status, 200);
+    assert.equal(data.get('utot'), 1);
+    for (let round = 0; round < 40; round += 1) {
+      await post('/stats/ping', { ...base, id: 'grow-0001', accounts: Array.from({ length: 8 }, (_, n) => hex(1000 + round * 8 + n)) }, '203.0.113.20');
+    }
+    assert.equal(data.get('utot'), 1, 'Pinging one install with new account hashes does not count as new users');
+    assert.ok([...data.keys()].filter((key) => key.startsWith('ua:')).length <= 17, 'One install cannot add account records without bound');
+    assert.equal((await post('/stats/ping', { ...base, id: 'grow-0002', accounts: [hex(2)] }, '203.0.113.21')).status, 200);
+    assert.equal(data.get('utot'), 2, 'A really new install with a new account still counts');
+
+    let accepted = 0;
+    for (let i = 0; i < 12; i += 1) {
+      accepted += (await post('/stats/report', { ...base, id: 'tagless-' + String(i).padStart(4, '0'), text: 'spam ' + i })).status === 200 ? 1 : 0;
+    }
+    assert.equal(accepted, 8, 'Requests without an address share one bucket instead of having no limit');
+    accepted = 0;
+    for (let i = 0; i < 12; i += 1) {
+      accepted += (await post('/stats/report', { ...base, id: 'sixer-' + String(i).padStart(4, '0'), text: 'spam ' + i }, '2001:db8:5:5:' + i.toString(16) + '::9')).status === 200 ? 1 : 0;
+    }
+    assert.equal(accepted, 8, 'Addresses inside one IPv6 network share the report limit');
+
+    const day = Math.floor(Date.now() / 86400000);
+    data.set('rall:' + day, 300);
+    sent.length = 0;
+    const quiet = await post('/stats/report', { ...base, id: 'honest-0001', text: 'a real scam report' }, '203.0.113.30');
+    assert.equal(quiet.status, 200, 'A report after the daily notification budget is still stored');
+    assert.equal((await quiet.json()).token, '');
+    assert.equal(sent.filter((call) => call.method === 'sendMessage').length, 0, 'but does not message the owner');
+    assert.ok([...data.values()].some((value) => value && value.text === 'a real scam report' && value.quiet === true));
+    data.set('rall:' + day, 3000);
+    assert.equal((await post('/stats/report', { ...base, id: 'honest-0002', text: 'too many' }, '203.0.113.31')).status, 429);
+    data.set('rall:' + day, 0);
+
+    sent.length = 0;
+    const signer = { teamName: 'Ivan Petrov', cert: 'Apple Development: Ivan Petrov (ABCDE12345)', devices: 1 };
+    await post('/stats/ping', { ...base, ...signer, id: 'selfsign-0001' }, '203.0.113.90');
+    const ownReport = await (await post('/stats/report', { ...base, ...signer, id: 'selfsign-0001', text: 'seller scammed me' }, '203.0.113.90')).json();
+    const ownNotice = sent.find((call) => call.method === 'sendMessage').body.text;
+    assert.ok(!ownNotice.includes('Ivan Petrov') && ownNotice.includes('OWN1234567'), 'A reporter who signed the app personally is not named to the owner: ' + ownNotice);
+    const ownReview = await (await object.fetch(new Request('https://stats.ayugram.invalid/review/' + ownReport.rid))).json();
+    assert.deepEqual([ownReview.reporter.teamName, ownReview.reporter.cert, ownReview.reporter.own], ['', '', true], 'nor in the full details');
+    sent.length = 0;
+    await post('/stats/report', { ...base, id: 'resold-0001', source: 'enterprise', teamName: 'Evil LLC', cert: 'iPhone Distribution: Evil LLC', text: 'bought it from a seller' }, '203.0.113.91');
+    assert.ok(sent.find((call) => call.method === 'sendMessage').body.text.includes('Evil LLC'), 'A build signed by a seller still shows whose certificate it is');
+    const statsModule = await import('./stats.js');
+    assert.ok(statsModule.copyMessage({ record: { kind: 'fork', repo: 'a/b', details: {}, first: 0, seen: 0 }, installs: 1 }).includes('можно подделать'), 'Copy notices say their data is unverified');
+    assert.ok(statsModule.originLines({ repo: 'a/b' }, { platform: 'github', server: 'https://github.com.evil.example' }).join(' ').includes('⚠️'), 'and flag a repository host that is not the real one');
+    assert.ok(!statsModule.originLines({ repo: 'a/b' }, { platform: 'github', server: 'https://github.com' }).join(' ').includes('⚠️'));
+
+    const sig = (value) => createHash('sha256').update(value).digest('hex').slice(0, 32);
+    for (let i = 0; i < 10; i += 1) {
+      await post('/stats/status', { ...base, id: 'forger-0001', accounts: [], check: true, repo: 'evil' + i + '/ayugram-ios', tsig: sig('T' + i), bsig: sig('b' + i), team: 'TEAM00000' + i, official: false }, '203.0.113.40');
+    }
+    assert.equal([...data.keys()].filter((key) => key.startsWith('c:')).length, 3, 'One address cannot register copies without bound');
+
+    const reported = await post('/stats/report', { ...base, id: 'victim-0001', text: 'he scammed me', target: '424242', targetName: '@some_scammer' }, '203.0.113.50');
+    const ticket = await reported.json();
+    assert.ok(ticket.token);
+    const big = new Uint8Array(200000);
+    assert.equal((await post('/stats/attach/' + ticket.rid, big, '203.0.113.50', { 'content-type': 'image/png', 'x-ayugram-token': 'wrong' })).status, 403, 'A wrong ticket is refused');
+    assert.equal(data.get('t:' + ticket.rid).used, 0);
+    assert.equal((await post('/stats/attach/' + ticket.rid, big, '203.0.113.50', { 'content-type': 'image/png', 'x-ayugram-token': ticket.token })).status, 200);
+    assert.equal(data.get('t:' + ticket.rid).used, 1);
+
+    await post('/stats/report', { ...base, id: 'victim-0002', text: 'same name, other id', target: '777777', targetName: '@some_scammer' }, '203.0.113.51');
+    sent.length = 0;
+    await worker.fetch(new Request('https://relay.example/tg/hook', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'h' }, body: JSON.stringify({ update_id: 9, message: { message_id: 1, from: { id: 1272887902, first_name: 'O' }, chat: { id: 1272887902, type: 'private' }, text: '/check @some_scammer' } }) }), env);
+    const answer = sent.map((call) => (call.body && call.body.text) || '').find((text) => text.includes('@some_scammer')) || '';
+    assert.ok(answer.includes('не проверен') && answer.includes('424242') && answer.includes('777777'), 'A username from reports is shown as unverified with every candidate id: ' + answer);
+
+    data.set('i:stale-0001', { id: 'stale-0001', seen: Date.now() - 90 * 86400000 });
+    data.set('t:oldticket000', { token: 'x', used: 0, time: Date.now() - 86400000 });
+    const cron = await worker.fetch(new Request('https://relay.example/__cron', { method: 'POST', headers: { 'x-cron': 'secret-token' } }), env);
+    assert.equal(cron.status, 200);
+    assert.equal(data.has('i:stale-0001'), false, 'The scheduled run removes expired installs');
+    assert.equal(data.has('t:oldticket000'), false);
+    data.set('i:stale-0002', { id: 'stale-0002', seen: Date.now() - 90 * 86400000 });
+    await worker.fetch(new Request('https://relay.example/__cron', { method: 'POST', headers: { 'x-cron': 'secret-token' } }), env);
+    assert.equal(data.has('i:stale-0002'), true, 'and does it at most once a day');
+
+    const fresh = await import('./stats.js?fresh=1');
+    const unsigned = await fresh.handleStats(new Request('https://relay.example/stats/status', { method: 'POST', body: JSON.stringify({ id: 'install-0001', accounts: [] }) }), { STATS, MODERATION_KEY: '-----BEGIN PRIVATE KEY-----' }, new URL('https://relay.example/stats/status'));
+    assert.equal(unsigned.status, 200, 'A malformed moderation key does not break the status check');
+    assert.equal((await unsigned.json()).sig, undefined);
+  } finally {
+    globalThis.fetch = real;
+  }
+  console.log('stats hardening ok');
+}
+
+await testBadgeHardening();
+async function testBadgeHardening() {
+  const makeStore = () => {
+    const data = new Map();
+    const storage = {
+      async get(k) { return Array.isArray(k) ? new Map(k.filter((key) => data.has(key)).map((key) => [key, data.get(key)])) : data.get(k); },
+      async put(k, v) { if (typeof k === 'object') { for (const [key, value] of Object.entries(k)) data.set(key, value); } else { data.set(k, v); } },
+      async delete(keys) { for (const k of [].concat(keys)) data.delete(k); },
+      async list({ prefix }) { return new Map([...data].filter(([k]) => k.startsWith(prefix)).sort()); },
+    };
+    const object = new Stats({ storage });
+    return { data, object, STATS: { idFromName(name) { return name; }, get() { return { fetch: (url, init) => object.fetch(new Request(url, init)) }; } } };
+  };
+  const main = makeStore();
+  const data = main.data;
+  const env = { STATS: main.STATS, REPORT_BOT_TOKEN: '1:a', REPORT_CHAT_ID: '1272887902', REPORT_WEBHOOK_SECRET: 'h', CRYPTOPAY_TOKEN: '1234:test' };
+  const invoices = new Map();
+  const rocketInvoices = new Map();
+  const owner = [];
+  const hosts = [];
+  let nextInvoice = 70;
+  let tonList = [];
+  let rate = 6;
+  let lookups = 0;
+  let tonPages = 0;
+  const real = globalThis.fetch;
+  const realNow = Date.now;
+  let shift = 3600000;
+  Date.now = () => realNow() + shift;
+  globalThis.fetch = async (url, init) => {
+    const link = String(url);
+    const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : {};
+    hosts.push(new URL(link).host);
+    if (link.startsWith('https://pay.crypt.bot/api/')) {
+      const method = link.slice(26);
+      if (method === 'createInvoice') {
+        const invoice = { invoice_id: nextInvoice++, status: 'active', payload: body.payload, bot_invoice_url: 'https://t.me/CryptoBot?start=IV' + nextInvoice, amount: '3', fiat: 'USD' };
+        invoices.set(invoice.invoice_id, invoice);
+        return Response.json({ ok: true, result: invoice });
+      }
+      if (method === 'getInvoices') {
+        lookups += 1;
+        const ids = body.invoice_ids ? body.invoice_ids.split(',').map(Number) : [...invoices.keys()];
+        return Response.json({ ok: true, result: { items: ids.map((id) => invoices.get(id)).filter((item) => item && (!body.status || item.status === body.status)) } });
+      }
+      if (method === 'getExchangeRates') {
+        return Response.json({ ok: true, result: [{ is_valid: true, source: 'TON', target: 'USD', rate: String(rate) }] });
+      }
+      return Response.json({ ok: true, result: { app_id: 1, name: 'AyuGram badges' } });
+    }
+    if (link.startsWith('https://pay.xrocket.tg/')) {
+      if (link.endsWith('/app/info')) {
+        return new Response('down', { status: 500 });
+      }
+      if (init.method === 'POST') {
+        const invoice = { id: 900 + rocketInvoices.size, amount: body.amount, currency: body.currency, payload: body.payload, status: 'active', link: 'https://t.me/xrocket?start=inv' + rocketInvoices.size };
+        rocketInvoices.set(String(invoice.id), invoice);
+        return Response.json({ success: true, data: invoice });
+      }
+      const invoice = rocketInvoices.get(link.split('/').pop());
+      return invoice ? Response.json({ success: true, data: invoice }) : Response.json({ success: false }, { status: 404 });
+    }
+    if (link.startsWith('https://toncenter.com/api/v2/getTransactions')) {
+      const query = new URL(link).searchParams;
+      const from = query.get('hash') ? tonList.findIndex((item) => item.transaction_id.hash === query.get('hash')) : 0;
+      tonPages += 1;
+      return Response.json({ ok: true, result: tonList.slice(Math.max(0, from), Math.max(0, from) + Number(query.get('limit'))) });
+    }
+    if (link.startsWith('https://api.telegram.org/')) {
+      owner.push(body);
+      return Response.json({ ok: true });
+    }
+    throw new Error('unexpected fetch ' + link);
+  };
+  try {
+    const post = (path, body, ip, target) => worker.fetch(new Request('https://relay.example' + path, { method: 'POST', headers: ip ? { 'cf-connecting-ip': ip } : {}, body: JSON.stringify(body) }), target || env);
+    const list = async () => (await (await worker.fetch(new Request('https://relay.example/badges'), env)).json()).items;
+    const secret = (letter) => letter.repeat(32);
+    const hookKey = await crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('1234:test')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const hook = async (invoice, size) => {
+      const update = JSON.stringify({ update_id: 1, update_type: 'invoice_paid', payload: invoice, pad: 'x'.repeat(size || 0) });
+      const signature = Buffer.from(await crypto.subtle.sign('HMAC', hookKey, new TextEncoder().encode(update))).toString('hex');
+      return worker.fetch(new Request('https://relay.example/pay/cryptobot', { method: 'POST', headers: { 'crypto-pay-api-signature': signature }, body: update }), env);
+    };
+    const pay = (id) => Object.assign(invoices.get(id), { status: 'paid', paid_amount: '3', paid_asset: 'USDT' });
+    const tx = (hash, value, message, ago) => ({ utime: Math.floor((Date.now() - (ago || 0)) / 1000), transaction_id: { lt: hash, hash }, in_msg: { source: 'EQsender', value: String(value), message } });
+
+    let codes = 0;
+    for (let i = 0; i < 10; i += 1) {
+      codes += (await post('/badges/request', { id: String(5000 + i), secret: secret('a') }, '203.0.113.60')).status === 200 ? 1 : 0;
+    }
+    assert.equal(codes, 6, 'One address cannot open badge requests for id after id');
+    assert.equal(owner.length, 6, 'so the owner is not flooded either');
+    codes = 0;
+    for (let i = 0; i < 10; i += 1) {
+      codes += (await post('/badges/request', { id: String(5100 + i), secret: secret('a') }, '2001:db8:9:9:' + i.toString(16) + '::1')).status === 200 ? 1 : 0;
+    }
+    assert.equal(codes, 6, 'Addresses of one IPv6 network share that limit');
+    data.set('ball:' + Math.floor(Date.now() / 86400000), 300);
+    assert.equal((await post('/badges/request', { id: '5200', secret: secret('a') }, '203.0.113.61')).status, 429, 'There is a daily ceiling for everyone together');
+    data.set('ball:' + Math.floor(Date.now() / 86400000), 0);
+    assert.equal((await hook({ invoice_id: 1, status: 'paid', payload: 'ABCDEF' }, 20000)).status, 403, 'An oversized webhook body is refused');
+
+    const renewed = async (id, letter, ip) => {
+      const first = await (await post('/badges/request', { id, secret: secret(letter) }, ip)).json();
+      const old = data.get('breq:' + first.code).invoice.id;
+      shift += 6.5 * 86400000;
+      const next = await (await post('/badges/status', { id, secret: secret(letter) }, ip)).json();
+      assert.notEqual(next.pay.cryptobot, first.pay.cryptobot, 'An invoice close to its end is replaced');
+      assert.deepEqual(data.get('breq:' + first.code).pastInvoices, [old], 'and the replaced one is remembered');
+      shift += 10000;
+      return old;
+    };
+    assert.equal((await hook(pay(await renewed('800', 'b', '203.0.113.70')))).status, 200);
+    assert.ok((await list()).some((item) => item.id === '800'), 'Paying the earlier invoice link still grants the badge through the webhook');
+    pay(await renewed('801', 'c', '203.0.113.71'));
+    assert.equal((await (await post('/badges/status', { id: '801', secret: secret('c') }, '203.0.113.71')).json()).granted, true, 'and through the status poll');
+    pay(await renewed('802', 'd', '203.0.113.72'));
+    assert.equal(await checkBadgePayments(env), 1, 'and through the scheduled check');
+
+    shift += 10000;
+    const twice = await (await post('/badges/request', { id: '806', secret: secret('e') }, '203.0.113.73')).json();
+    shift += 10000;
+    const before = lookups;
+    await Promise.all([post('/badges/status', { id: '806', secret: secret('e') }, '203.0.113.73'), post('/badges/status', { id: '806', secret: secret('e') }, '203.0.113.73'), post('/badges/status', { id: '806', secret: secret('e') }, '203.0.113.73')]);
+    assert.equal(lookups - before, 1, 'Parallel status polls share one payment check');
+    assert.ok(twice.code);
+
+    owner.length = 0;
+    const thief = await (await post('/badges/request', { id: '800', secret: secret('z') }, '203.0.113.74')).json();
+    pay(data.get('breq:' + thief.code).invoice.id);
+    await hook(invoices.get(data.get('breq:' + thief.code).invoice.id));
+    assert.ok(owner.at(-1).text.includes('уже был бейдж'), 'The owner is told when a paid badge changes hands: ' + owner.at(-1).text);
+
+    const look = async (badge) => {
+      assert.equal((await post('/badges/set', { id: '801', secret: secret('c'), badge }, '203.0.113.71')).status, 200);
+      return data.get('sup:801').badge;
+    };
+    assert.equal((await look({ symbol: 'checkmark.seal.fill', shape: 3, top: '2AABEE' })).symbol, 'sparkles', 'The verified-looking seal is not offered as a badge');
+    assert.equal((await look({ emoji: '✅' })).emoji, '', 'Check marks are not accepted as the badge emoji');
+    assert.equal((await look({ emoji: '✔️' })).emoji, '');
+    assert.equal((await look({ emoji: '卐' })).emoji, '', 'Only pictographs are accepted');
+    assert.equal((await look({ emoji: 'OK\u200b' })).emoji, '');
+    assert.equal((await look({ emoji: '🔥' })).emoji, '🔥', 'A normal emoji stays');
+    assert.equal((await look({ emoji: '🇺🇦' })).emoji, '🇺🇦');
+    data.set('sup:4242', { lock: 'x', time: 1, badge: { symbol: 'checkmark.seal.fill', emoji: '✔', shape: 3, top: '2AABEE', bottom: '2AABEE', darkGlyph: false } });
+    const legacy = (await list()).find((item) => item.id === '4242').b;
+    assert.deepEqual([legacy.symbol, legacy.emoji], ['sparkles', ''], 'Badges saved before the change are cleaned when listed');
+
+    shift += 700000;
+    rate = 6;
+    const cheap = await (await post('/badges/request', { id: '803', secret: secret('f') }, '203.0.113.75')).json();
+    assert.equal(cheap.pay.ton.nano, '500000000');
+    shift += 5 * 86400000;
+    rate = 1.5;
+    tonList = [tx('stale1', 475000000, cheap.code)];
+    assert.equal((await (await post('/badges/status', { id: '803', secret: secret('f') }, '203.0.113.75')).json()).granted, false, 'An old quote does not let a late payment through at a fraction of the price');
+    shift += 10000;
+    tonList = [tx('fresh1', 2000000000, cheap.code), ...tonList];
+    assert.equal((await (await post('/badges/status', { id: '803', secret: secret('f') }, '203.0.113.75')).json()).granted, true, 'A late payment at the current price still works');
+
+    shift += 700000;
+    const deep = await (await post('/badges/request', { id: '804', secret: secret('g') }, '203.0.113.76')).json();
+    const dust = Array.from({ length: 150 }, (_, n) => tx('dust' + n, 1000, 'spam'));
+    dust[120] = tx('real804', BigInt(deep.pay.ton.nano), deep.code);
+    tonList = [...dust, ...tonList];
+    shift += 10000;
+    tonPages = 0;
+    assert.equal((await (await post('/badges/status', { id: '804', secret: secret('g') }, '203.0.113.76')).json()).granted, true, 'A payment pushed past the first page of wallet history is still found');
+    assert.ok(tonPages >= 2);
+
+    shift += 700000;
+    rate = 100000;
+    const wild = await (await post('/badges/request', { id: '805', secret: secret('h') }, '203.0.113.77')).json();
+    assert.equal(wild.pay.ton, undefined, 'An absurd exchange rate gives no TON quote instead of a near-free one');
+    rate = 6;
+
+    hosts.length = 0;
+    const health = await (await worker.fetch(new Request('https://relay.example/badges/health', { headers: { authorization: 'Bearer stats-test' } }), { ...env, XROCKET_TOKEN: 'rocket-test', STATS_TOKEN: 'stats-test' })).json();
+    assert.equal(health.xrocket.ok, false);
+    assert.ok(health.xrocket.error && health.xrocket.shape === undefined && health.xrocket.testnet === undefined, 'Payment health no longer describes the key');
+    assert.ok(hosts.every((host) => ['pay.crypt.bot', 'pay.xrocket.tg', 'toncenter.com', 'api.coingecko.com'].includes(host)), 'and sends it to no other host: ' + [...new Set(hosts)].join(', '));
+
+    const day = Math.floor(Date.now() / 86400000);
+    data.set('breq:OLDOLD', { id: '999', lock: 'x', time: Date.now() - 40 * 86400000 });
+    data.set('bpend:999', 'OLDOLD');
+    data.set('blim:999:' + (day - 5), 2);
+    data.set('blip:none:' + (day - 5), 2);
+    data.delete('purged');
+    await main.object.fetch(new Request('https://stats.ayugram.invalid/purge', { method: 'POST' }));
+    assert.deepEqual(['breq:OLDOLD', 'bpend:999', 'blim:999:' + (day - 5), 'blip:none:' + (day - 5)].map((key) => data.has(key)), [false, false, false, false], 'Old badge requests and counters are removed by the scheduled purge');
+    assert.ok(data.has('sup:800'));
+
+    const side = makeStore();
+    const rocketEnv = { ...env, STATS: side.STATS, XROCKET_TOKEN: 'rocket-test', CRYPTOPAY_TOKEN: '' };
+    let oldest = '';
+    for (let i = 0; i < 30; i += 1) {
+      const made = await (await post('/badges/request', { id: String(7000 + i), secret: secret('k') }, '198.51.100.' + i, rocketEnv)).json();
+      oldest = oldest || made.code;
+      shift += 1000;
+    }
+    [...rocketInvoices.values()].find((item) => item.payload === oldest).status = 'paid';
+    const runs = (await checkBadgePayments(rocketEnv)) + (await checkBadgePayments(rocketEnv));
+    assert.equal(runs, 1, 'The scheduled check takes turns, so a paid xRocket request beyond the first batch is reached');
+  } finally {
+    globalThis.fetch = real;
+    Date.now = realNow;
+  }
+  console.log('badge hardening ok');
+}
+
+await testBotHardening();
+async function testBotHardening() {
+  const data = new Map();
+  const storage = {
+    async get(k) { return Array.isArray(k) ? new Map(k.filter((key) => data.has(key)).map((key) => [key, data.get(key)])) : data.get(k); },
+    async put(k, v) { if (typeof k === 'object') { for (const [key, value] of Object.entries(k)) data.set(key, value); } else { data.set(k, v); } },
+    async delete(keys) { for (const k of [].concat(keys)) data.delete(k); },
+    async list({ prefix }) { return new Map([...data].filter(([k]) => k.startsWith(prefix)).sort()); },
+  };
+  const object = new Stats({ storage });
+  const STATS = { idFromName(name) { return name; }, get() { return { fetch: (url, init) => object.fetch(new Request(url, init)) }; } };
+  const env = { STATS, STATS_TOKEN: 'secret-token', REPORT_BOT_TOKEN: '123:abc', REPORT_CHAT_ID: '1272887902', REPORT_WEBHOOK_SECRET: 'hook-secret' };
+  const calls = [];
+  let failKeyboard = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const method = String(url).split('/').pop();
+    const body = JSON.parse(init.body);
+    calls.push({ method, body });
+    if (failKeyboard && method === 'sendMessage' && body.reply_markup) {
+      return new Response('{"ok":false}', { status: 400 });
+    }
+    return Response.json({ ok: true, result: { message_id: 77 } });
+  };
+  try {
+    const hook = (update) => worker.fetch(new Request('https://relay.example/tg/hook', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'hook-secret' }, body: JSON.stringify(update) }), env);
+    const press = (text) => hook({ callback_query: { id: 'q1', from: { id: 1272887902 }, data: text, message: { message_id: 7, chat: { id: 1272887902 } } } });
+    const say = (text) => hook({ message: { message_id: 3, from: { id: 1272887902 }, chat: { id: 1272887902, type: 'private' }, text } });
+    for (let i = 0; i < 150; i += 1) {
+      data.set('ban:' + (await accountHash(String(100000 + i))), { id: String(100000 + i), time: 1000000 - i, reason: 'scam' });
+    }
+    await say('/bans');
+    const first = calls.find((call) => call.method === 'sendMessage').body;
+    const keys = (body) => body.reply_markup.inline_keyboard.flat().map((button) => button.callback_data);
+    assert.equal(first.reply_markup.inline_keyboard.length, 41, 'A long ban list shows one page of buttons');
+    assert.ok(first.text.startsWith('Кнопки: 1–40 из 150') && first.text.length <= 4000);
+    assert.ok(keys(first).includes('L:40') && !keys(first).includes('L:-40') && keys(first).includes('V:100000:0'));
+    calls.length = 0;
+    await press('L:40');
+    const second = calls.find((call) => call.method === 'editMessageText').body;
+    assert.ok(keys(second).includes('L:0') && keys(second).includes('L:80') && keys(second).includes('V:100040:40'), 'The next page is reachable');
+    calls.length = 0;
+    await press('L:9999');
+    const last = calls.find((call) => call.method === 'editMessageText').body;
+    assert.ok(last.text.startsWith('Кнопки: 121–150 из 150') && last.reply_markup.inline_keyboard.length === 31, 'An offset past the end lands on the last page');
+    calls.length = 0;
+    await press('V:100130:120');
+    assert.equal(data.has('ban:' + (await accountHash('100130'))), false, 'Unban from a later page works');
+    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.startsWith('Кнопки: 121–149 из 149'), 'and stays on that page');
+    calls.length = 0;
+    failKeyboard = true;
+    await say('/bans');
+    failKeyboard = false;
+    const sends = calls.filter((call) => call.method === 'sendMessage');
+    assert.ok(sends.length === 2 && !sends[1].body.reply_markup && sends[1].body.text.includes('Забаненные аккаунты'), 'If Telegram refuses the keyboard, the list still arrives as text');
+
+    calls.length = 0;
+    await press('B:aaaaaaaaaaaa:custom');
+    assert.ok(calls.some((call) => call.method === 'sendMessage' && call.body.text.startsWith('Напиши причину')));
+    calls.length = 0;
+    await say('he sells fake gifts');
+    const failed = calls.filter((call) => call.method === 'sendMessage').at(-1).body.text;
+    assert.ok(failed.includes('Жалоба не найдена') && !failed.includes('Готово') && !failed.includes('⛔'), 'A custom-reason ban that did not happen is not reported as done: ' + failed);
+    calls.length = 0;
+    await press('Z:424242:custom');
+    calls.length = 0;
+    await say('he sells fake gifts');
+    const done = calls.filter((call) => call.method === 'sendMessage').at(-1).body.text;
+    assert.ok(done.startsWith('⛔ Забанен') && done.includes('Причина: he sells fake gifts'), 'A successful one says what happened: ' + done);
+  } finally {
+    globalThis.fetch = real;
+  }
+  console.log('bot hardening ok');
+}

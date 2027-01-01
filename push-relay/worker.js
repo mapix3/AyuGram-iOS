@@ -1,4 +1,4 @@
-import { sharedCache } from './memcache.js';
+import { readCapped, readCappedText, sharedCache } from './memcache.js';
 // AyuGram push relay (Cloudflare Worker).
 //
 // A sideloaded AyuGram cannot receive Apple push notifications: Telegram holds no APNs key for
@@ -9,7 +9,7 @@ import { sharedCache } from './memcache.js';
 
 import { GUIDE, GUIDE_VERSION } from './guide.js';
 import { handleBadges, handleCryptoPayHook, handleRocketHook, checkBadgePayments } from './badges.js';
-import { handleStats, ipTag } from './stats.js';
+import { handleStats, ipTag, primeTags, sameToken, statsSweep } from './stats.js';
 import { handleBot } from './bot.js';
 import { botUsername, handleProfile, network } from './profile.js';
 import { handleMarket, isMarketRequest, marketSweep } from './market.js';
@@ -40,9 +40,24 @@ const SHOWN_TTL_MS = ARCHIVE_TTL * 1000;
 const STASH_TTL_MS = 2 * 24 * 60 * 60 * 1000;
 const DELETED_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const COLLECT_LIMIT = 300;
+const STASH_MAX = 2000;
+const STASH_SWEEP_MS = 6 * 60 * 60 * 1000;
+const AI_MAX_BODY = 4000000;
+const SMALL_MAX_BODY = 4096;
+const ACK_MAX_BODY = 65536;
 const REQUEST_BUCKETS = new Map();
 const REQUEST_BUCKETS_MAX = 5000;
 const REQUEST_BUCKETS_TTL_MS = 10 * 60 * 1000;
+
+async function cappedJson(request, limit) {
+  try {
+    const raw = await readCappedText(request, limit);
+    const parsed = raw === null ? null : JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function clientNetwork(request) {
   return network(request.headers.get('cf-connecting-ip') || '');
@@ -85,6 +100,26 @@ function allowRequest(request, pathname) {
 export class Presence {
   constructor(state) {
     this.state = state;
+    this.stashed = 0;
+  }
+
+  async alarm() {
+    const storage = this.state.storage;
+    const now = Date.now();
+    await purgeStash(storage, now);
+    const stashed = await storage.list({ prefix: 'm:', limit: 1 });
+    const deleted = await storage.list({ prefix: 'x:', limit: 1 });
+    if (stashed.size || deleted.size) {
+      await storage.setAlarm(now + STASH_SWEEP_MS);
+      return;
+    }
+    const shown = (await storage.get('shown')) || {};
+    const live = Object.values(shown).some((time) => now - time <= SHOWN_TTL_MS);
+    if (live || ((await storage.get('until')) || 0) > now) {
+      await storage.setAlarm(now + STASH_SWEEP_MS);
+      return;
+    }
+    await storage.deleteAll();
   }
 
   async fetch(request) {
@@ -128,8 +163,13 @@ export class Presence {
       const entry = await request.json();
       if (typeof entry.id === 'string' && /^(user|chat|channel)\d+m\d+$/.test(entry.id) && typeof entry.iv === 'string' && typeof entry.data === 'string' && entry.data.length <= 8192) {
         await storage.put('m:' + entry.id, { iv: entry.iv, data: entry.data, t: Date.now() });
-        if (Math.random() < 0.02) {
+        this.stashed += 1;
+        if (this.stashed === 1 || this.stashed % 50 === 0) {
           await purgeStash(storage, Date.now());
+          await trimStash(storage);
+          if (typeof storage.getAlarm === 'function' && (await storage.getAlarm()) === null) {
+            await storage.setAlarm(Date.now() + STASH_SWEEP_MS);
+          }
         }
       }
       return new Response('ok');
@@ -226,6 +266,17 @@ async function purgeStash(storage, now) {
   }
   for (let index = 0; index < stale.length; index += 128) {
     await storage.delete(stale.slice(index, index + 128));
+  }
+}
+
+async function trimStash(storage) {
+  const entries = [...(await storage.list({ prefix: 'm:' }))];
+  if (entries.length <= STASH_MAX) {
+    return;
+  }
+  const oldest = entries.sort((a, b) => (a[1].t || 0) - (b[1].t || 0)).slice(0, entries.length - STASH_MAX).map(([key]) => key);
+  for (let index = 0; index < oldest.length; index += 128) {
+    await storage.delete(oldest.slice(index, index + 128));
   }
 }
 
@@ -333,6 +384,34 @@ function aiAllowed(ip) {
   return true;
 }
 
+const AI_SYSTEM_CHARS = 24000;
+const GUIDE_MARK = 'Reference about the AyuGram app, use it only for questions about the app:\n';
+const GUIDE_TAIL = '\n\nWhen the user asks where an AyuGram feature is';
+
+export function guideWithin(room) {
+  if (GUIDE.length <= room) {
+    return GUIDE;
+  }
+  const lines = GUIDE.split('\n');
+  const links = lines.find((line) => line.startsWith('Deep links:')) || '';
+  let left = room - links.length - 1;
+  if (left < 0) {
+    return GUIDE.slice(0, Math.max(room, 0));
+  }
+  const picked = [];
+  for (const line of lines) {
+    if (line === links) {
+      continue;
+    }
+    if (line.length + 1 > left) {
+      break;
+    }
+    picked.push(line);
+    left -= line.length + 1;
+  }
+  return picked.join('\n') + '\n' + links;
+}
+
 async function dailyQuota(env, name, ip, perIp, total) {
   const stub = presence(env, 'quota-' + name);
   if (!stub) {
@@ -372,14 +451,10 @@ async function handleAssistant(request, env) {
   if (!aiAllowed(clientNetwork(request) || 'unknown')) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
-  const refused = await aiQuotaRefusal(env, request, 'ai', Number(env.AI_DAILY_PER_IP) || 400, Number(env.AI_DAILY_TOTAL) || 40000);
-  if (refused) {
-    return refused;
-  }
   let input;
   try {
-    const raw = await request.text();
-    if (raw.length > 3500000) {
+    const raw = await readCappedText(request, AI_MAX_BODY);
+    if (raw === null || raw.length > 3500000) {
       return aiAnswer(413, { error: { message: 'The request is too large' } });
     }
     input = JSON.parse(raw);
@@ -387,9 +462,7 @@ async function handleAssistant(request, env) {
     return aiAnswer(400, { error: { message: 'Bad request' } });
   }
   const source = Array.isArray(input && input.messages) ? input.messages.slice(-21) : [];
-  const messages = [];
-  let total = 0;
-  let vision = false;
+  const parsed = [];
   for (let index = 0; index < source.length; index++) {
     const item = source[index];
     const role = item && ['system', 'user', 'assistant'].includes(item.role) ? item.role : null;
@@ -414,23 +487,64 @@ async function handleAssistant(request, env) {
         }
       }
     }
-    text = text.slice(0, role === 'system' ? 24000 : 12000);
     if (!text && !images.length) {
       continue;
     }
+    parsed.push({ role, text, images });
+  }
+  const messages = [];
+  const fullMessages = [];
+  let room = AI_SYSTEM_CHARS;
+  let guided = false;
+  for (const item of parsed) {
+    if (item.role !== 'system' || room <= 0) {
+      continue;
+    }
+    const at = guided ? -1 : item.text.indexOf(GUIDE_MARK);
+    if (at < 0) {
+      const text = item.text.slice(0, room);
+      room -= text.length;
+      messages.push({ role: 'system', content: text });
+      fullMessages.push({ role: 'system', content: text });
+      continue;
+    }
+    guided = true;
+    const head = item.text.slice(0, at).slice(0, 6000) + GUIDE_MARK;
+    const tailAt = item.text.lastIndexOf(GUIDE_TAIL);
+    const tail = tailAt > at ? item.text.slice(tailAt, tailAt + 3000) : '';
+    const compact = (head + guideWithin(room - head.length - tail.length) + tail).slice(0, room);
+    room -= compact.length;
+    messages.push({ role: 'system', content: compact });
+    fullMessages.push({ role: 'system', content: head + GUIDE + tail });
+  }
+  const talk = [];
+  let total = AI_SYSTEM_CHARS - room;
+  let vision = false;
+  for (let index = parsed.length - 1; index >= 0; index--) {
+    const item = parsed[index];
+    if (item.role === 'system') {
+      continue;
+    }
+    const text = item.text.slice(0, 12000);
     total += text.length;
-    if (total > 60000) {
+    if (total > 60000 && talk.length) {
       break;
     }
-    if (images.length) {
+    if (item.images.length) {
       vision = true;
-      messages.push({ role, content: [{ type: 'text', text: text || 'Describe this image.' }].concat(images.map((url) => ({ type: 'image_url', image_url: { url } }))) });
+      talk.unshift({ role: item.role, content: [{ type: 'text', text: text || 'Describe this image.' }].concat(item.images.map((url) => ({ type: 'image_url', image_url: { url } }))) });
     } else {
-      messages.push({ role, content: text });
+      talk.unshift({ role: item.role, content: text });
     }
   }
+  messages.push(...talk);
+  fullMessages.push(...talk);
   if (!messages.some((item) => item.role === 'user')) {
     return aiAnswer(400, { error: { message: 'Empty request' } });
+  }
+  const refused = await aiQuotaRefusal(env, request, 'ai', Number(env.AI_DAILY_PER_IP) || 400, Number(env.AI_DAILY_TOTAL) || 40000);
+  if (refused) {
+    return refused;
   }
   const key = groqKey(env);
   const preferred = vision ? (env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct') : (env.GROQ_MODEL || 'llama-3.3-70b-versatile');
@@ -475,12 +589,12 @@ async function handleAssistant(request, env) {
     let primary = '';
     try {
       if (vision) {
-        const seen = await geminiChat(env, [{ role: 'system', content: basePrompt }].concat(messages), 4096);
+        const seen = await geminiChat(env, [{ role: 'system', content: basePrompt }].concat(fullMessages), 4096);
         addUsage(tally, seen.usage);
         tally.model = seen.model || '';
         primary = seen.content;
       } else {
-        primary = await geminiSearchAnswer(env, key, messages, basePrompt, tally);
+        primary = await geminiSearchAnswer(env, key, fullMessages, basePrompt, tally);
       }
     } catch (error) {
       console.log('assistant gemini failed');
@@ -556,7 +670,7 @@ async function proQuota(env, ip) {
   try {
     const response = await stub.fetch('https://presence.ayugram.invalid/quota', {
       method: 'POST',
-      body: JSON.stringify({ day: new Date().toISOString().slice(0, 10), ip, total: Number(env.PRO_DAILY_TOTAL) || 300, perIp: Number(env.PRO_DAILY_PER_IP) || 25 }),
+      body: JSON.stringify({ day: new Date().toISOString().slice(0, 10), ip: await ipTag(ip), total: Number(env.PRO_DAILY_TOTAL) || 300, perIp: Number(env.PRO_DAILY_PER_IP) || 25 }),
     });
     return await response.text();
   } catch (error) {
@@ -574,8 +688,8 @@ async function handlePro(request, env) {
   }
   let input;
   try {
-    const raw = await request.text();
-    if (raw.length > 3500000) {
+    const raw = await readCappedText(request, AI_MAX_BODY);
+    if (raw === null || raw.length > 3500000) {
       return aiAnswer(413, { error: { message: 'The request is too large' } });
     }
     input = JSON.parse(raw);
@@ -585,7 +699,7 @@ async function handlePro(request, env) {
   const source = Array.isArray(input && input.messages) ? input.messages.slice(-12) : [];
   const messages = [];
   let total = 0;
-  for (let index = 0; index < source.length; index++) {
+  for (let index = source.length - 1; index >= 0; index--) {
     const item = source[index];
     const role = item && ['user', 'assistant'].includes(item.role) ? item.role : null;
     if (!role) {
@@ -612,13 +726,13 @@ async function handlePro(request, env) {
       continue;
     }
     total += text.length;
-    if (total > 20000) {
+    if (total > 20000 && messages.length) {
       break;
     }
-    if (!messages.length && role !== 'user') {
-      continue;
-    }
-    messages.push({ role, content: image ? [image, { type: 'text', text: text || 'Describe this image.' }] : text });
+    messages.unshift({ role, content: image ? [image, { type: 'text', text: text || 'Describe this image.' }] : text });
+  }
+  while (messages.length && messages[0].role !== 'user') {
+    messages.shift();
   }
   if (!messages.length || messages[messages.length - 1].role !== 'user') {
     return aiAnswer(400, { error: { message: 'Empty request' } });
@@ -794,23 +908,23 @@ async function handleImage(request, env) {
   if (!aiAllowed('img:' + (clientNetwork(request) || 'unknown'))) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
-  const refused = await aiQuotaRefusal(env, request, 'img', Number(env.IMG_DAILY_PER_IP) || 30, Number(env.IMG_DAILY_TOTAL) || 3000);
-  if (refused) {
-    return refused;
-  }
   let input;
   try {
-    const raw = await request.text();
-    if (raw.length > 3500000) {
+    const raw = await readCappedText(request, AI_MAX_BODY);
+    if (raw === null || raw.length > 3500000) {
       return aiAnswer(413, { error: { message: 'The request is too large' } });
     }
     input = JSON.parse(raw);
   } catch (error) {
     return aiAnswer(400, { error: { message: 'Bad request' } });
   }
-  const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 4000) : '';
+  const prompt = input && typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 4000) : '';
   if (!prompt) {
     return aiAnswer(400, { error: { message: 'Empty request' } });
+  }
+  const refused = await aiQuotaRefusal(env, request, 'img', Number(env.IMG_DAILY_PER_IP) || 30, Number(env.IMG_DAILY_TOTAL) || 3000);
+  if (refused) {
+    return refused;
   }
   const parts = [{ text: prompt }];
   if (typeof input.image === 'string') {
@@ -1284,13 +1398,13 @@ async function handleTranscription(request, env) {
   if (!aiAllowed(clientNetwork(request) || 'unknown')) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
+  const audio = await readCapped(request, AI_MAX_BODY);
+  if (audio === null || audio.byteLength === 0) {
+    return aiAnswer(413, { error: { message: 'The recording is too long' } });
+  }
   const refused = await aiQuotaRefusal(env, request, 'voice', Number(env.VOICE_DAILY_PER_IP) || 120, Number(env.VOICE_DAILY_TOTAL) || 8000);
   if (refused) {
     return refused;
-  }
-  const audio = await request.arrayBuffer();
-  if (audio.byteLength === 0 || audio.byteLength > 4000000) {
-    return aiAnswer(413, { error: { message: 'The recording is too long' } });
   }
   const form = new FormData();
   form.append('file', new Blob([audio], { type: 'audio/m4a' }), 'voice.m4a');
@@ -1317,9 +1431,13 @@ async function handleTranscription(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.pathname === '/__cron' && request.method === 'POST' && env.STATS_TOKEN && request.headers.get('x-cron') === env.STATS_TOKEN && !request.headers.get('cf-connecting-ip')) {
-      await checkBadgePayments(env).catch(() => console.log('badge payments not checked'));
-      await marketSweep(env).catch(() => console.log('market not swept'));
+    primeTags(env);
+    if (url.pathname === '/__cron' && request.method === 'POST' && env.STATS_TOKEN && sameToken(request.headers.get('x-cron') || '', env.STATS_TOKEN) && !request.headers.get('cf-connecting-ip')) {
+      await Promise.all([
+        checkBadgePayments(env).catch(() => console.log('badge payments not checked')),
+        marketSweep(env).catch(() => console.log('market not swept')),
+        statsSweep(env).catch(() => console.log('stats not purged')),
+      ]);
       return new Response('ok');
     }
     if (isMarketRequest(url)) {
@@ -1347,7 +1465,7 @@ export default {
     }
     if (request.method === 'GET' && url.pathname === '/ai/search') {
       const header = request.headers.get('authorization') || '';
-      if (!env || !env.STATS_TOKEN || header !== 'Bearer ' + env.STATS_TOKEN) {
+      if (!env || !env.STATS_TOKEN || !sameToken(header, 'Bearer ' + env.STATS_TOKEN)) {
         return aiAnswer(404, { error: { message: 'Not found' } });
       }
       if (!env.GROQ_API_KEY || !aiAllowed('search:' + (clientNetwork(request) || 'unknown'))) {
@@ -1407,7 +1525,12 @@ export default {
       return handleLinks(request, env, url);
     }
     if (request.method === 'GET' && url.pathname.startsWith('/test/')) {
-      const key = decodeURIComponent(url.pathname.slice(6)).replace(/\/+$/, '');
+      let key = '';
+      try {
+        key = decodeURIComponent(url.pathname.slice(6)).replace(/\/+$/, '');
+      } catch {
+        return new Response('bad key\n', { status: 400 });
+      }
       const result = await sendToBark(key, 'AyuGram', 'Test notification').catch(() => ({ ok: false, status: 502 }));
       return new Response((result.ok ? 'OK' : 'Bark refused') + ' (' + result.status + ')\n', {
         status: result.ok ? 200 : 502,
@@ -1420,13 +1543,17 @@ export default {
       if (!stub) {
         return new Response('bad id\n', { status: 400 });
       }
-      await stub.fetch('https://presence.ayugram.invalid/', { method: 'POST', body: await request.text() });
+      const beat = await readCappedText(request, SMALL_MAX_BODY);
+      if (beat === null) {
+        return new Response('too large\n', { status: 413 });
+      }
+      await stub.fetch('https://presence.ayugram.invalid/', { method: 'POST', body: beat.slice(0, 200) });
       return new Response('ok\n');
     }
     if (request.method === 'POST' && url.pathname.startsWith('/deleted/')) {
       const id = url.pathname.slice(9);
       const stub = /^[A-Za-z0-9_-]{43}$/.test(id) ? presence(env, id) : null;
-      const body = stub ? await request.json().catch(() => null) : null;
+      const body = stub ? await cappedJson(request, ACK_MAX_BODY) : null;
       if (!stub || !body || typeof body.barkKey !== 'string' || await activityId(body.barkKey) !== id) {
         return new Response('bad request\n', { status: 400 });
       }
@@ -1435,7 +1562,7 @@ export default {
     if (request.method === 'POST' && url.pathname.startsWith('/shown/')) {
       const id = url.pathname.slice(7);
       const stub = /^[A-Za-z0-9_-]{43}$/.test(id) ? presence(env, id) : null;
-      const body = stub ? await request.json().catch(() => null) : null;
+      const body = stub ? await cappedJson(request, SMALL_MAX_BODY) : null;
       if (!stub || !body || typeof body.barkKey !== 'string' || await activityId(body.barkKey) !== id) {
         return new Response('bad request\n', { status: 400 });
       }
@@ -1444,7 +1571,7 @@ export default {
     if (request.method === 'POST' && url.pathname.startsWith('/seen/')) {
       const id = url.pathname.slice(6);
       const stub = /^[A-Za-z0-9_-]{43}$/.test(id) ? presence(env, id) : null;
-      const body = stub ? await request.json().catch(() => null) : null;
+      const body = stub ? await cappedJson(request, SMALL_MAX_BODY) : null;
       if (!stub || !body || typeof body.barkKey !== 'string' || await activityId(body.barkKey) !== id || !/^(user|chat|channel)\d+$/.test(String(body.chat))) {
         return new Response('bad request\n', { status: 400 });
       }
@@ -1530,6 +1657,8 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(checkBadgePayments(env).catch(() => console.log('badge payments not checked')));
+    ctx.waitUntil(marketSweep(env).catch(() => console.log('market not swept')));
+    ctx.waitUntil(statsSweep(env).catch(() => console.log('stats not purged')));
   },
 };
 

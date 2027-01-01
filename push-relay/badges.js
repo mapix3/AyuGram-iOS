@@ -1,15 +1,33 @@
-import { sameToken, statsStub } from './stats.js';
+import { ipTag, sameToken, statsStub } from './stats.js';
+import { readCappedText } from './memcache.js';
+import { network } from './profile.js';
 
-export const BADGE_SYMBOLS = ['sparkles', 'star.fill', 'heart.fill', 'flame.fill', 'bolt.fill', 'crown.fill', 'moon.stars.fill', 'sun.max.fill', 'leaf.fill', 'pawprint.fill', 'gamecontroller.fill', 'music.note', 'airplane', 'eye.fill', 'theatermasks.fill', 'wand.and.stars', 'diamond.fill', 'shield.fill', 'checkmark.seal.fill', 'hare.fill', 'tortoise.fill', 'ant.fill', 'ladybug.fill', 'fish.fill', 'snowflake', 'drop.fill', 'cloud.fill', 'atom', 'infinity', 'hand.peace.fill'];
+export const BADGE_SYMBOLS = ['sparkles', 'star.fill', 'heart.fill', 'flame.fill', 'bolt.fill', 'crown.fill', 'moon.stars.fill', 'sun.max.fill', 'leaf.fill', 'pawprint.fill', 'gamecontroller.fill', 'music.note', 'airplane', 'eye.fill', 'theatermasks.fill', 'wand.and.stars', 'diamond.fill', 'shield.fill', 'hare.fill', 'tortoise.fill', 'ant.fill', 'ladybug.fill', 'fish.fill', 'snowflake', 'drop.fill', 'cloud.fill', 'atom', 'infinity', 'hand.peace.fill'];
 
 const DEFAULT_PAY = 'https://t.me/send?start=IVM3XypxxOuG';
 const REQUESTS_PER_DAY = 3;
+const REQUESTS_PER_IP = 6;
+const REQUESTS_PER_DAY_TOTAL = 300;
+const PAST_INVOICES = 6;
+const PAST_ROCKETS = 3;
+const PENDING_LISTED = 500;
+const ROCKET_CHECKS = 25;
+const ROCKET_BATCH = 5;
+const ROCKET_BUDGET_MS = 30000;
+const TON_PAGE = 100;
+const TON_PAGES = 5;
+const TON_KEEP = 600;
+const TON_RATE_MIN = 0.1;
+const TON_RATE_MAX = 100;
+const PICTOGRAPH = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f)+$/u;
+const CHECK_MARKS = /[\u2611\u2705\u2713\u2714\u{1F5F8}\u{1F5F9}\u{1F6E1}]/u;
 const TON_WALLET = 'UQCvj3aWiCCzawOO5OeRM9C3Ts5n4hc1tep1ZZ7aBYG33Glp';
 const CHECK_EVERY = 8000;
 const QUOTE_EVERY = 3600000;
 const INVOICE_LIFE = 604800;
 const PENDING_DAYS = 14;
-let tonCache = { time: 0, address: '', list: null };
+let tonCache = { time: 0, address: '', list: null, top: '' };
+let rocketCursor = 0;
 let rateCache = { time: 0, rate: 0 };
 
 export function cleanBadge(value) {
@@ -18,7 +36,7 @@ export function cleanBadge(value) {
   const emoji = typeof input.emoji === 'string' ? [...input.emoji.replace(/[\u0000-\u001f\u007f<>&"']/g, '').trim()].slice(0, 4).join('') : '';
   return {
     symbol: BADGE_SYMBOLS.includes(input.symbol) ? input.symbol : 'sparkles',
-    emoji: /^[\x20-\x7e]*$/.test(emoji) ? '' : emoji,
+    emoji: PICTOGRAPH.test(emoji) && !CHECK_MARKS.test(emoji) ? emoji : '',
     shape: [0, 1, 2, 3].includes(input.shape) ? input.shape : 0,
     top: hex(input.top, '8E61F2'),
     bottom: hex(input.bottom, 'C9B3FF'),
@@ -41,8 +59,8 @@ export async function lockOf(secret) {
 
 async function body(request) {
   try {
-    const raw = await request.text();
-    return raw.length > 2048 ? null : JSON.parse(raw);
+    const raw = await readCappedText(request, 8192);
+    return raw === null || raw.length > 2048 ? null : JSON.parse(raw);
   } catch (error) {
     return null;
   }
@@ -164,11 +182,30 @@ function rocketResult(invoice, code, id) {
   return invoice.status === 'expired' ? { expired: true, rocket: true } : null;
 }
 
+async function rocketInvoice(env, code, id) {
+  return rocketResult(await rocketPay(env, 'GET', '/tg-invoices/' + encodeURIComponent(id)), code, id);
+}
+
+function rocketIds(pending) {
+  const current = pending.rocket && pending.rocket.id ? [String(pending.rocket.id)] : [];
+  const past = (Array.isArray(pending.pastRockets) ? pending.pastRockets : []).map(String).filter((id) => !current.includes(id));
+  return { current, past };
+}
+
 async function rocketCheck(env, code, pending) {
-  if (!pending.rocket || !pending.rocket.id) {
+  const { current, past } = rocketIds(pending);
+  if (!current.length && !past.length) {
     return null;
   }
-  return rocketResult(await rocketPay(env, 'GET', '/tg-invoices/' + encodeURIComponent(pending.rocket.id)), code, pending.rocket.id);
+  const results = await Promise.all([...current, ...past].map((id) => rocketInvoice(env, code, id)));
+  const paid = results.find((result) => result && result.key);
+  return paid || (current.length ? results[0] : null);
+}
+
+function invoiceIds(pending) {
+  const current = pending.invoice && pending.invoice.id ? [String(pending.invoice.id)] : [];
+  const past = (Array.isArray(pending.pastInvoices) ? pending.pastInvoices : []).map(String).filter((id) => !current.includes(id));
+  return { current, past };
 }
 
 async function tonRate(env) {
@@ -190,10 +227,11 @@ async function tonRate(env) {
       rate = 0;
     }
   }
-  if (rate > 0) {
-    rateCache = { time: Date.now(), rate };
+  if (!(rate >= TON_RATE_MIN && rate <= TON_RATE_MAX)) {
+    return 0;
   }
-  return rate > 0 ? rate : 0;
+  rateCache = { time: Date.now(), rate };
+  return rate;
 }
 
 async function tonQuote(env) {
@@ -230,39 +268,85 @@ function messageText(message) {
   return '';
 }
 
-async function tonTransactions(env) {
-  const address = walletOf(env);
-  if (tonCache.list && tonCache.address === address && Date.now() - tonCache.time < 5000) {
-    return tonCache.list;
-  }
+async function tonPage(env, address, cursor) {
   try {
     const headers = env && env.TONCENTER_KEY ? { 'X-API-Key': String(env.TONCENTER_KEY).trim() } : {};
-    const response = await fetch((env.TONCENTER_API || 'https://toncenter.com/api/v2/') + 'getTransactions?limit=60&archival=true&address=' + encodeURIComponent(address), { headers, signal: AbortSignal.timeout(10000) });
+    const from = cursor ? '&lt=' + encodeURIComponent(cursor.lt) + '&hash=' + encodeURIComponent(cursor.hash) : '';
+    const response = await fetch((env.TONCENTER_API || 'https://toncenter.com/api/v2/') + 'getTransactions?limit=' + TON_PAGE + '&archival=true&address=' + encodeURIComponent(address) + from, { headers, signal: AbortSignal.timeout(10000) });
     const data = await response.json();
-    if (!data || !data.ok || !Array.isArray(data.result)) {
-      return [];
-    }
-    const list = data.result.map((item) => {
-      const message = item && item.in_msg;
-      if (!message || !message.source || !/^[0-9]+$/.test(String(message.value || ''))) {
-        return null;
-      }
-      const id = item.transaction_id || {};
-      return { key: 'ton:' + (id.hash || id.lt || ''), value: String(message.value), text: messageText(message).trim().toUpperCase(), time: Number(item.utime || 0) * 1000 };
-    }).filter((item) => item && item.key.length > 4);
-    tonCache = { time: Date.now(), address, list };
-    return list;
+    return data && data.ok && Array.isArray(data.result) ? data.result : null;
   } catch (error) {
-    return [];
+    return null;
   }
 }
 
-function tonMatches(list, code, pending) {
+async function tonTransactions(env) {
+  const address = walletOf(env);
+  const same = tonCache.address === address && Array.isArray(tonCache.list);
+  if (same && Date.now() - tonCache.time < 5000) {
+    return tonCache.list;
+  }
+  const known = same ? tonCache.list : [];
+  const seen = new Set(known.map((item) => item.key));
+  const horizon = Date.now() - PENDING_DAYS * 86400000;
+  const fresh = [];
+  let top = '';
+  let cursor = null;
+  for (let page = 0; page < TON_PAGES; page += 1) {
+    const raw = await tonPage(env, address, cursor);
+    if (!raw) {
+      if (page === 0) {
+        return known;
+      }
+      break;
+    }
+    let reached = raw.length < TON_PAGE;
+    for (const item of raw) {
+      const id = (item && item.transaction_id) || {};
+      const key = 'ton:' + (id.hash || id.lt || '');
+      if (key.length <= 4) {
+        continue;
+      }
+      top = top || key;
+      if (key === tonCache.top && same) {
+        reached = true;
+      }
+      const time = Number(item.utime || 0) * 1000;
+      if (time && time < horizon) {
+        reached = true;
+      }
+      const message = item.in_msg;
+      if (seen.has(key) || !message || !message.source || !/^[0-9]+$/.test(String(message.value || ''))) {
+        continue;
+      }
+      seen.add(key);
+      fresh.push({ key, value: String(message.value), text: messageText(message).trim().toUpperCase(), time });
+    }
+    const last = raw.length ? raw[raw.length - 1].transaction_id : null;
+    if (reached || !last || !last.lt || !last.hash) {
+      break;
+    }
+    cursor = { lt: String(last.lt), hash: String(last.hash) };
+  }
+  const list = [...fresh, ...known].slice(0, TON_KEEP);
+  tonCache = { time: Date.now(), address, list, top: top || (same ? tonCache.top : '') };
+  return list;
+}
+
+function tonMatches(list, code, pending, fresh) {
   if (!pending.ton || !pending.ton.min) {
     return [];
   }
   const floor = (BigInt(pending.ton.min) * 95n) / 100n;
-  return list.filter((item) => item.text === code && BigInt(item.value) >= floor && item.time >= (pending.time || 0) - 120000).map((item) => ({ key: item.key, via: 'TON', amount: tonText(item.value) + ' TON' }));
+  const until = (pending.ton.time || 0) + QUOTE_EVERY * 2;
+  const late = fresh && /^[0-9]+$/.test(String(fresh)) ? (BigInt(fresh) * 80n) / 100n : 0n;
+  return list.filter((item) => {
+    if (item.text !== code || item.time < (pending.time || 0) - 120000) {
+      return false;
+    }
+    const value = BigInt(item.value);
+    return value >= floor && (item.time <= until || value >= late);
+  }).map((item) => ({ key: item.key, via: 'TON', amount: tonText(item.value) + ' TON' }));
 }
 
 function invoiceResult(invoice) {
@@ -280,12 +364,15 @@ function invoiceResult(invoice) {
 
 async function findPayments(env, code, pending) {
   const found = [];
-  if (pending.invoice && pending.invoice.id) {
-    const result = await cryptoPay(env, 'getInvoices', { invoice_ids: String(pending.invoice.id) });
+  const ids = invoiceIds(pending);
+  if (ids.current.length || ids.past.length) {
+    const result = await cryptoPay(env, 'getInvoices', { invoice_ids: [...ids.current, ...ids.past].join(',') });
     const items = result && Array.isArray(result.items) ? result.items : [];
-    const outcome = invoiceResult(items.find((item) => item && String(item.invoice_id) === String(pending.invoice.id) && item.payload === code));
-    if (outcome) {
-      found.push(outcome);
+    for (const id of [...ids.current, ...ids.past]) {
+      const outcome = invoiceResult(items.find((item) => item && String(item.invoice_id) === id && item.payload === code));
+      if (outcome && (outcome.key || ids.current.includes(id))) {
+        found.push(outcome);
+      }
     }
   }
   const rocket = await rocketCheck(env, code, pending);
@@ -293,7 +380,7 @@ async function findPayments(env, code, pending) {
     found.push(rocket);
   }
   if (pending.ton) {
-    found.push(...tonMatches(await tonTransactions(env), code, pending));
+    found.push(...tonMatches(await tonTransactions(env), code, pending, await tonQuote(env)));
   }
   return found;
 }
@@ -326,7 +413,7 @@ async function grantPaid(env, call, code, paid) {
     return null;
   }
   const result = await response.json();
-  await notifyOwner(env, '💎 Бейдж выдан автоматически\nID ' + result.id + (result.name ? ' · ' + result.name : '') + '\nОплата: ' + paid.via + (paid.amount ? ' · ' + paid.amount : '') + '\nКод: ' + code, { inline_keyboard: [[{ text: 'Забрать бейдж', callback_data: 'R:' + result.id }]] });
+  await notifyOwner(env, '💎 Бейдж выдан автоматически\nID ' + result.id + (result.name ? ' · ' + result.name : '') + (result.replaced ? '\n⚠️ У этого ID уже был бейдж с другой установки, управление перешло к плательщику' : '') + '\nОплата: ' + paid.via + (paid.amount ? ' · ' + paid.amount : '') + '\nКод: ' + code, { inline_keyboard: [[{ text: 'Забрать бейдж', callback_data: 'R:' + result.id }]] });
   return result;
 }
 
@@ -335,8 +422,8 @@ async function settle(env, call, status) {
   const pending = status.pending || {};
   const now = Date.now();
   const update = {};
-  if (!pending.checked || now - pending.checked > CHECK_EVERY) {
-    update.checked = now;
+  const claim = !pending.checked || now - pending.checked > CHECK_EVERY ? await call('/badge-claim/' + code, { every: CHECK_EVERY }) : null;
+  if (claim && claim.ok && (await claim.json().catch(() => ({}))).due === true) {
     const payments = await findPayments(env, code, pending);
     const granted = await grantFirst(env, call, code, payments);
     if (granted) {
@@ -407,8 +494,8 @@ export async function handleCryptoPayHook(request, env) {
   if (request.method !== 'POST') {
     return new Response('not found\n', { status: 404 });
   }
-  const raw = await request.text();
-  if (raw.length > 16384 || !(await signatureValid(env, raw, request.headers.get('crypto-pay-api-signature')))) {
+  const raw = await readCappedText(request, 16384);
+  if (raw === null || !(await signatureValid(env, raw, request.headers.get('crypto-pay-api-signature')))) {
     return new Response('forbidden\n', { status: 403 });
   }
   let update = null;
@@ -427,7 +514,8 @@ export async function handleCryptoPayHook(request, env) {
   const response = await call('/badge-pending-get/' + code);
   const pending = response.ok ? await response.json() : null;
   const paid = invoiceResult(invoice);
-  if (pending && pending.invoice && String(pending.invoice.id) === String(invoice.invoice_id) && paid && paid.key) {
+  const ids = pending ? invoiceIds(pending) : { current: [], past: [] };
+  if ([...ids.current, ...ids.past].includes(String(invoice.invoice_id)) && paid && paid.key) {
     await grantPaid(env, call, code, paid);
   }
   return new Response('ok\n');
@@ -477,8 +565,8 @@ export async function handleRocketHook(request, env) {
   if (request.method !== 'POST') {
     return new Response('not found\n', { status: 404 });
   }
-  const raw = await request.text();
-  if (raw.length > 16384 || !(await rocketSignatureValid(env, raw, request))) {
+  const raw = await readCappedText(request, 16384);
+  if (raw === null || !(await rocketSignatureValid(env, raw, request))) {
     console.log('xrocket webhook signature mismatch');
     return new Response('forbidden\n', { status: 403 });
   }
@@ -496,8 +584,9 @@ export async function handleRocketHook(request, env) {
   const call = badgeCall(stub);
   const response = await call('/badge-pending-get/' + found.code);
   const pending = response.ok ? await response.json() : null;
-  if (pending && pending.rocket && String(pending.rocket.id) === String(found.id)) {
-    const paid = await rocketCheck(env, found.code, pending);
+  const ids = pending ? rocketIds(pending) : { current: [], past: [] };
+  if ([...ids.current, ...ids.past].includes(String(found.id))) {
+    const paid = await rocketInvoice(env, found.code, String(found.id));
     if (paid && paid.key) {
       await grantPaid(env, call, found.code, paid);
     }
@@ -517,24 +606,41 @@ export async function checkBadgePayments(env) {
     return 0;
   }
   const invoices = new Map();
-  if (cryptoToken(env) && items.some((item) => item.invoice && item.invoice.id)) {
+  if (cryptoToken(env) && items.some((item) => invoiceIds(item).current.length || invoiceIds(item).past.length)) {
     const result = await cryptoPay(env, 'getInvoices', { status: 'paid', count: 1000 });
     for (const invoice of result && Array.isArray(result.items) ? result.items : []) {
       invoices.set(String(invoice.invoice_id), invoice);
     }
   }
   const list = items.some((item) => item.ton) ? await tonTransactions(env) : [];
+  const quote = items.some((item) => item.ton) ? await tonQuote(env) : '';
   let granted = 0;
-  let rocketChecks = 0;
-  for (const item of items.slice().reverse()) {
-    const invoice = item.invoice ? invoices.get(String(item.invoice.id)) : null;
-    const payments = [invoice && invoice.payload === item.code ? invoiceResult(invoice) : null, ...tonMatches(list, item.code, item)];
-    if (!payments.some((paid) => paid && paid.key) && item.rocket && rocketToken(env) && rocketChecks < 20) {
-      rocketChecks += 1;
-      payments.push(await rocketCheck(env, item.code, item));
-    }
+  const waiting = [];
+  for (const item of items) {
+    const ids = invoiceIds(item);
+    const payments = [...ids.current, ...ids.past].map((id) => invoices.get(id)).map((invoice) => (invoice && invoice.payload === item.code ? invoiceResult(invoice) : null));
+    payments.push(...tonMatches(list, item.code, item, quote));
     if (await grantFirst(env, call, item.code, payments)) {
       granted += 1;
+    } else if (rocketToken(env)) {
+      const rockets = rocketIds(item);
+      waiting.push(...[...rockets.current, ...rockets.past].map((id) => ({ item, id })));
+    }
+  }
+  const started = Date.now();
+  const first = waiting.length ? rocketCursor % waiting.length : 0;
+  const turn = [...waiting.slice(first), ...waiting.slice(0, first)].slice(0, ROCKET_CHECKS);
+  rocketCursor = waiting.length ? (first + turn.length) % waiting.length : 0;
+  const done = new Set();
+  for (let index = 0; index < turn.length && Date.now() - started < ROCKET_BUDGET_MS; index += ROCKET_BATCH) {
+    const batch = turn.slice(index, index + ROCKET_BATCH).filter((unit) => !done.has(unit.item.code));
+    const results = await Promise.all(batch.map((unit) => rocketInvoice(env, unit.item.code, unit.id)));
+    for (const [position, paid] of results.entries()) {
+      const code = batch[position].item.code;
+      if (paid && paid.key && !done.has(code) && (await grantFirst(env, call, code, [paid]))) {
+        done.add(code);
+        granted += 1;
+      }
     }
   }
   return granted;
@@ -556,19 +662,13 @@ export async function paymentHealth(env) {
         const response = await fetch((env.XROCKET_API || 'https://pay.xrocket.tg') + '/app/info', { headers: { accept: 'application/json', 'Rocket-Pay-Key': rocketToken(env) }, signal: AbortSignal.timeout(10000) });
         const text = (await response.text()).split(rocketToken(env)).join('***');
         result.xrocket.error = response.status + ' ' + text.replace(/\s+/g, ' ').slice(0, 300);
-        const token = rocketToken(env);
-        const hook = env.XROCKET_WEBHOOK_TOKEN ? String(env.XROCKET_WEBHOOK_TOKEN).replace(/[\s"']/g, '') : '';
-        const raw = String(env.XROCKET_TOKEN);
-        result.xrocket.shape = { length: token.length, rawLength: raw.length, sameAsWebhook: Boolean(hook) && hook === token, kinds: [/[a-z]/.test(token) ? 'a' : '', /[A-Z]/.test(token) ? 'A' : '', /[0-9]/.test(token) ? '0' : '', /[^A-Za-z0-9]/.test(token) ? '#' : ''].join('') };
-        const dev = await fetch('https://dev-pay.ton-rocket.com/app/info', { headers: { accept: 'application/json', 'Rocket-Pay-Key': token }, signal: AbortSignal.timeout(10000) }).catch(() => null);
-        result.xrocket.testnet = dev ? dev.status : 0;
       } catch (error) {
         result.xrocket.error = String(error).slice(0, 200);
       }
     }
   }
   rateCache = { time: 0, rate: 0 };
-  tonCache = { time: 0, address: '', list: null };
+  tonCache = { time: 0, address: '', list: null, top: '' };
   result.ton.rate = await tonRate(env);
   const nano = result.ton.rate > 0 ? await tonQuote(env) : '';
   result.ton.quote = nano ? tonText(nano) : '';
@@ -653,7 +753,8 @@ export async function handleBadges(request, env, url, ctx) {
       return status();
     }
     const name = typeof input.name === 'string' ? input.name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 64) : '';
-    const response = await call('/badge-request', { id, lock, name, limit: REQUESTS_PER_DAY });
+    const address = network(request.headers.get('cf-connecting-ip') || '');
+    const response = await call('/badge-request', { id, lock, name, limit: REQUESTS_PER_DAY, ip: address ? await ipTag(address) : '', perIp: REQUESTS_PER_IP, total: REQUESTS_PER_DAY_TOTAL });
     const result = await response.json().catch(() => ({}));
     if (response.ok && result.fresh) {
       const notice = notifyOwner(env, '💎 Запрос бейджа поддержки\nID ' + id + (name ? ' · ' + name : '') + '\nКод: ' + result.code + '\nCrypto Bot, xRocket и TON проверятся сами. Если оплатили иначе, проверь код в комментарии и выдай вручную.', { inline_keyboard: [[{ text: '✅ Выдать', callback_data: 'G:' + result.code }, { text: '❌ Отклонить', callback_data: 'D:' + result.code }]] });
@@ -674,11 +775,32 @@ export async function handleBadges(request, env, url, ctx) {
   return json({ error: 'not found' }, 404);
 }
 
+export async function badgePurge(storage, now) {
+  const stale = [];
+  const day = Math.floor(now / 86400000);
+  for (const [key, value] of await storage.list({ prefix: 'breq:' })) {
+    if (now - ((value && value.time) || 0) > PENDING_DAYS * 2 * 86400000) {
+      stale.push(key);
+      if (value && value.id && (await storage.get('bpend:' + value.id)) === key.slice(5)) {
+        stale.push('bpend:' + value.id);
+      }
+    }
+  }
+  for (const prefix of ['blim:', 'blip:', 'ball:']) {
+    for (const [key] of await storage.list({ prefix })) {
+      if (Number(key.split(':').pop()) < day - 1) {
+        stale.push(key);
+      }
+    }
+  }
+  return stale;
+}
+
 export async function badgeStorage(storage, request, url, now) {
   if (request.method === 'GET' && url.pathname === '/badge-list') {
     const items = [];
     for (const [key, value] of await storage.list({ prefix: 'sup:' })) {
-      items.push({ id: key.slice(4), b: value.badge });
+      items.push({ id: key.slice(4), b: cleanBadge(value.badge) });
     }
     return Response.json({ items });
   }
@@ -686,15 +808,16 @@ export async function badgeStorage(storage, request, url, now) {
     const items = [];
     for (const [key, value] of await storage.list({ prefix: 'breq:' })) {
       if (now - (value.time || 0) < PENDING_DAYS * 86400000 && (value.invoice || value.rocket || value.ton)) {
-        items.push({ code: key.slice(5), time: value.time, invoice: value.invoice || null, rocket: value.rocket || null, ton: value.ton || null });
+        items.push({ code: key.slice(5), time: value.time, invoice: value.invoice || null, rocket: value.rocket || null, ton: value.ton || null, pastInvoices: value.pastInvoices || [], pastRockets: value.pastRockets || [] });
       }
     }
-    return Response.json({ items: items.slice(-200) });
+    items.sort((a, b) => (b.time || 0) - (a.time || 0));
+    return Response.json({ items: items.slice(0, PENDING_LISTED) });
   }
   if (request.method === 'GET' && url.pathname.startsWith('/badge-pending-get/')) {
     const code = url.pathname.split('/')[2];
     const pending = /^[A-Z0-9]{6}$/.test(code || '') ? await storage.get('breq:' + code) : null;
-    return pending ? Response.json({ time: pending.time, invoice: pending.invoice || null, rocket: pending.rocket || null, ton: pending.ton || null }) : new Response('not found\n', { status: 404 });
+    return pending ? Response.json({ time: pending.time, invoice: pending.invoice || null, rocket: pending.rocket || null, ton: pending.ton || null, pastInvoices: pending.pastInvoices || [], pastRockets: pending.pastRockets || [] }) : new Response('not found\n', { status: 404 });
   }
   if (request.method !== 'POST' || !url.pathname.startsWith('/badge-')) {
     return null;
@@ -734,6 +857,21 @@ export async function badgeStorage(storage, request, url, now) {
     }
     return Response.json({ id, existed: Boolean(existing) });
   }
+  if (url.pathname.startsWith('/badge-claim/')) {
+    const code = url.pathname.split('/')[2];
+    const pending = /^[A-Z0-9]{6}$/.test(code || '') ? await storage.get('breq:' + code) : null;
+    const input = await request.json().catch(() => ({}));
+    if (!pending) {
+      return new Response('not found\n', { status: 404 });
+    }
+    const every = Number(input.every) > 0 ? Number(input.every) : CHECK_EVERY;
+    if (pending.checked && now - pending.checked <= every) {
+      return Response.json({ due: false });
+    }
+    pending.checked = now;
+    await storage.put('breq:' + code, pending);
+    return Response.json({ due: true });
+  }
   if (url.pathname.startsWith('/badge-pay/') || url.pathname.startsWith('/badge-paid/')) {
     const code = url.pathname.split('/')[2];
     const pending = /^[A-Z0-9]{6}$/.test(code || '') ? await storage.get('breq:' + code) : null;
@@ -742,6 +880,12 @@ export async function badgeStorage(storage, request, url, now) {
       return new Response('not found\n', { status: 404 });
     }
     if (url.pathname.startsWith('/badge-pay/')) {
+      for (const [field, past, keep] of [['invoice', 'pastInvoices', PAST_INVOICES], ['rocket', 'pastRockets', PAST_ROCKETS]]) {
+        const previous = pending[field];
+        if (field in input && previous && previous.id && !(input[field] && String(input[field].id) === String(previous.id))) {
+          pending[past] = [...(Array.isArray(pending[past]) ? pending[past] : []).filter((id) => String(id) !== String(previous.id)), previous.id].slice(-keep);
+        }
+      }
       for (const field of ['checked', 'invoice', 'rocket', 'ton']) {
         if (field in input) {
           pending[field] = input[field];
@@ -759,7 +903,7 @@ export async function badgeStorage(storage, request, url, now) {
     const existing = await storage.get('sup:' + pending.id);
     const badge = existing ? existing.badge : cleanBadge(null);
     await storage.put('sup:' + pending.id, { lock: pending.lock, time: now, badge });
-    return Response.json({ id: pending.id, name: pending.name || '', badge });
+    return Response.json({ id: pending.id, name: pending.name || '', badge, replaced: Boolean(existing && existing.lock && existing.lock !== pending.lock) });
   }
   const input = await request.json();
   const supporter = await storage.get('sup:' + input.id);
@@ -773,7 +917,7 @@ export async function badgeStorage(storage, request, url, now) {
     const code = await storage.get('bpend:' + input.id);
     const pending = code ? await storage.get('breq:' + code) : null;
     const mine = pending && pending.lock === input.lock;
-    return Response.json({ granted: false, code: mine ? code : '', pending: mine ? { time: pending.time, checked: pending.checked || 0, invoice: pending.invoice || null, rocket: pending.rocket || null, ton: pending.ton || null } : null, taken: Boolean(supporter) });
+    return Response.json({ granted: false, code: mine ? code : '', pending: mine ? { time: pending.time, checked: pending.checked || 0, invoice: pending.invoice || null, rocket: pending.rocket || null, ton: pending.ton || null, pastInvoices: pending.pastInvoices || [], pastRockets: pending.pastRockets || [] } : null, taken: Boolean(supporter) });
   }
   if (url.pathname === '/badge-request') {
     if (supporter && supporter.lock === input.lock) {
@@ -787,10 +931,17 @@ export async function badgeStorage(storage, request, url, now) {
     const day = Math.floor(now / 86400000);
     const limitKey = 'blim:' + input.id + ':' + day;
     const count = (await storage.get(limitKey)) || 0;
-    if (count >= input.limit) {
+    const tag = typeof input.ip === 'string' && /^[0-9a-f]{24}$/.test(input.ip) ? input.ip : 'none';
+    const ipKey = 'blip:' + tag + ':' + day;
+    const allKey = 'ball:' + day;
+    const own = (await storage.get(ipKey)) || 0;
+    const all = (await storage.get(allKey)) || 0;
+    if (count >= input.limit || own >= (Number(input.perIp) || REQUESTS_PER_IP) || all >= (Number(input.total) || REQUESTS_PER_DAY_TOTAL)) {
       return Response.json({ error: 'limit' }, { status: 429 });
     }
     await storage.put(limitKey, count + 1);
+    await storage.put(ipKey, own + 1);
+    await storage.put(allKey, all + 1);
     if (existingCode && !(existing && now - (existing.time || 0) < PENDING_DAYS * 86400000)) {
       await storage.delete('breq:' + existingCode);
     }

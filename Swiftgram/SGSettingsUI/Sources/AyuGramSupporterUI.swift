@@ -44,7 +44,7 @@ class AyuGramHostController: ViewController {
 }
 
 
-let ayuGramBadgeSymbols = ["sparkles", "star.fill", "heart.fill", "flame.fill", "bolt.fill", "crown.fill", "moon.stars.fill", "sun.max.fill", "leaf.fill", "pawprint.fill", "gamecontroller.fill", "music.note", "airplane", "eye.fill", "theatermasks.fill", "wand.and.stars", "diamond.fill", "shield.fill", "checkmark.seal.fill", "hare.fill", "tortoise.fill", "ant.fill", "ladybug.fill", "fish.fill", "snowflake", "drop.fill", "cloud.fill", "atom", "infinity", "hand.peace.fill"]
+let ayuGramBadgeSymbols = ["sparkles", "star.fill", "heart.fill", "flame.fill", "bolt.fill", "crown.fill", "moon.stars.fill", "sun.max.fill", "leaf.fill", "pawprint.fill", "gamecontroller.fill", "music.note", "airplane", "eye.fill", "theatermasks.fill", "wand.and.stars", "diamond.fill", "shield.fill", "hare.fill", "tortoise.fill", "ant.fill", "ladybug.fill", "fish.fill", "snowflake", "drop.fill", "cloud.fill", "atom", "infinity", "hand.peace.fill"]
 
 let ayuGramBadgePalettes: [(String, String)] = [("8E61F2", "C9B3FF"), ("FF4D6D", "FF9EAE"), ("FF7A00", "FFC266"), ("FFD60A", "FFF3A3"), ("2ECC71", "A8F0C6"), ("00B4D8", "90E0EF"), ("3A86FF", "9DBEFF"), ("FF006E", "8338EC"), ("111111", "555555"), ("F1F1F1", "BDBDBD"), ("00F5D4", "9B5DE5"), ("E63946", "1D3557")]
 

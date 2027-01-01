@@ -2,7 +2,7 @@ import { SITE_JS, SITE_VERSION } from './marketsite.js';
 import { CSS, ICON_SVG, PLANET } from './marketstyle.js';
 import { inspectMedia, marketIdentity, sniffMedia, network } from './profile.js';
 import { ipTag } from './stats.js';
-import { PLUGIN_PERMISSIONS, aiReview, compareVersions, scanPlugin, scanSummary, unpackPlugin } from './scan.js';
+import { AI_VERDICT_TEXT, PLUGIN_PERMISSIONS, aiReview, compareVersions, scanPlugin, scanSummary, unpackPlugin } from './scan.js';
 
 export const MARKET_HOST = 'marketplace.mapixdev.com';
 export const MARKET_SITE = 'https://' + MARKET_HOST;
@@ -15,6 +15,14 @@ const SUBMITS_PER_ID = 6;
 const SUBMITS_PER_IP = 12;
 const LIVE_PER_AUTHOR = 30;
 const REJECTED_TTL = 7 * 86400000;
+const SUBMISSION_TTL = 90 * 86400000;
+const TIDY_EVERY = 3600000;
+const ORPHAN_AGE = 3600000;
+const PENDING_PER_AUTHOR = 6;
+const UPLOADS_AT_ONCE = 3;
+const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,23}$/;
+const DOMAIN = /^(\*\.)?[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}$/;
+const MAX_DOMAINS = 20;
 const SCANS_PER_MINUTE = 20;
 const SID = /^[0-9a-f]{16}$/;
 const BID = /^[0-9a-f]{16}$/;
@@ -42,6 +50,7 @@ const PERMISSION_TEXT = {
 };
 const scanBuckets = new Map();
 const downloadSeen = new Map();
+const uploading = new Set();
 
 function fail(error, status, extra) {
   return Response.json({ error, ...(extra || {}) }, { status, headers: { 'cache-control': 'no-store' } });
@@ -127,21 +136,30 @@ export class Market {
       if (!meta || !await this.publishedBlob(id, meta, url.searchParams.get('download'))) {
         return fail('not_found', 404);
       }
-      const keys = Array.from({ length: meta.chunks }, (_, index) => 'bc:' + id + ':' + index);
-      const found = await storage.get(keys);
-      const out = new Uint8Array(meta.size);
+      if (url.searchParams.get('head')) {
+        return ok({ size: meta.size, mime: meta.mime });
+      }
+      const start = Math.max(0, Math.floor(Number(url.searchParams.get('start')) || 0));
+      const wanted = url.searchParams.get('end');
+      const end = Math.min(meta.size - 1, wanted === null ? meta.size - 1 : Math.floor(Number(wanted) || 0));
+      if (start > end) {
+        return fail('not_found', 404);
+      }
+      const out = new Uint8Array(end - start + 1);
       let at = 0;
-      for (const key of keys) {
-        const part = found.get(key);
+      for (let index = Math.floor(start / CHUNK); index <= Math.floor(end / CHUNK) && index < meta.chunks; index += 1) {
+        const part = await storage.get('bc:' + id + ':' + index);
         if (!part) {
           return fail('not_found', 404);
         }
         const view = part instanceof Uint8Array ? part : new Uint8Array(part);
-        if (at + view.length > out.length) {
+        const base = index * CHUNK;
+        const piece = view.subarray(Math.max(0, start - base), Math.min(view.length, end - base + 1));
+        if (at + piece.length > out.length) {
           return fail('not_found', 404);
         }
-        out.set(view, at);
-        at += view.length;
+        out.set(piece, at);
+        at += piece.length;
       }
       if (at !== out.length) {
         return fail('not_found', 404);
@@ -149,7 +167,7 @@ export class Market {
       return new Response(out, { headers: { 'content-type': meta.mime } });
     }
     const input = await request.json().catch(() => ({}));
-    if (['/list', '/plugin', '/author', '/mine', '/submission', '/pending'].includes(url.pathname)) {
+    if (['/list', '/plugin', '/author', '/mine', '/submission', '/pending', '/submit-gate'].includes(url.pathname)) {
       return this.read(url.pathname, input, Date.now());
     }
     return this.serial(() => this.write(url.pathname, input, Date.now()));
@@ -224,6 +242,42 @@ export class Market {
     return set;
   }
 
+  async referencedBlobs() {
+    const storage = this.state.storage;
+    const referenced = new Set();
+    for (const plugin of (await storage.list({ prefix: 'p:' })).values()) {
+      if (plugin.current) {
+        referenced.add(plugin.current.file.bid);
+      }
+      for (const item of plugin.media || []) {
+        referenced.add(item.bid);
+      }
+    }
+    for (const sub of (await storage.list({ prefix: 's:' })).values()) {
+      if (sub.status === 'pending' || sub.blobsKept) {
+        for (const id of this.blobsOf(sub)) {
+          referenced.add(id);
+        }
+      }
+    }
+    return referenced;
+  }
+
+  async heldSubmissions(slug, except) {
+    const subs = [...(await this.state.storage.list({ prefix: 's:' })).values()];
+    return subs.some((item) => item.slug === slug && item.sid !== except && (item.status === 'pending' || (item.status === 'rejected' && item.blobsKept)));
+  }
+
+  async dropUnusedDraft(slug, except) {
+    const storage = this.state.storage;
+    const plugin = await storage.get('p:' + slug);
+    if (!plugin || plugin.current || plugin.pendingSid || await this.heldSubmissions(slug, except)) {
+      return false;
+    }
+    await storage.delete('p:' + slug);
+    return true;
+  }
+
   async releaseSubmission(sub) {
     const keep = await this.liveBlobs(sub.slug);
     await this.dropBlobs(this.blobsOf(sub).filter((id) => !keep.has(id)));
@@ -262,9 +316,12 @@ export class Market {
       return plugin ? ok({ plugin }) : fail('not_found', 404);
     }
     if (path === '/author') {
-      const author = await storage.get('u:' + input.id);
       const plugins = [...(await storage.list({ prefix: 'p:' })).values()].filter((plugin) => plugin.authorId === String(input.id) && plugin.status === 'live' && plugin.current);
-      return author || plugins.length ? ok({ author: author || { id: String(input.id) }, plugins }) : fail('not_found', 404);
+      if (!plugins.length) {
+        return fail('not_found', 404);
+      }
+      const newest = plugins.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0];
+      return ok({ author: newest.author || { id: String(input.id) }, plugins });
     }
     if (path === '/mine') {
       const plugins = [...(await storage.list({ prefix: 'p:' })).values()].filter((plugin) => plugin.authorId === String(input.id));
@@ -274,6 +331,13 @@ export class Market {
     if (path === '/submission') {
       const sub = SID.test(input.sid || '') ? await storage.get('s:' + input.sid) : null;
       return sub ? ok({ submission: sub, plugin: (await storage.get('p:' + sub.slug)) || null }) : fail('not_found', 404);
+    }
+    if (path === '/submit-gate') {
+      if (await storage.get('ban:' + input.authorId)) {
+        return fail('author_blocked', 403);
+      }
+      const used = (await storage.get('rl:' + day(now) + ':id:' + input.authorId)) || 0;
+      return used >= SUBMITS_PER_ID ? fail('rate_limited', 429) : ok({ ok: true });
     }
     if (path === '/pending') {
       const subs = [...(await storage.list({ prefix: 's:' })).values()].filter((sub) => sub.status === 'pending').sort((a, b) => a.createdAt - b.createdAt);
@@ -303,6 +367,10 @@ export class Market {
         if (live >= LIVE_PER_AUTHOR) {
           return fail('too_many_plugins', 429, { max: LIVE_PER_AUTHOR });
         }
+      }
+      const waiting = [...(await storage.list({ prefix: 's:' })).values()].filter((item) => item.authorId === String(input.authorId) && item.status === 'pending' && item.slug !== input.slug).length;
+      if (waiting >= PENDING_PER_AUTHOR) {
+        return fail('rate_limited', 429, { reason: 'too_many_pending', max: PENDING_PER_AUTHOR });
       }
       if (!(await this.allow([['id', input.authorId, SUBMITS_PER_ID], ['ip', input.ip || 'none', SUBMITS_PER_IP]], now))) {
         return fail('rate_limited', 429);
@@ -340,8 +408,10 @@ export class Market {
       sub.createdAt = now;
       sub.decidedAt = sub.status === 'rejected' ? now : 0;
       plugin.pendingSid = sub.status === 'pending' ? sub.sid : null;
-      plugin.author = sub.author;
-      await storage.put({ ['s:' + sub.sid]: sub, ['p:' + sub.slug]: plugin, ['u:' + sub.authorId]: { ...sub.author, updatedAt: now } });
+      if (!plugin.current) {
+        plugin.author = sub.author;
+      }
+      await storage.put({ ['s:' + sub.sid]: sub, ['p:' + sub.slug]: plugin });
       for (const item of replaced) {
         await this.releaseSubmission(item);
       }
@@ -382,6 +452,9 @@ export class Market {
         if (sub.status === 'approved') {
           return fail('already_done', 409);
         }
+        if (await storage.get('ban:' + plugin.authorId)) {
+          return fail('author_blocked', 403);
+        }
         if (sub.status === 'superseded' || (sub.status === 'rejected' && !sub.blobsKept)) {
           return fail('gone', 410);
         }
@@ -412,7 +485,7 @@ export class Market {
         sub.reason = '';
         sub.decidedAt = now;
         sub.blobsKept = false;
-        await storage.put({ ['s:' + sub.sid]: sub, ['p:' + sub.slug]: plugin });
+        await storage.put({ ['s:' + sub.sid]: sub, ['p:' + sub.slug]: plugin, ['u:' + sub.authorId]: { ...sub.author, updatedAt: now } });
         const keep = new Set([plugin.current.file.bid, ...plugin.media.map((item) => item.bid)]);
         await this.dropBlobs(drop.filter((id) => !keep.has(id)));
         return ok({ submission: sub, plugin });
@@ -430,6 +503,7 @@ export class Market {
         }
         await storage.put({ ['s:' + sub.sid]: sub, ['p:' + sub.slug]: plugin });
         await this.releaseSubmission(sub);
+        await this.dropUnusedDraft(sub.slug, sub.sid);
         return ok({ submission: sub, plugin });
       }
       return fail('bad_request', 400);
@@ -452,6 +526,9 @@ export class Market {
       if (path === '/restore' && !plugin.current) {
         return fail('nothing_published', 409);
       }
+      if (path === '/restore' && await storage.get('ban:' + plugin.authorId)) {
+        return fail('author_blocked', 403);
+      }
       plugin.status = path === '/unpublish' ? (input.ban ? 'banned' : 'hidden') : 'live';
       plugin.updatedAt = now;
       await storage.put('p:' + plugin.slug, plugin);
@@ -463,7 +540,7 @@ export class Market {
         return fail('not_found', 404);
       }
       const key = plugin.slug + '|' + (input.ip || '') + '|' + day(now);
-      if (input.ip && !downloadSeen.has(key)) {
+      if (input.count !== false && input.ip && !downloadSeen.has(key)) {
         if (downloadSeen.size > 20000) {
           downloadSeen.clear();
         }
@@ -476,10 +553,27 @@ export class Market {
     if (path === '/ban-author' || path === '/unban-author') {
       if (path === '/ban-author') {
         await storage.put('ban:' + input.id, { time: now });
+        const held = [...(await storage.list({ prefix: 's:' })).values()].filter((item) => item.authorId === String(input.id) && (item.status === 'pending' || (item.status === 'rejected' && item.blobsKept)));
+        for (const item of held) {
+          if (item.status === 'pending') {
+            item.status = 'rejected';
+            item.reason = 'rules';
+            item.decidedAt = now;
+          }
+          item.blobsKept = false;
+          await storage.put('s:' + item.sid, item);
+        }
         for (const plugin of [...(await storage.list({ prefix: 'p:' })).values()].filter((item) => item.authorId === String(input.id))) {
           plugin.status = plugin.current ? 'hidden' : plugin.status;
           plugin.pendingSid = null;
-          await storage.put('p:' + plugin.slug, plugin);
+          if (plugin.current) {
+            await storage.put('p:' + plugin.slug, plugin);
+          } else {
+            await storage.delete('p:' + plugin.slug);
+          }
+        }
+        for (const item of held) {
+          await this.releaseSubmission(item);
         }
       } else {
         await storage.delete('ban:' + input.id);
@@ -488,22 +582,7 @@ export class Market {
     }
     if (path === '/delete-blobs') {
       const ids = Array.isArray(input.ids) ? input.ids.filter((id) => typeof id === 'string' && BID.test(id)) : [];
-      const referenced = new Set();
-      for (const plugin of (await storage.list({ prefix: 'p:' })).values()) {
-        if (plugin.current) {
-          referenced.add(plugin.current.file.bid);
-        }
-        for (const item of plugin.media || []) {
-          referenced.add(item.bid);
-        }
-      }
-      for (const sub of (await storage.list({ prefix: 's:' })).values()) {
-        if (sub.status === 'pending' || sub.blobsKept) {
-          for (const id of this.blobsOf(sub)) {
-            referenced.add(id);
-          }
-        }
-      }
+      const referenced = await this.referencedBlobs();
       await this.dropBlobs(ids.filter((id) => !referenced.has(id)));
       return ok({ ok: true });
     }
@@ -514,7 +593,27 @@ export class Market {
         await storage.put('s:' + item.sid, item);
         await this.releaseSubmission(item);
       }
-      return ok({ swept: subs.length });
+      for (const slug of new Set(subs.map((item) => item.slug))) {
+        await this.dropUnusedDraft(slug, '');
+      }
+      let pruned = 0;
+      let orphans = 0;
+      if (input.tidy || now - ((await storage.get('tidy')) || 0) > TIDY_EVERY) {
+        await storage.put('tidy', now);
+        const done = [...(await storage.list({ prefix: 's:' })).values()].filter((item) => item.decidedAt && now - item.decidedAt > SUBMISSION_TTL && (item.status === 'approved' || item.status === 'superseded' || (item.status === 'rejected' && !item.blobsKept)));
+        for (let index = 0; index < done.length; index += 128) {
+          await storage.delete(done.slice(index, index + 128).map((item) => 's:' + item.sid));
+        }
+        pruned = done.length;
+        const stored = [...(await storage.list({ prefix: 'bm:' }))].filter(([, meta]) => now - ((meta && meta.time) || 0) > ORPHAN_AGE).map(([key]) => key.slice(3));
+        if (stored.length) {
+          const referenced = await this.referencedBlobs();
+          const loose = stored.filter((id) => !referenced.has(id));
+          await this.dropBlobs(loose);
+          orphans = loose.length;
+        }
+      }
+      return ok({ swept: subs.length, pruned, orphans });
     }
     return fail('not_found', 404);
   }
@@ -536,7 +635,7 @@ function presentScan(scan) {
   if (!scan) {
     return null;
   }
-  return { verdict: scan.verdict, danger: scan.danger, warn: scan.warn, findings: (scan.findings || []).filter((item) => item.level !== 'info').map((item) => ({ level: item.level, code: item.code, text: item.text })).slice(0, 20), ai: scan.ai ? { verdict: scan.ai.verdict, summary: scan.ai.summary } : null };
+  return { verdict: scan.verdict, danger: scan.danger, warn: scan.warn, findings: (scan.findings || []).filter((item) => item.level !== 'info').map((item) => ({ level: item.level, code: item.code, text: item.text })).slice(0, 20), ai: scan.ai ? { verdict: scan.ai.verdict, summary: AI_VERDICT_TEXT[scan.ai.verdict] || '' } : null };
 }
 
 function presentPlugin(plugin, origin, full) {
@@ -618,10 +717,10 @@ function adminText(sub, plugin) {
   const author = sub.author || {};
   const lines = [
     (sub.kind === 'update' ? '🔄 Обновление плагина' : '🧩 Новый плагин') + ' · заявка ' + sub.sid,
-    sub.name + ' v' + sub.version + ' (' + sub.slug + ')' + (sub.kind === 'update' && plugin && plugin.current ? ' ← было v' + plugin.current.version : ''),
+    sub.name + ' v' + line(sub.version, 24) + ' (' + sub.slug + ')' + (sub.kind === 'update' && plugin && plugin.current ? ' ← было v' + line(plugin.current.version, 24) : ''),
     'Автор: ' + (author.name || '-') + (author.username ? ' @' + author.username : '') + ' · ID ' + sub.authorId,
     'Разрешения: ' + (sub.permissions.length ? sub.permissions.join(', ') : 'нет'),
-    'Домены: ' + (sub.domains.length ? sub.domains.join(', ') : 'нет'),
+    'Домены: ' + (sub.domains.length ? line(sub.domains.join(', '), 700) : 'нет'),
     'Файл: ' + sub.file.name + ' · ' + Math.max(1, Math.round(sub.file.size / 1024)) + ' КБ · sha256 ' + sub.file.sha256.slice(0, 16),
     'Медиа: ' + (sub.media.length ? sub.media.length : sub.kind === 'update' ? 'старые' : 'нет'),
     '',
@@ -633,9 +732,10 @@ function adminText(sub, plugin) {
   if (sub.changelog) {
     lines.push('', 'Что нового: ' + sub.changelog.slice(0, 500));
   }
-  lines.push('', scanSummary(sub.scan), '', statusLine(sub));
+  const tail = '\n\n' + scanSummary(sub.scan).slice(0, 1800) + '\n\n' + statusLine(sub);
   const text = lines.join('\n');
-  return text.length > 4000 ? text.slice(0, 3990) + '…' : text;
+  const room = Math.max(0, 3990 - tail.length);
+  return (text.length > room ? text.slice(0, room) + '…' : text) + tail;
 }
 
 async function sendBlob(env, method, field, bytes, mime, name, extra) {
@@ -779,6 +879,32 @@ async function submit(request, env, url, ctx, stub, origin) {
   if (!who.verified) {
     return fail('unverified', 403);
   }
+  const gate = await callJson(stub, '/submit-gate', { authorId: who.id });
+  if (!gate.ok) {
+    return fail(gate.data.error || 'unavailable', gate.status, gate.data);
+  }
+  if (uploading.has(who.id) || uploading.size >= UPLOADS_AT_ONCE) {
+    return fail('rate_limited', 429, { reason: 'busy' });
+  }
+  uploading.add(who.id);
+  try {
+    return await submitChecked(request, env, ctx, stub, origin, who);
+  } finally {
+    uploading.delete(who.id);
+  }
+}
+
+function infoProblem(info) {
+  if (!VERSION.test(info.version)) {
+    return 'bad_version';
+  }
+  if (info.domains.length > MAX_DOMAINS || info.domains.some((item) => !DOMAIN.test(item))) {
+    return 'bad_domains';
+  }
+  return '';
+}
+
+async function submitChecked(request, env, ctx, stub, origin, who) {
   const { data: form, error } = await marketBody(request, true);
   if (error) {
     return error;
@@ -808,6 +934,10 @@ async function submit(request, env, url, ctx, stub, origin) {
   const info = unpacked.info;
   if (!info.id || info.id.length < 2 || !SLUG.test(info.id)) {
     return fail('bad_plugin_id', 422);
+  }
+  const problem = infoProblem(info);
+  if (problem) {
+    return fail('bad_plugin', 422, { reason: problem });
   }
   const mediaFiles = form.getAll('media').filter((item) => item && typeof item !== 'string');
   if (mediaFiles.length > MARKET_LIMITS.media) {
@@ -906,31 +1036,44 @@ async function submit(request, env, url, ctx, stub, origin) {
 }
 
 async function serveBlob(request, stub, id, ext, extraHeaders, download) {
-  const response = await stub.fetch(INTERNAL + '/blob-get?id=' + id + (download ? '&download=' + encodeURIComponent(download) : ''));
-  if (!response.ok) {
+  const query = INTERNAL + '/blob-get?id=' + id + (download ? '&download=' + encodeURIComponent(download) : '');
+  const probe = await stub.fetch(query + '&head=1');
+  if (!probe.ok) {
     return fail('not_found', 404);
   }
-  const mime = (response.headers.get('content-type') || '').split(';')[0];
-  if (ext && MEDIA_EXT[mime] !== ext) {
+  const meta = await probe.json().catch(() => ({}));
+  const mime = String(meta.mime || '');
+  const size = Number(meta.size) || 0;
+  if (!size || (ext && MEDIA_EXT[mime] !== ext)) {
     return fail('not_found', 404);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
   const base = { etag: '"' + id + '"', 'accept-ranges': 'bytes', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'cross-origin-resource-policy': 'cross-origin', ...(extraHeaders || {}) };
   if (request.headers.get('if-none-match') === base.etag) {
     return new Response(null, { status: 304, headers: base });
   }
-  const size = bytes.length;
+  const headers = { ...base, 'content-type': mime };
+  let start = 0;
+  let end = size - 1;
+  let status = 200;
   const match = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
   if (match && (match[1] || match[2])) {
-    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
-    const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
     if (start >= size || start > end) {
       return new Response(null, { status: 416, headers: { ...base, 'content-range': 'bytes */' + size } });
     }
-    const part = bytes.subarray(start, end + 1);
-    return new Response(request.method === 'HEAD' ? null : part, { status: 206, headers: { ...base, 'content-type': mime, 'content-length': String(part.length), 'content-range': 'bytes ' + start + '-' + end + '/' + size } });
+    status = 206;
+    headers['content-range'] = 'bytes ' + start + '-' + end + '/' + size;
   }
-  return new Response(request.method === 'HEAD' ? null : bytes, { headers: { ...base, 'content-type': mime, 'content-length': String(size) } });
+  headers['content-length'] = String(end - start + 1);
+  if (request.method === 'HEAD') {
+    return new Response(null, { status, headers });
+  }
+  const part = await stub.fetch(query + '&start=' + start + '&end=' + end);
+  if (!part.ok) {
+    return fail('not_found', 404);
+  }
+  return new Response(part.body, { status, headers });
 }
 
 function scanAllowed(ip) {
@@ -964,6 +1107,10 @@ async function scanOnly(request) {
   const unpacked = await unpackPlugin(bytes, name);
   if (unpacked.error) {
     return fail('bad_plugin', 422, { reason: unpacked.error });
+  }
+  const problem = infoProblem(unpacked.info);
+  if (problem) {
+    return fail('bad_plugin', 422, { reason: problem });
   }
   const scan = scanPlugin(unpacked);
   return ok({ info: unpacked.info, scan: { ...presentScan(scan), findings: scan.findings.map((item) => ({ level: item.level, code: item.code, text: item.text, file: item.file, line: item.line })) } });
@@ -1184,7 +1331,8 @@ export async function handleMarket(request, env, url, ctx) {
         return fail('method_not_allowed', 405);
       }
       const ip = network(request.headers.get('cf-connecting-ip') || '');
-      const found = await callJson(stub, '/download', { slug, ip: ip ? await ipTag(ip) : '' });
+      const range = request.headers.get('range') || '';
+      const found = await callJson(stub, '/download', { slug, ip: ip ? await ipTag(ip) : '', count: method === 'GET' && (!range || /^bytes=0-/.test(range)) });
       if (!found.ok) {
         return fail('not_found', 404);
       }

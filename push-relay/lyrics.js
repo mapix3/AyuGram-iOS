@@ -1,3 +1,5 @@
+import { sharedCache } from './memcache.js';
+
 const SPICY_BASE = 'https://api.spicylyrics.org';
 const HIT_TTL = 7 * 24 * 60 * 60;
 const MISS_TTL = 24 * 60 * 60;
@@ -176,12 +178,10 @@ export async function handleLyrics(request, env, url, ctx) {
   const cacheKey = new Request(lyricsCacheKey(url));
   let cache = null;
   try {
-    cache = globalThis.caches && globalThis.caches.default ? globalThis.caches.default : null;
-    if (cache) {
-      const hit = await cache.match(cacheKey);
-      if (hit) {
-        return hit;
-      }
+    cache = sharedCache();
+    const hit = await cache.match(cacheKey);
+    if (hit) {
+      return hit;
     }
   } catch (error) {
     cache = null;

@@ -407,7 +407,7 @@ final class AyuGramAssistantGuide {
                 guard (response as? HTTPURLResponse)?.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let text = object["text"] as? String, !text.isEmpty else {
                     return
                 }
-                UserDefaults.standard.set(String(text.prefix(60000)), forKey: self.textKey)
+                UserDefaults.standard.set(String(text.prefix(200000)), forKey: self.textKey)
                 UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: self.timeKey)
             }
         }))

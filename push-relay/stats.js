@@ -1,4 +1,6 @@
-import { badgeStorage } from './badges.js';
+import { badgePurge, badgeStorage } from './badges.js';
+import { readCapped, readCappedText } from './memcache.js';
+import { network } from './profile.js';
 const INSTALL_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 const REPORT_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 const REPORTS_PER_DAY = 5;
@@ -6,6 +8,11 @@ const REPORTS_PER_IP = 8;
 const REPORTS_PER_DAY_TOTAL = 300;
 const NEW_INSTALLS_PER_IP = 12;
 const NEW_INSTALLS_PER_DAY = 20000;
+const REPORTS_HARD_LIMIT = 3000;
+const NEW_COPIES_PER_IP = 3;
+const NEW_COPIES_PER_DAY = 500;
+const ACCOUNTS_PER_INSTALL = 16;
+const PURGE_EVERY_MS = 24 * 60 * 60 * 1000;
 const MAX_BODY = 4096;
 const MAX_ATTACHMENTS = 5;
 const ATTACH_TTL_MS = 2 * 60 * 60 * 1000;
@@ -31,6 +38,10 @@ export function cleanAccounts(value) {
 export async function accountHash(id) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ayugram-account|' + id));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 32);
+}
+
+export function selfSigned(install) {
+  return Boolean(install) && install.source === 'sideload' && (install.devices || 0) <= 3 && !/distribution/i.test(install.cert || '');
 }
 
 export function cleanInstall(body, country, now) {
@@ -119,7 +130,8 @@ export function originLines(record, details) {
   if (record.repo && server) {
     const base = server + '/' + record.repo;
     const gitlab = platform === 'gitlab';
-    lines.push('Репозиторий: ' + base);
+    const usual = { github: 'https://github.com', gitlab: 'https://gitlab.com' }[platform];
+    lines.push('Репозиторий: ' + base + (usual && server !== usual ? ' ⚠️ хост не ' + usual.slice(8) + ', со слов сборки' : ''));
     if (details.commit) {
       lines.push('Коммит: ' + base + (gitlab ? '/-/commit/' : '/commit/') + details.commit);
     }
@@ -217,7 +229,7 @@ export function cleanReport(body, country, now) {
     source: install ? install.source : 'unknown',
     status: install ? install.status : 'unknown',
     team: install ? install.team : '',
-    teamName: install ? install.teamName : '',
+    teamName: install && !selfSigned(install) ? install.teamName : '',
     country: text(country, 4) || '??',
     time: now,
   };
@@ -284,11 +296,11 @@ export class Stats {
     this.state = state;
   }
 
-  async allowIp(request, prefix, perIp, total, now) {
+  async allowIp(request, prefix, perIp, total, now, hard) {
     const storage = this.state.storage;
     const day = Math.floor(now / 86400000);
     if ((await storage.get('limday')) !== day) {
-      for (const old of ['pip:', 'rip:', 'pall:', 'rall:', 'l:']) {
+      for (const old of ['pip:', 'rip:', 'cip:', 'pall:', 'rall:', 'call:', 'l:']) {
         const keys = [...(await storage.list({ prefix: old })).keys()].filter((key) => !key.endsWith(':' + day));
         for (let index = 0; index < keys.length; index += 128) {
           await storage.delete(keys.slice(index, index + 128));
@@ -298,20 +310,19 @@ export class Stats {
     }
     const allKey = prefix[0] + 'all:' + day;
     const all = (await storage.get(allKey)) || 0;
-    if (all >= total) {
+    if (all >= (hard || total)) {
       return false;
     }
-    const tag = request.headers.get('x-ayugram-ip') || '';
-    if (/^[0-9a-f]{24}$/.test(tag)) {
-      const ipKey = prefix + ':' + tag + ':' + day;
-      const own = (await storage.get(ipKey)) || 0;
-      if (own >= perIp) {
-        return false;
-      }
-      await storage.put(ipKey, own + 1);
+    const header = request.headers.get('x-ayugram-ip') || '';
+    const tag = /^[0-9a-f]{24}$/.test(header) ? header : 'none';
+    const ipKey = prefix + ':' + tag + ':' + day;
+    const own = (await storage.get(ipKey)) || 0;
+    if (own >= perIp) {
+      return false;
     }
+    await storage.put(ipKey, own + 1);
     await storage.put(allKey, all + 1);
-    return true;
+    return all >= total ? 'quiet' : true;
   }
 
   async seedNew() {
@@ -341,24 +352,71 @@ export class Stats {
     await storage.put('utot', total);
   }
 
-  async countNew(accounts, now) {
+  async countNew(accounts, now, fresh, room) {
     const storage = this.state.storage;
     const hashes = cleanAccounts(accounts);
     if (!hashes.length) {
-      return;
+      return 0;
     }
     await this.seedNew();
-    const known = await storage.get(hashes.map((hash) => 'ua:' + hash));
-    if (known.size === hashes.length) {
-      return;
+    const found = await storage.get(hashes.map((hash) => 'ua:' + hash));
+    const known = hashes.filter((hash) => found.get('ua:' + hash));
+    if (known.length === hashes.length) {
+      return 0;
     }
-    await storage.put(Object.fromEntries(hashes.map((hash) => ['ua:' + hash, true])));
-    if (known.size) {
-      return;
+    const added = hashes.filter((hash) => !found.get('ua:' + hash)).slice(0, Math.max(0, room));
+    if (!added.length) {
+      return 0;
+    }
+    await storage.put(Object.fromEntries(added.map((hash) => ['ua:' + hash, true])));
+    if (known.length || !fresh) {
+      return added.length;
     }
     const key = 'ud:' + kyivDay(now);
     await storage.put(key, ((await storage.get(key)) || 0) + 1);
     await storage.put('utot', ((await storage.get('utot')) || 0) + 1);
+    return added.length;
+  }
+
+  async purge(now) {
+    const storage = this.state.storage;
+    const stale = [];
+    for (const [key, value] of await storage.list({ prefix: 'i:' })) {
+      if (now - value.seen > INSTALL_TTL_MS) {
+        stale.push(key);
+      }
+    }
+    for (const [key, value] of await storage.list({ prefix: 'r:' })) {
+      if (now - value.time > REPORT_TTL_MS) {
+        stale.push(key);
+        if (value.rid) {
+          stale.push('q:' + value.rid, 't:' + value.rid);
+        }
+      }
+    }
+    for (const [key, value] of await storage.list({ prefix: 't:' })) {
+      if (now - ((value && value.time) || 0) > ATTACH_TTL_MS) {
+        stale.push(key);
+      }
+    }
+    for (const prefix of ['l:', 'lc:']) {
+      for (const [key] of await storage.list({ prefix })) {
+        if (Number(key.split(':').pop()) < Math.floor(now / 86400000) - 1) {
+          stale.push(key);
+        }
+      }
+    }
+    for (const [key, value] of await storage.list({ prefix: 'c:' })) {
+      if (now - value.seen > COPY_TTL_MS) {
+        stale.push(key);
+      }
+    }
+    stale.push(...(await badgePurge(storage, now)));
+    const unique = [...new Set(stale)];
+    for (let index = 0; index < unique.length; index += 128) {
+      await storage.delete(unique.slice(index, index + 128));
+    }
+    return unique.length;
   }
 
   async growth(now) {
@@ -419,7 +477,8 @@ export class Stats {
         return new Response('limit\n', { status: 429 });
       }
       install.first = previous && previous.first ? previous.first : install.seen;
-      await this.countNew(install.accounts, now);
+      const already = previous && Number(previous.added) > 0 ? Number(previous.added) : 0;
+      install.added = already + await this.countNew(install.accounts, now, !previous, ACCOUNTS_PER_INSTALL - already);
       await storage.put('i:' + install.id, install);
       return new Response('ok\n');
     }
@@ -462,7 +521,7 @@ export class Stats {
         }
         const kind = copyKind(check);
         if (kind) {
-          notify = await this.noteCopy(check, kind, now);
+          notify = await this.noteCopy(check, kind, now, request);
         }
       }
       return Response.json({ banned, warning: warning ? warning.id : null, blocked, banReason: banned ? banReason : null, blockReason: blocked ? blockReason : null, notify });
@@ -554,12 +613,17 @@ export class Stats {
       }
       const pattern = new RegExp('@' + name + '(?![a-z0-9_])', 'i');
       let found = null;
+      const counts = new Map();
       for (const [, value] of await storage.list({ prefix: 'r:' })) {
-        if (value && value.target && pattern.test(value.targetName || '') && (!found || value.time > found.time)) {
-          found = value;
+        if (value && value.target && pattern.test(value.targetName || '')) {
+          counts.set(String(value.target), (counts.get(String(value.target)) || 0) + 1);
+          if (!found || value.time > found.time) {
+            found = value;
+          }
         }
       }
-      return found ? Response.json({ id: found.target, name: found.targetName }) : new Response('not found\n', { status: 404 });
+      const ids = [...counts].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count).slice(0, 8);
+      return found ? Response.json({ id: found.target, name: found.targetName, ids }) : new Response('not found\n', { status: 404 });
     }
     if (request.method === 'GET' && url.pathname.startsWith('/copy/')) {
       const copy = await this.copy(url.pathname.slice(6));
@@ -622,14 +686,22 @@ export class Stats {
       if (count >= REPORTS_PER_DAY) {
         return new Response('limit\n', { status: 429 });
       }
-      if (!(await this.allowIp(request, 'rip', REPORTS_PER_IP, REPORTS_PER_DAY_TOTAL, now))) {
+      const allowed = await this.allowIp(request, 'rip', REPORTS_PER_IP, REPORTS_PER_DAY_TOTAL, now, REPORTS_HARD_LIMIT);
+      if (!allowed) {
         return new Response('limit\n', { status: 429 });
+      }
+      const quiet = allowed === 'quiet';
+      if (quiet) {
+        report.quiet = true;
       }
       await storage.put(limitKey, count + 1);
       report.rid = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
       const key = 'r:' + String(now).padStart(15, '0') + ':' + report.id + ':' + report.rid;
       await storage.put(key, report);
       await storage.put('q:' + report.rid, key);
+      if (quiet) {
+        return Response.json({ ok: true, rid: report.rid, token: '', quiet: true });
+      }
       const token = crypto.randomUUID().replace(/-/g, '');
       await storage.put('t:' + report.rid, { token, used: 0, time: now });
       return Response.json({ ok: true, rid: report.rid, token });
@@ -643,6 +715,14 @@ export class Stats {
         await storage.put('t:' + rid, ticket);
       }
       return new Response('ok\n');
+    }
+    if (request.method === 'POST' && url.pathname.startsWith('/attach-peek/')) {
+      const ticket = await storage.get('t:' + url.pathname.slice(13));
+      const token = request.headers.get('x-ayugram-token') || '';
+      if (!ticket || !token || ticket.token !== token || now - ticket.time > ATTACH_TTL_MS) {
+        return new Response('forbidden\n', { status: 403 });
+      }
+      return ticket.used >= MAX_ATTACHMENTS ? new Response('limit\n', { status: 429 }) : new Response('ok\n');
     }
     if (request.method === 'POST' && url.pathname.startsWith('/attach/')) {
       const rid = url.pathname.slice(8);
@@ -661,50 +741,29 @@ export class Stats {
       return Response.json({ notice: ticket.notice || 0, index: ticket.used, targetName: report ? report.targetName || '' : '' });
     }
     if (request.method === 'GET' && url.pathname === '/summary') {
-      const installs = [];
-      const stale = [];
-      for (const [key, value] of await storage.list({ prefix: 'i:' })) {
-        if (now - value.seen > INSTALL_TTL_MS) {
-          stale.push(key);
-        } else {
-          installs.push(value);
-        }
-      }
-      const reports = [];
-      for (const [key, value] of await storage.list({ prefix: 'r:' })) {
-        if (now - value.time > REPORT_TTL_MS) {
-          stale.push(key);
-          if (value.rid) {
-            stale.push('q:' + value.rid, 't:' + value.rid);
-          }
-        } else {
-          reports.push(value);
-        }
-      }
-      for (const prefix of ['l:', 'lc:']) {
-        for (const [key] of await storage.list({ prefix })) {
-          if (Number(key.split(':').pop()) < Math.floor(now / 86400000) - 1) {
-            stale.push(key);
-          }
-        }
-      }
-      for (const [key, value] of await storage.list({ prefix: 'c:' })) {
-        if (now - value.seen > COPY_TTL_MS) {
-          stale.push(key);
-        }
-      }
-      for (let index = 0; index < stale.length; index += 128) {
-        await storage.delete(stale.slice(index, index + 128));
-      }
+      await this.purge(now);
+      await storage.put('purged', now);
+      const installs = [...(await storage.list({ prefix: 'i:' })).values()];
+      const reports = [...(await storage.list({ prefix: 'r:' })).values()];
       return Response.json(summarize(installs, reports, now));
+    }
+    if (request.method === 'POST' && url.pathname === '/purge') {
+      if (now - ((await storage.get('purged')) || 0) < PURGE_EVERY_MS) {
+        return Response.json({ purged: 0, skipped: true });
+      }
+      await storage.put('purged', now);
+      return Response.json({ purged: await this.purge(now) });
     }
     return new Response('not found\n', { status: 404 });
   }
 
-  async noteCopy(check, kind, now) {
+  async noteCopy(check, kind, now, request) {
     const storage = this.state.storage;
     const cid = await shortHash([kind, check.tsig, check.official ? '' : check.bsig, check.repo.toLowerCase(), check.team].join('|'));
     const existing = await storage.get('c:' + cid);
+    if (!existing && !(await this.allowIp(request, 'cip', NEW_COPIES_PER_IP, NEW_COPIES_PER_DAY, now))) {
+      return null;
+    }
     const { id, accounts, ...details } = check;
     const record = existing || { cid, kind, first: now, installs: [], notified: false };
     record.seen = now;
@@ -790,7 +849,8 @@ export class Stats {
     if (!report) {
       return null;
     }
-    const reporter = (await storage.get('i:' + report.id)) || null;
+    const found = (await storage.get('i:' + report.id)) || null;
+    const reporter = selfSigned(found) ? { ...found, teamName: '', cert: '', profile: '', own: true } : found;
     const ticket = await storage.get('t:' + rid);
     report.received = ticket ? ticket.used : 0;
     let target = null;
@@ -851,8 +911,8 @@ export function statsStub(env) {
 }
 
 async function readBody(request) {
-  const raw = await request.text();
-  if (raw.length > MAX_BODY) {
+  const raw = await readCappedText(request, MAX_BODY * 4);
+  if (raw === null || raw.length > MAX_BODY) {
     return null;
   }
   try {
@@ -862,13 +922,19 @@ async function readBody(request) {
   }
 }
 
+let tagSalt = '';
+
+export function primeTags(env) {
+  tagSalt = env && typeof env.STATS_TOKEN === 'string' ? env.STATS_TOKEN : '';
+}
+
 export async function ipTag(ip) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ayugram-ip|' + ip));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('ayugram-ip|' + (tagSalt ? tagSalt + '|' : '') + ip));
   return [...new Uint8Array(digest).slice(0, 12)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 async function forwardHeaders(request) {
-  const ip = request.headers.get('cf-connecting-ip') || '';
+  const ip = network(request.headers.get('cf-connecting-ip') || '');
   return ip ? { 'x-ayugram-ip': await ipTag(ip) } : {};
 }
 
@@ -936,6 +1002,7 @@ export function copyMessage(copy) {
     lines.push('Устройство: ' + [details.device, details.os ? 'iOS ' + details.os : ''].filter(Boolean).join(' '));
   }
   lines.push('Установок: ' + (copy.installs || 0) + ', первая ' + kyiv(record.first) + ', последняя ' + kyiv(record.seen));
+  lines.push('Всё выше прислала сама сборка, это можно подделать. Блок по сертификату заденет всех, кто на нём.');
   lines.push('');
   if (copy.blockedBy && copy.blockedBy.length) {
     lines.push('Статус: ⛔ заблокирована по ' + copy.blockedBy.join(', '));
@@ -1032,8 +1099,13 @@ function moderationKey(env) {
     return null;
   }
   if (!moderationKeyPromise) {
-    const der = Uint8Array.from(atob(env.MODERATION_KEY.trim()), (ch) => ch.charCodeAt(0));
-    moderationKeyPromise = crypto.subtle.importKey('pkcs8', der, 'Ed25519', false, ['sign']).catch(() => null);
+    try {
+      const der = Uint8Array.from(atob(env.MODERATION_KEY.trim()), (ch) => ch.charCodeAt(0));
+      moderationKeyPromise = crypto.subtle.importKey('pkcs8', der, 'Ed25519', false, ['sign']).catch(() => null);
+    } catch {
+      console.log('MODERATION_KEY is not valid base64');
+      moderationKeyPromise = Promise.resolve(null);
+    }
   }
   return moderationKeyPromise;
 }
@@ -1047,6 +1119,13 @@ async function moderationSignature(env, id, banned, blocked, now) {
   const message = new TextEncoder().encode('ayugram-mod|' + id + '|' + (banned ? 1 : 0) + '|' + (blocked ? 1 : 0) + '|' + ts);
   const signature = new Uint8Array(await crypto.subtle.sign('Ed25519', key, message));
   return { ts, sig: btoa(String.fromCharCode(...signature)) };
+}
+
+export async function statsSweep(env) {
+  const stub = statsStub(env);
+  if (stub) {
+    await stub.fetch('https://stats.ayugram.invalid/purge', { method: 'POST' });
+  }
 }
 
 export async function handleStats(request, env, url, ctx) {
@@ -1071,6 +1150,9 @@ export async function handleStats(request, env, url, ctx) {
     const response = await stub.fetch('https://stats.ayugram.invalid/report', { method: 'POST', headers: await forwardHeaders(request), body: JSON.stringify(report) });
     if (response.ok) {
       const stored = await response.clone().json().catch(() => ({}));
+      if (stored.quiet) {
+        return Response.json({ ok: true, rid: stored.rid || '', token: '' });
+      }
       report.rid = stored.rid || '';
       report.tag = await reporterTag(report.id);
       const notify = notifyReport(report, env).catch((error) => console.log('report not sent to Telegram: ' + error));
@@ -1096,10 +1178,16 @@ export async function handleStats(request, env, url, ctx) {
     if (declared > spec[2]) {
       return new Response('too large\n', { status: 413 });
     }
-    const bytes = await request.arrayBuffer();
-    if (!bytes.byteLength || bytes.byteLength > spec[2]) {
+    const ticket = { method: 'POST', headers: { 'x-ayugram-token': request.headers.get('x-ayugram-token') || '' } };
+    const peek = await stub.fetch('https://stats.ayugram.invalid/attach-peek/' + rid, ticket);
+    if (!peek.ok) {
+      return new Response(await peek.text(), { status: peek.status });
+    }
+    const read = await readCapped(request, spec[2]);
+    if (read === null || !read.byteLength) {
       return new Response('too large\n', { status: 413 });
     }
+    const bytes = read.buffer;
     const checked = await stub.fetch('https://stats.ayugram.invalid/attach/' + rid, { method: 'POST', headers: { 'x-ayugram-token': request.headers.get('x-ayugram-token') || '' } });
     if (!checked.ok) {
       return new Response(await checked.text(), { status: checked.status });
@@ -1114,7 +1202,7 @@ export async function handleStats(request, env, url, ctx) {
       return new Response('bad request\n', { status: 400 });
     }
     const check = cleanCheck(body, country, now);
-    const response = await stub.fetch('https://stats.ayugram.invalid/status', { method: 'POST', body: JSON.stringify({ accounts: cleanAccounts(body.accounts), check }) });
+    const response = await stub.fetch('https://stats.ayugram.invalid/status', { method: 'POST', headers: await forwardHeaders(request), body: JSON.stringify({ accounts: cleanAccounts(body.accounts), check }) });
     if (!response.ok) {
       return response;
     }
