@@ -11,7 +11,7 @@ import { GUIDE, GUIDE_VERSION } from './guide.js';
 import { handleBadges, handleCryptoPayHook, handleRocketHook, checkBadgePayments } from './badges.js';
 import { handleStats, ipTag } from './stats.js';
 import { handleBot } from './bot.js';
-import { botUsername, handleProfile } from './profile.js';
+import { botUsername, handleProfile, network } from './profile.js';
 import { handleMarket, isMarketRequest, marketSweep } from './market.js';
 import { handleLinks } from './links.js';
 import { handleLyrics } from './lyrics.js';
@@ -44,8 +44,12 @@ const REQUEST_BUCKETS = new Map();
 const REQUEST_BUCKETS_MAX = 5000;
 const REQUEST_BUCKETS_TTL_MS = 10 * 60 * 1000;
 
+function clientNetwork(request) {
+  return network(request.headers.get('cf-connecting-ip') || '');
+}
+
 function allowRequest(request, pathname) {
-  const ip = request.headers.get('cf-connecting-ip') || '';
+  const ip = clientNetwork(request);
   if (!ip || pathname === '/__cron') {
     return true;
   }
@@ -346,7 +350,7 @@ async function dailyQuota(env, name, ip, perIp, total) {
 }
 
 async function aiQuotaRefusal(env, request, name, perIp, total) {
-  const ip = request.headers.get('cf-connecting-ip') || '';
+  const ip = clientNetwork(request);
   if (!ip) {
     return null;
   }
@@ -365,7 +369,7 @@ async function handleAssistant(request, env) {
   if (!env || (!env.GROQ_API_KEY && !env.GEMINI_API_KEY)) {
     return aiAnswer(503, { error: { message: 'The assistant is not configured' } });
   }
-  if (!aiAllowed(request.headers.get('cf-connecting-ip') || 'unknown')) {
+  if (!aiAllowed(clientNetwork(request) || 'unknown')) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
   const refused = await aiQuotaRefusal(env, request, 'ai', Number(env.AI_DAILY_PER_IP) || 400, Number(env.AI_DAILY_TOTAL) || 40000);
@@ -564,7 +568,7 @@ async function handlePro(request, env) {
   if (!env || !env.PRO_API_KEY) {
     return aiAnswer(503, { error: { message: 'The assistant is not configured' } });
   }
-  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const ip = clientNetwork(request) || 'unknown';
   if (!aiAllowed('pro:' + ip)) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
@@ -787,7 +791,7 @@ async function handleImage(request, env) {
   if (!env || !env.GEMINI_API_KEY) {
     return aiAnswer(503, { error: { message: 'Image generation is not configured' } });
   }
-  if (!aiAllowed('img:' + (request.headers.get('cf-connecting-ip') || 'unknown'))) {
+  if (!aiAllowed('img:' + (clientNetwork(request) || 'unknown'))) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
   const refused = await aiQuotaRefusal(env, request, 'img', Number(env.IMG_DAILY_PER_IP) || 30, Number(env.IMG_DAILY_TOTAL) || 3000);
@@ -1277,7 +1281,7 @@ async function handleTranscription(request, env) {
   if (!env || !env.GROQ_API_KEY) {
     return aiAnswer(503, { error: { message: 'The assistant is not configured' } });
   }
-  if (!aiAllowed(request.headers.get('cf-connecting-ip') || 'unknown')) {
+  if (!aiAllowed(clientNetwork(request) || 'unknown')) {
     return aiAnswer(429, { error: { message: 'Too many requests, wait a minute' } });
   }
   const refused = await aiQuotaRefusal(env, request, 'voice', Number(env.VOICE_DAILY_PER_IP) || 120, Number(env.VOICE_DAILY_TOTAL) || 8000);
@@ -1346,7 +1350,7 @@ export default {
       if (!env || !env.STATS_TOKEN || header !== 'Bearer ' + env.STATS_TOKEN) {
         return aiAnswer(404, { error: { message: 'Not found' } });
       }
-      if (!env.GROQ_API_KEY || !aiAllowed('search:' + (request.headers.get('cf-connecting-ip') || 'unknown'))) {
+      if (!env.GROQ_API_KEY || !aiAllowed('search:' + (clientNetwork(request) || 'unknown'))) {
         return aiAnswer(429, { error: { message: 'Unavailable' } });
       }
       const trace = [];

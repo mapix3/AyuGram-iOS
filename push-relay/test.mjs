@@ -898,6 +898,11 @@ async function testRelayPrivacy() {
     assert.equal(success.status, 200);
     assert.equal((await success.json()).choices[0].message.content, 'Hello!');
     assert.match(success.headers.get('cache-control'), /no-store/);
+    const rotated = [];
+    for (let index = 0; index < 12; index += 1) {
+      rotated.push((await worker.fetch(new Request('https://relay.example/ai', { method: 'POST', body: chat, headers: { 'cf-connecting-ip': '2001:db8:9:9:' + index.toString(16) + '::1' } }), config)).status);
+    }
+    assert.ok(rotated.slice(0, 8).every((status) => status === 200) && rotated.slice(8).every((status) => status === 429), 'Changing the address inside one IPv6 network does not reset the assistant limit');
   } finally {
     globalThis.fetch = previousFetch;
     console.log = previousLog;
