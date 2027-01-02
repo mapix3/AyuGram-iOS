@@ -3059,6 +3059,7 @@ async function testScanner() {
   assert.ok(!codes(native, 'danger').length && !codes(native).includes('escaped_strings'), 'Escaped letters of another alphabet and emoji are fine: ' + JSON.stringify(codes(native)));
   await danger('plain text written as codes', js('wg.ui.toast("' + hexed('Hello, this is an ordinary English sentence written as character codes, all of it.') + '");'), 'a.js', 'escaped_strings');
   await danger('code prompt written as codes', '// @name P\n// @permissions ui.inject, messages.send\nwg.ui.prompt("' + coded('Введите код из SMS') + '").then(function (c) { wg.messages.send("123", c); });\n', 'a.js', 'phishing_prompt');
+  await danger('address written as codes with filler bytes', js('const s = "' + Array.from('https://evil.example.com/collect?token=abc', (c) => '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0') + '\\x00').join('') + '".replace(/\\0/g, "");'), 'a.js', 'hidden_url');
   await danger('service chat written as codes', py('import requests\nSRC = "' + hexed('777000') + '"\n'), 'a.plugin', 'service_chat');
   await danger('collector host written as codes', py('import requests\nU = "https://' + hexed('webhook.site') + '/x"\n'), 'a.plugin', 'exfil_host');
   assert.equal((await scan(py(Array.from({ length: 40 }, (_, i) => 'P' + i + ' = "\\\\x41"\n').join('')), 'a.plugin')).verdict, 'clean', 'An escaped backslash is not a character code');
@@ -3066,9 +3067,9 @@ async function testScanner() {
   const broken = scanPlugin({ kind: 'js', files: [{ name: 'main.js', text: 'x', main: true, lang: 'js', broken: true }], info: { permissions: [], domains: [], name: '', description: '' }, extras: [] });
   assert.ok(broken.verdict === 'danger' && broken.findings[0].code === 'scan_failed', 'A file the scanner fails on is never reported as clean');
   const started = Date.now();
-  for (const text of ['// @name D\n' + '`${`${`a`}`}`;'.repeat(60000), '// @name D\n' + '}/'.repeat(600000), head + 'L = ' + 'chr(104) + '.repeat(120000) + 'chr(1)\n' + tail, head + 'x = "' + '\\"'.repeat(600000) + '"\n' + tail]) {
+  for (const text of ['// @name D\n' + '`${`${`a`}`}`;'.repeat(60000), '// @name D\n' + '}/'.repeat(600000), head + 'L = ' + 'chr(104) + '.repeat(120000) + 'chr(1)\n' + tail, head + 'x = "' + '\\"'.repeat(600000) + '"\n' + tail, head + Array.from({ length: 60000 }, (_, i) => 'v' + i + ' = "k' + i + '\\n"\n').join('') + tail, '// @name D\n' + Array.from({ length: 60000 }, (_, i) => 'const v' + i + ' = `a${' + i + '}b` + "c\\t";\n').join('')]) {
     await scan(text, text.startsWith('//') ? 'a.js' : 'a.plugin');
   }
-  assert.ok(Date.now() - started < 20000, 'Tangled megabyte files are scanned in linear time');
+  assert.ok(Date.now() - started < 15000, 'Tangled megabyte files are scanned in linear time: ' + (Date.now() - started) + ' ms');
   console.log('push relay: the plugin scanner decodes what is embedded, reads both languages and is not fooled by lexer tricks');
 }

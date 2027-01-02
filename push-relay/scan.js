@@ -1447,11 +1447,14 @@ function escapedPoint(x, braces, u, wide, octal) {
 }
 
 function veiledIn(text, from, to) {
+  const part = from === 0 && to === text.length ? text : text.slice(from, to);
+  if (!part.includes('\\')) {
+    return { count: 0, index: -1 };
+  }
   let letters = 0;
   let other = 0;
   let first = -1;
-  ESCAPE.lastIndex = from;
-  for (let match = ESCAPE.exec(text); match && match.index < to; match = ESCAPE.exec(text)) {
+  for (const match of part.matchAll(ESCAPE)) {
     if (match[6] !== undefined) {
       continue;
     }
@@ -1459,13 +1462,12 @@ function veiledIn(text, from, to) {
     if (point >= 32 && point < 127) {
       letters += 1;
       if (first < 0) {
-        first = match.index;
+        first = from + match.index;
       }
     } else {
       other += 1;
     }
   }
-  ESCAPE.lastIndex = 0;
   return other * 3 >= letters ? { count: 0, index: -1 } : { count: letters, index: first };
 }
 
@@ -1534,7 +1536,7 @@ function revealed(view) {
   return parts.join('');
 }
 
-function unescapeText(text) {
+function unescapeText(text, dense) {
   if (!text.includes('\\')) {
     return text;
   }
@@ -1543,7 +1545,7 @@ function unescapeText(text) {
       return all;
     }
     const point = escapedPoint(x, braces, u, wide, octal);
-    return point >= 32 && point !== 127 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : ' ';
+    return point >= 32 && point !== 127 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff) ? String.fromCodePoint(point) : dense ? '' : ' ';
   });
 }
 
@@ -2181,6 +2183,12 @@ function inspect(unpacked) {
       } else {
         close();
         chain = { index: item.bodyStart, close: item.close, text: plain, parts: 1, escaped };
+      }
+      if (escaped && texts.length < 4000) {
+        const dense = unescapeText(raw, true);
+        if (dense !== plain && dense.length >= 6) {
+          texts.push({ index: item.bodyStart, text: dense, parts: 2, escaped: true });
+        }
       }
     }
     close();
