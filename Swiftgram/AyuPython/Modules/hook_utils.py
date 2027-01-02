@@ -29,6 +29,8 @@ def get_private_field(obj, field_name):
 def set_private_field(obj, field_name, new_value):
     if obj is None:
         return False
+    import _ayu_hooks
+    _ayu_hooks.honest(_target(obj), str(field_name))
     try:
         setattr(_target(obj), str(field_name), new_value)
         return True

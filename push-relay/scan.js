@@ -51,6 +51,12 @@ const SESSION_STORE = /tgnet\.dat|cache4\.db|userconfi[n]?g\d*\.xml|\bpasscodeHa
 
 const KNOWN_LIBRARIES = new Set(['requests', 'pillow', 'aiohttp', 'httpx', 'beautifulsoup4', 'bs4', 'lxml', 'pyyaml', 'numpy', 'urllib3', 'certifi', 'idna', 'charset-normalizer', 'packaging', 'python-dateutil', 'pytz', 'tzdata', 'six', 'attrs', 'yarl', 'multidict', 'frozenlist', 'aiosignal', 'async-timeout', 'soupsieve', 'typing-extensions', 'qrcode', 'emoji', 'mutagen', 'orjson', 'ujson', 'pydantic', 'markdown', 'jinja2', 'markupsafe', 'regex', 'cachetools', 'websockets', 'websocket-client', 'pysocks', 'chardet', 'html5lib', 'feedparser', 'googletrans', 'deep-translator', 'yt-dlp', 'pytube', 'gtts', 'colorama', 'tqdm', 'rich', 'pycryptodome', 'pycryptodomex', 'cryptography', 'rsa', 'pyaes', 'tgcrypto', 'pydub', 'num2words', 'pymorphy3', 'transliterate', 'unidecode', 'humanize', 'cloudscraper', 'fake-useragent', 'exteragram-utils']);
 const PY_EXEC_CALL = /(?<![.\w])(?:exec|eval)\s*\(|(?<![.\w])compile\s*\([\s\S]{0,600}?['"](?:exec|eval|single)['"]|\b(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)\s*\.\s*(?:loads?|Unpickler)\b|\bfrom[ \t]+(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)[ \t]+import\b[^\n\r#;]*(?:\bloads?\b|\bUnpickler\b|\*)|\bimport[ \t]+[^\n\r#;]*\b(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)[ \t]+as\b|\bjsonpickle\b|\b(?:timeit|cProfile|profile|pdb|bdb)\s*\.\s*(?:timeit|repeat|run|runctx|runeval|Timer)\s*\(|\byaml\s*\.\s*unsafe_load\w*\s*\(|\bUnsafeLoader\b|\bshelve\s*\.\s*open\s*\(|\b(?:types\s*\.\s*)?(?:FunctionType|CodeType)\s*\(|\brunpy\b|\bcode\s*\.\s*Interactive\w+|\b__builtins__\b|\bbuiltins\s*\.\s*(?:exec|eval|compile|__dict__|__import__|__getattribute__)\b|\bvars\s*\(\s*builtins\s*\)|\bgetattr\s*\([^()\n]{0,80}?,\s*['"](?:exec|eval|compile|__import__|system|popen|__subclasses__|__globals__|__builtins__|__code__)['"]|\bgetattr\s*\(\s*(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)\b[^()\n]{0,80}?,\s*['"](?:loads?|Unpickler)['"]|\bsetattr\s*\([^()\n]{0,80}?,\s*['"]__code__['"]|\.\s*__code__\s*=(?!=)/;
+const PY_HOOKS = /\b(?:hook_method|hook_all_methods|hook_all_constructors|hook_return_value|hook_call_site|hook_field_read|hook_field_write|hook_string_constant|hookMethod|hookAllMethods|hookAllConstructors|findAndHookMethod|findAndHookConstructor|set_private_field|set_static_private_field|setObjectField|setIntField|setLongField|setStaticObjectField|setStaticIntField)\b/;
+const HOOK_ARGUMENT = '(?:' + PY_HOOKS.source.slice(2, -2) + '|\\b(?:getDeclaredMethod|getMethod|get_method|findMethodExact|findMethodBestMatch|findMethodExactIfExists)\\b)\\s*\\([^\\n\'"]{0,200}?[\'"]';
+const FORGED_BALANCE = new RegExp(HOOK_ARGUMENT + '(?:[a-z][A-Za-z0-9]*)?[Bb]alance[A-Za-z0-9]*[\'"]');
+const FORGED_KEPT = new RegExp(HOOK_ARGUMENT + '(?:get|has|is|can|load|update|set|invalidate|fetch|find)[A-Za-z0-9]*(?:Gifts?|Collectibles?|Nft|Unique|Amount|Transactions|Rating)[A-Za-z0-9]*[\'"]');
+const MONEY_HOLDER = /\b(?:StarsController|TonController)\b/;
+const MONEY_OWNER = /\b(?:Stars|TON|Ton(?=[A-Z])|Gifts?|Wallet)\w*/;
 const PY_COMPILE = /(?<![.\w])(?<!\bdef[ \t]+)compile\s*\(/;
 const PY_COMPILE_REGEX = /\bfrom[ \t]+(?:re|regex)[ \t]+import\b[^\n\r#;)]{0,200}?\bcompile\b(?![ \t]+as\b)|\bfrom[ \t]+(?:re|regex)[ \t]+import[ \t]*\([^)]{0,400}?\bcompile\b(?![ \t]+as\b)/;
 const PY_EXEC_NAME = /(?<![.\w])(?<!\bdef[ \t]+)(?:exec|eval)\b(?!\s*=[^=])/;
@@ -2097,6 +2103,14 @@ function inspect(unpacked) {
       put('danger', 'dynamic_code', 'Собирает код из строки через compile', index);
     } else if (site) {
       mentioned(file, put, site);
+    }
+    if (at(PY_HOOKS) >= 0) {
+      const holder = at(MONEY_HOLDER) >= 0;
+      const balance = holder || at(MONEY_OWNER) >= 0 ? at(FORGED_BALANCE) : -1;
+      index = balance >= 0 ? balance : (holder ? at(FORGED_KEPT) : -1);
+      if (index >= 0) {
+        put('danger', 'forged_hook', 'Перехватывает баланс звёзд или TON либо список подарков, чтобы подменить их: это подделка, AyuGram такой плагин не запустит', index);
+      }
     }
     if ((index = at(PY_IMPORT)) >= 0) {
       put('warn', 'dynamic_import', 'Подгружает модули по имени на ходу', index);

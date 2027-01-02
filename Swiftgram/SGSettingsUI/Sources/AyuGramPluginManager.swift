@@ -714,9 +714,9 @@ public final class AyuGramPluginManager {
         self.dispatcher.interestChanged()
     }
 
-    func forged(_ runtime: AyuGramPluginRuntime, _ forgery: AyuGramPluginForgery) {
+    func forged(_ runtime: AyuGramPluginRuntime, _ forgery: AyuGramPluginForgery, note: String? = nil) {
         if runtime.noticed(forgery) {
-            runtime.log("error", "Blocked a forgery: Telegram never sent " + forgery.name)
+            runtime.log("error", note ?? ("Blocked a forgery: Telegram never sent " + forgery.name))
         }
         guard forgery.kind == .money, forgery.isInvented else {
             return

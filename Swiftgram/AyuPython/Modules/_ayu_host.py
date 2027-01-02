@@ -422,6 +422,10 @@ def _start(space, payload):
         raise
     plugin.initialized = True
     state["loaded"] = True
+    if state["forged"]:
+        state["loaded"] = False
+        plugin.enabled = False
+        raise _ayu_forgery.Forged(list(state["forged"]))
 
 
 def _has_settings(space):
@@ -443,7 +447,7 @@ def _load(space, payload, token):
         error = "the plugin stopped itself" if not space.closed else "the plugin is stopped"
     except BaseException as reason:
         _ayu.report(reason, "load")
-        forged = getattr(reason, "names", []) if type(reason).__name__ == "Forged" else []
+        forged = list(space.state.get("forged") or []) or (getattr(reason, "names", []) if type(reason).__name__ == "Forged" else [])
         error = type(reason).__name__ + (": " + str(reason) if str(reason) else "")
     finally:
         if space.state["loaded"]:

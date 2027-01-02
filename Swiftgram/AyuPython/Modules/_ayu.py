@@ -134,6 +134,7 @@ def blank():
         "intent_hooks": {},
         "link_hooks": [],
         "unsupported": [],
+        "forged": [],
         "settings_cache": {},
         "settings_views": {},
         "bridges": {},

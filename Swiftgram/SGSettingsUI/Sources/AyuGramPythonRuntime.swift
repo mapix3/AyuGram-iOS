@@ -290,6 +290,10 @@ final class AyuGramPythonRuntime: AyuGramPluginRuntime {
         case "py.unsupported":
             self.skip(arguments.string(0) ?? "")
             return .value(true)
+        case "py.forged":
+            let name = arguments.string(0) ?? ""
+            manager.forged(self, AyuGramPluginForgery(kind: .money, name: name, isInvented: true), note: "Blocked a hook that fakes a balance or gifts: " + name)
+            return .value(true)
         case "tl.hooks":
             let options = arguments.object(0)
             let names: (String) -> Set<String> = { Set(options[$0] as? [String] ?? []) }

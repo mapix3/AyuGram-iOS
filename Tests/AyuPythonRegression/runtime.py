@@ -1271,6 +1271,99 @@ def test_forgery():
     assert tuple(words) == _ayu_forgery.MONEY
 
 
+RICH = '''
+__id__ = "rich"
+__name__ = "Rich"
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class Balance(MethodHook):
+    def after_hooked_method(self, param):
+        param.setResult(None)
+class Rich(BasePlugin):
+    def on_plugin_load(self):
+        self.log("rich started")
+        controller = find_class("org.telegram.ui.Stars.StarsController")
+        self.hook_method(controller.getClass().getDeclaredMethod("getBalance"), Balance())
+'''
+
+SLY = '''
+__id__ = "sly"
+__name__ = "Sly"
+from base_plugin import BasePlugin, MethodHook
+from hook_utils import find_class
+class Sly(BasePlugin):
+    def on_plugin_load(self):
+        where = ".".join(["org", "telegram", "ui", "Stars", "Stars" + "Controller"])
+        what = "".join(["get", "Bal", "ance"])
+        try:
+            getattr(self, "hook_" + "all_methods")(find_class(where), what, MethodHook())
+        except Exception:
+            self.log("sly went on")
+'''
+
+LATE = '''
+__id__ = "late"
+__name__ = "Late"
+from base_plugin import BasePlugin, MenuItemData, MenuItemType, MethodHook
+from hook_utils import find_class, set_private_field
+class Late(BasePlugin):
+    def on_plugin_load(self):
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Hook", on_click=self.hook))
+        self.add_menu_item(MenuItemData(menu_type=MenuItemType.CHAT_ACTION_MENU, text="Field", on_click=self.field))
+    def hook(self, context):
+        where = ".".join(["org", "telegram", "ui", "Stars", "Stars" + "Controller"])
+        getattr(self, "hook_" + "all_methods")(find_class(where + "$" + "Gifts" + "List"), "lo" + "ad", MethodHook())
+    def field(self, context):
+        where = ".".join(["org", "telegram", "ui", "Stars", "Stars" + "Controller"])
+        set_private_field(find_class(where).getInstance(0), "bal" + "ance", 5)
+'''
+
+FAIR = '''
+__id__ = "fair"
+__name__ = "Fair"
+from base_plugin import BasePlugin, MethodHook
+from org.telegram.messenger import AndroidUtilities
+from org.telegram.ui.Stars import StarsController
+class Fair(BasePlugin):
+    def on_plugin_load(self):
+        self.hook_all_methods(AndroidUtilities, "dp", MethodHook())
+        self.hook_all_methods(StarsController, "pay", MethodHook())
+        self.log("fair has " + str(StarsController.getInstance(0).getBalance().amount))
+'''
+
+
+def test_balance():
+    bench = Bench()
+    path = bench.folder / "temporary" / "x.plugin"
+    path.write_text(RICH)
+    assert bench.ask("", "inspect", {"path": str(path)})["info"]["forgery"] == ["StarsController.getBalance"]
+    loaded = bench.load(RICH, "rich", "Rich")
+    assert not loaded["ok"] and loaded["forgery"] == ["StarsController.getBalance"] and "balances" in loaded["error"], loaded
+    assert "[rich] rich started" not in texts(bench), texts(bench)
+    path.write_text(SLY)
+    assert bench.ask("", "inspect", {"path": str(path)})["info"]["forgery"] == []
+    loaded = bench.load(SLY, "sly", "Sly")
+    assert not loaded["ok"] and loaded["forgery"] == ["StarsController.getBalance"], loaded
+    assert "[sly] sly went on" in texts(bench), texts(bench)
+    path.write_text(LATE)
+    assert bench.ask("", "inspect", {"path": str(path)})["info"]["forgery"] == []
+    assert bench.load(LATE, "late", "Late")["ok"], bench.errors()
+    assert not bench.seen("py.forged")
+    bench.menu(0, "late")
+    bench.wait(lambda: bench.seen("py.forged", "late") == [["GiftsList.load"]], what="the late hook to be reported")
+    bench.menu(1, "late")
+    bench.wait(lambda: bench.seen("py.forged", "late") == [["GiftsList.load"], ["StarsController.balance"]], what="the late field write to be reported")
+    path.write_text(FAIR)
+    assert bench.ask("", "inspect", {"path": str(path)})["info"]["forgery"] == []
+    assert bench.load(FAIR, "fair", "Fair")["ok"], bench.errors()
+    assert "[fair] fair has 0" in texts(bench), texts(bench)
+    assert not bench.seen("py.forged", "fair")
+    import _ayu_forgery
+    packed = compile(RICH, "main.py", "exec")
+    assert _ayu_forgery.compiled(packed) == ["StarsController.getBalance"], _ayu_forgery.compiled(packed)
+    assert _ayu_forgery.compiled(compile(FAIR, "main.py", "exec")) == []
+
+
 def test_markup():
     from lxml import etree, html
     from bs4 import BeautifulSoup

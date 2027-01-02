@@ -339,6 +339,22 @@ def _wrap(owner, name, chain):
     return True
 
 
+def honest(owner, name):
+    import _ayu_forgery
+    if owner is None:
+        return
+    holder = owner if isinstance(owner, (type, JavaClass, types.ModuleType)) else type(owner)
+    found = _ayu_forgery.hooked(path_of(holder), name)
+    if not found:
+        return
+    state = _ayu.current().state
+    if found not in state["forged"]:
+        state["forged"].append(found)
+    if state["loaded"]:
+        _ayu.call_quiet("py.forged", found)
+    raise _ayu_forgery.Forged([found])
+
+
 def install(member, hook, priority=None):
     if member is None or is_phantom(member) or hook is None:
         _ayu.log("warn", "hook_method got an empty method")
@@ -350,6 +366,7 @@ def install(member, hook, priority=None):
     if owner is None:
         _ayu.unsupported(str(member))
         return Unhook()
+    honest(owner, _member_name(member))
     return chain_for(owner, _member_name(member), member).add(hook, int(priority))
 
 
@@ -402,6 +419,7 @@ def partial(kind, member, target, callback, priority=None):
     if kind == "hook_return_value":
         return install(member, _ReturnHook(callback), priority)
     owner = getattr(member, "owner", None)
+    honest(owner, _member_name(member) if owner is not None else "")
     where = _ayu_java.java_name(path_of(owner)) + "." + _member_name(member) if owner is not None else str(member)
     _ayu.unsupported(kind + "(" + where + ")")
     return Unhook()
@@ -770,7 +788,9 @@ class XposedHelpers(JavaObject):
 
     @staticmethod
     def setObjectField(target, name, value):
-        setattr(target.target if isinstance(target, JavaClass) else target, str(name), value)
+        owner = target.target if isinstance(target, JavaClass) else target
+        honest(owner, str(name))
+        setattr(owner, str(name), value)
 
     setIntField = setObjectField
     setLongField = setObjectField
