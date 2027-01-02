@@ -50,7 +50,9 @@ const CONTACTS_API = /\bTL_contacts_(?:getContacts|getSaved|exportContactToken|g
 const SESSION_STORE = /tgnet\.dat|cache4\.db|userconfi[n]?g\d*\.xml|\bpasscodeHash\b|\bpasscodeSalt\b|\bpushAuthKey\b|\bgetAuthKey\w*|\bauth_key_id\b|\.tempkeyEncrypted|accounts-metadata|\bSharedConfig\s*\.\s*(?:passcode\w+|pushString)/;
 
 const KNOWN_LIBRARIES = new Set(['requests', 'pillow', 'aiohttp', 'httpx', 'beautifulsoup4', 'bs4', 'lxml', 'pyyaml', 'numpy', 'urllib3', 'certifi', 'idna', 'charset-normalizer', 'packaging', 'python-dateutil', 'pytz', 'tzdata', 'six', 'attrs', 'yarl', 'multidict', 'frozenlist', 'aiosignal', 'async-timeout', 'soupsieve', 'typing-extensions', 'qrcode', 'emoji', 'mutagen', 'orjson', 'ujson', 'pydantic', 'markdown', 'jinja2', 'markupsafe', 'regex', 'cachetools', 'websockets', 'websocket-client', 'pysocks', 'chardet', 'html5lib', 'feedparser', 'googletrans', 'deep-translator', 'yt-dlp', 'pytube', 'gtts', 'colorama', 'tqdm', 'rich', 'pycryptodome', 'pycryptodomex', 'cryptography', 'rsa', 'pyaes', 'tgcrypto', 'pydub', 'num2words', 'pymorphy3', 'transliterate', 'unidecode', 'humanize', 'cloudscraper', 'fake-useragent', 'exteragram-utils']);
-const PY_EXEC_CALL = /(?<![.\w])(?:exec|eval)\s*\(|(?<![.\w])compile\s*\([\s\S]{0,600}?['"](?:exec|eval|single)['"]|\bmarshal\s*\.\s*loads?\b|\bc?[Pp]ickle\s*\.\s*(?:loads?|Unpickler)\b|\bdill\s*\.\s*loads?\b|\bjsonpickle\b|\b(?:timeit|cProfile|profile|pdb|bdb)\s*\.\s*(?:timeit|repeat|run|runctx|runeval|Timer)\s*\(|\byaml\s*\.\s*unsafe_load\w*\s*\(|\bUnsafeLoader\b|\bshelve\s*\.\s*open\s*\(|\b(?:types\s*\.\s*)?(?:FunctionType|CodeType)\s*\(|\brunpy\b|\bcode\s*\.\s*Interactive\w+|\b__builtins__\b|\bbuiltins\s*\.\s*(?:exec|eval|compile|__dict__|__import__|__getattribute__)\b|\bvars\s*\(\s*builtins\s*\)|\bgetattr\s*\([^()\n]{0,80}?,\s*['"](?:exec|eval|compile|__import__|system|popen|loads|__subclasses__|__globals__|__builtins__)['"]/;
+const PY_EXEC_CALL = /(?<![.\w])(?:exec|eval)\s*\(|(?<![.\w])compile\s*\([\s\S]{0,600}?['"](?:exec|eval|single)['"]|\b(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)\s*\.\s*(?:loads?|Unpickler)\b|\bfrom[ \t]+(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)[ \t]+import\b[^\n\r#;]*(?:\bloads?\b|\bUnpickler\b|\*)|\bimport[ \t]+[^\n\r#;]*\b(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)[ \t]+as\b|\bjsonpickle\b|\b(?:timeit|cProfile|profile|pdb|bdb)\s*\.\s*(?:timeit|repeat|run|runctx|runeval|Timer)\s*\(|\byaml\s*\.\s*unsafe_load\w*\s*\(|\bUnsafeLoader\b|\bshelve\s*\.\s*open\s*\(|\b(?:types\s*\.\s*)?(?:FunctionType|CodeType)\s*\(|\brunpy\b|\bcode\s*\.\s*Interactive\w+|\b__builtins__\b|\bbuiltins\s*\.\s*(?:exec|eval|compile|__dict__|__import__|__getattribute__)\b|\bvars\s*\(\s*builtins\s*\)|\bgetattr\s*\([^()\n]{0,80}?,\s*['"](?:exec|eval|compile|__import__|system|popen|__subclasses__|__globals__|__builtins__|__code__)['"]|\bgetattr\s*\(\s*(?:marshal|_?c?[Pp]ickle|cloudpickle|dill)\b[^()\n]{0,80}?,\s*['"](?:loads?|Unpickler)['"]|\bsetattr\s*\([^()\n]{0,80}?,\s*['"]__code__['"]|\.\s*__code__\s*=(?!=)/;
+const PY_COMPILE = /(?<![.\w])(?<!\bdef[ \t]+)compile\s*\(/;
+const PY_COMPILE_REGEX = /\bfrom[ \t]+(?:re|regex)[ \t]+import\b[^\n\r#;)]{0,200}?\bcompile\b(?![ \t]+as\b)|\bfrom[ \t]+(?:re|regex)[ \t]+import[ \t]*\([^)]{0,400}?\bcompile\b(?![ \t]+as\b)/;
 const PY_EXEC_NAME = /(?<![.\w])(?<!\bdef[ \t]+)(?:exec|eval)\b(?!\s*=[^=])/;
 const PY_IMPORT = /(?<![.\w])__import__\b|\bimportlib\b|\bimp\s*\.\s*load_\w+|\bpkgutil\b|\bzipimport\b|\bsys\s*\.\s*(?:meta_path|path_hooks)\b|\bimport[ \t]+[^\n\r#;]*\bbuiltins\b|\bfrom[ \t]+builtins[ \t]+import\b/;
 const PY_ESCAPE = /__subclasses__\s*\(|\b__globals__\b|\bf_globals\b|\bf_builtins\b|\bgi_frame\b|\bgc\s*\.\s*get_(?:objects|referrers|referents)\b/;
@@ -296,21 +298,30 @@ function lex(source, python) {
         j += 1;
       }
       const prefix = text.slice(open, i).toLowerCase();
-      body(start, end);
-      strings.push({ open, bodyStart: start, bodyEnd: end, close, triple, prefix });
+      let plain = start;
       if (python && prefix.includes('f')) {
         let depth = 0;
+        let field = start;
         for (let k = start; k < end; k += 1) {
           const d = text.charCodeAt(k);
           if (d === 123) {
             if (depth === 0 && text.charCodeAt(k + 1) === 123) {
               k += 1;
             } else {
+              if (depth === 0) {
+                field = k + 1;
+              }
               depth += 1;
             }
           } else if (d === 125) {
             if (depth > 0) {
               depth -= 1;
+              if (depth === 0 && k > field) {
+                body(plain, field);
+                flush(k);
+                mark = k;
+                plain = k;
+              }
             } else if (text.charCodeAt(k + 1) === 125) {
               k += 1;
             }
@@ -320,6 +331,8 @@ function lex(source, python) {
           strained = true;
         }
       }
+      body(plain, end);
+      strings.push({ open, bodyStart: start, bodyEnd: end, close, triple, prefix });
       i = close;
       operand();
       continue;
@@ -433,13 +446,13 @@ function seen(text, needle) {
 
 const APP_BREAKS = '\\n\\u000b\\u000c\\r\\u0085\\u2028\\u2029';
 const APP_FIELD = new RegExp('(?:(?:^|(?<=[' + APP_BREAKS + ']))\\ufeff?|;[ \\t]*)__(id|name|description|author|version|min_version|icon|app_version|sdk_version)__(?:[ \\t]*:[ \\t]*str)?[ \\t]*=[ \\t]*(?:"""([\\s\\S]*?)"""|\'\'\'([\\s\\S]*?)\'\'\'|"((?:[^"\\\\\\n]|\\\\[^' + APP_BREAKS + '])*)"|\'((?:[^\'\\\\\\n]|\\\\[^' + APP_BREAKS + '])*)\')', 'g');
+const APP_FIELD_STRICT = new RegExp(APP_FIELD.source.replace('|;[ \\t]*)', ')'), APP_FIELD.flags);
 const APP_TRIM = /^[\p{Z}\u0009-\u000d\u0085]+|[\p{Z}\u0009-\u000d\u0085]+$/gu;
 const APP_FIELD_WINDOW = 262144;
 
-function appPythonFields(text) {
+function appPythonFields(text, strict) {
   const fields = {};
-  APP_FIELD.lastIndex = 0;
-  for (const match of text.matchAll(APP_FIELD)) {
+  for (const match of text.matchAll(strict ? APP_FIELD_STRICT : APP_FIELD)) {
     if (fields[match[1]] !== undefined) {
       continue;
     }
@@ -466,9 +479,14 @@ function pythonGuess(source) {
   }
   let second = Math.min(marker, seen(text, '__sdk_version__'), any(['from base_plugin import ', 'from hook_utils import ']));
   if (second) {
-    const fields = appPythonFields(text.slice(0, APP_FIELD_WINDOW));
-    const complete = ['id', 'name', 'sdk_version'].every((key) => fields[key]);
-    if (!complete) {
+    const head = text.slice(0, APP_FIELD_WINDOW);
+    const complete = [false, true].map((strict) => {
+      const fields = appPythonFields(head, strict);
+      return ['id', 'name', 'sdk_version'].every((key) => fields[key]);
+    });
+    if (complete[0] !== complete[1]) {
+      second = 1;
+    } else if (!complete[0]) {
       second = text.length > APP_FIELD_WINDOW ? 1 : 0;
     }
   }
@@ -1446,6 +1464,24 @@ function escapedPoint(x, braces, u, wide, octal) {
   return octal !== undefined ? Number.parseInt(octal, 8) : Number.parseInt(x || braces || u || wide, 16);
 }
 
+function callSite(pattern, code, bare, quoted) {
+  const every = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g');
+  const aligned = typeof bare === 'string' && bare.length === code.length;
+  let mention = -1;
+  for (const match of code.matchAll(every)) {
+    if (!quoted && (!aligned || bare.charCodeAt(match.index) === code.charCodeAt(match.index))) {
+      return { index: match.index, live: true };
+    }
+    if (mention < 0) {
+      mention = match.index;
+    }
+    if (match[0].length === 0) {
+      break;
+    }
+  }
+  return mention < 0 ? null : { index: mention, live: false };
+}
+
 function veiledIn(text, from, to) {
   const part = from === 0 && to === text.length ? text : text.slice(from, to);
   if (!part.includes('\\')) {
@@ -1953,7 +1989,13 @@ function inspect(unpacked) {
     return { at, put, where };
   };
 
-  const scanJs = (file, code, bare, base, hidden) => {
+  const mentioned = (file, put, site) => {
+    if (!seenKeys.has('dynamic_code|' + file.name)) {
+      put('warn', 'code_in_text', 'В тексте строки записан вызов eval, exec или Function: если эту строку где-то выполняют, это код, которого не видно', site.index);
+    }
+  };
+
+  const scanJs = (file, code, bare, base, hidden, quoted) => {
     const { at, put, where } = common(file, code, base, hidden);
     const has = (pattern) => at(pattern) >= 0;
     for (const [pattern, permission] of API_PERMISSION) {
@@ -1962,10 +2004,13 @@ function inspect(unpacked) {
       }
     }
     let index;
-    if ((index = at(JS_DYNAMIC)) >= 0) {
-      put('danger', 'dynamic_code', 'Выполняет строку как код (eval, new Function, constructor)', index);
+    const site = callSite(JS_DYNAMIC, code, bare, quoted);
+    if (site && site.live) {
+      put('danger', 'dynamic_code', 'Выполняет строку как код (eval, new Function, constructor)', site.index);
     } else if (bare && (index = bare.search(JS_DYNAMIC_NAME)) >= 0) {
       put('danger', 'dynamic_code', 'Берёт eval или Function под другим именем, чтобы выполнить строку как код', index);
+    } else if (site) {
+      mentioned(file, put, site);
     }
     if (bare) {
       for (const match of bare.matchAll(/[\w$]*(?:\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]{1,6}\})[\w$\\{}]*/g)) {
@@ -2029,7 +2074,7 @@ function inspect(unpacked) {
     }
   };
 
-  const scanPython = (file, code, bare, base, hidden, grant) => {
+  const scanPython = (file, code, bare, base, hidden, grant, quoted) => {
     const { at, put, where } = common(file, code, base, hidden);
     for (const [pattern, permission] of PYTHON_PERMISSION) {
       if (pattern.test(code)) {
@@ -2043,10 +2088,15 @@ function inspect(unpacked) {
     if ((index = at(/\b_ayu(?:_\w+)?\b/)) >= 0) {
       put('danger', 'native_bridge', 'Лезет во внутренности AyuGram в обход API плагинов', index);
     }
-    if ((index = at(PY_EXEC_CALL)) >= 0) {
-      put('danger', 'dynamic_code', 'Выполняет код, которого нет в исходнике (exec, eval, compile, marshal, pickle)', index);
+    const site = callSite(PY_EXEC_CALL, code, bare, quoted);
+    if (site && site.live) {
+      put('danger', 'dynamic_code', 'Выполняет код, которого нет в исходнике (exec, eval, compile, marshal, pickle)', site.index);
     } else if (bare && (index = bare.search(PY_EXEC_NAME)) >= 0) {
       put('danger', 'dynamic_code', 'Берёт exec или eval под другим именем, чтобы выполнить код, которого нет в исходнике', index);
+    } else if (bare && !quoted && (index = bare.search(PY_COMPILE)) >= 0 && !PY_COMPILE_REGEX.test(bare)) {
+      put('danger', 'dynamic_code', 'Собирает код из строки через compile', index);
+    } else if (site) {
+      mentioned(file, put, site);
     }
     if ((index = at(PY_IMPORT)) >= 0) {
       put('warn', 'dynamic_import', 'Подгружает модули по имени на ходу', index);
@@ -2256,9 +2306,9 @@ function inspect(unpacked) {
       if (plain !== null) {
         const from = Math.max(0, view.code.search(/\\(?:[xuU]|[0-7]{3})/));
         if (python) {
-          scanPython(file, plain, view.bare, base + from, true, true);
+          scanPython(file, plain, view.bare, base + from, true, true, true);
         } else {
-          scanJs(file, plain, view.bare, base + from, true);
+          scanJs(file, plain, view.bare, base + from, true, true);
         }
       }
     }
