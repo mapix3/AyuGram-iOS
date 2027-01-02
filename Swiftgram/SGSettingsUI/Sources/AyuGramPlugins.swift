@@ -132,7 +132,7 @@ public func ayuGramReadPluginPackage(at url: URL, password: String? = nil) throw
     let lower = url.pathExtension.lowercased()
     if lower == "py" || lower == "plugin" || lower == "txt" || lower == "js" {
         if let data = try? Data(contentsOf: url), data.count >= 2, !(data[0] == 0x50 && data[1] == 0x4B), let source = String(data: data, encoding: .utf8), !source.isEmpty {
-            if ayuGramLooksLikePythonPlugin(source) {
+            if ayuGramLooksLikePythonPlugin(source) || ((lower == "py" || lower == "plugin") && ayuGramHasPythonPluginHeader(source)) {
                 return AyuGramPluginPackage(info: ayuGramParsePythonPluginSource(source, fallbackName: url.deletingPathExtension().lastPathComponent), source: source, resources: nil)
             }
             if lower == "py" {
@@ -166,7 +166,7 @@ public func ayuGramReadPluginPackage(at url: URL, password: String? = nil) throw
         if lower == "elyx" || lower == "eaf" || ["refmap", "metainfo", "meta"].contains(where: { title in ["yml", "yaml", "json"].contains(where: { FileManager.default.fileExists(atPath: root.appendingPathComponent(title + "." + $0).path) }) }) {
             return AyuGramPluginPackage(info: ayuGramPythonPluginInfo(id: ayuGramPluginId(from: name), name: name, version: "1.0", description: "", author: ""), source: "", resources: resources)
         }
-        if let main = AyuGramPluginStorage.child("main.py", in: root), let source = try? String(contentsOf: main, encoding: .utf8), ayuGramLooksLikePythonPlugin(source) {
+        if let main = AyuGramPluginStorage.child("main.py", in: root), let source = try? String(contentsOf: main, encoding: .utf8), ayuGramLooksLikePythonPlugin(source) || ayuGramHasPythonPluginHeader(source) {
             return AyuGramPluginPackage(info: ayuGramParsePythonPluginSource(source, fallbackName: name), source: source, resources: resources)
         }
     }

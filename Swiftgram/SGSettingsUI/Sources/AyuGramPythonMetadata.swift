@@ -2,7 +2,7 @@ import Foundation
 
 func ayuGramPythonMetadata(_ source: String) -> [String: String] {
     var fields: [String: String] = [:]
-    let pattern = "^\\x{FEFF}?__(id|name|description|author|version|min_version|icon|app_version|sdk_version)__(?:[ \\t]*:[ \\t]*str)?[ \\t]*=[ \\t]*(?:\"\"\"([\\s\\S]*?)\"\"\"|'''([\\s\\S]*?)'''|\"((?:[^\"\\\\\\n]|\\\\.)*)\"|'((?:[^'\\\\\\n]|\\\\.)*)')"
+    let pattern = "(?:^\\x{FEFF}?|;[ \\t]*)__(id|name|description|author|version|min_version|icon|app_version|sdk_version)__(?:[ \\t]*:[ \\t]*str)?[ \\t]*=[ \\t]*(?:\"\"\"([\\s\\S]*?)\"\"\"|'''([\\s\\S]*?)'''|\"((?:[^\"\\\\\\n]|\\\\.)*)\"|'((?:[^'\\\\\\n]|\\\\.)*)')"
     guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else {
         return fields
     }
@@ -38,4 +38,11 @@ public func ayuGramLooksLikePythonPlugin(_ source: String) -> Bool {
     }
     let fields = ayuGramPythonMetadata(source)
     return ["id", "name", "sdk_version"].allSatisfy { fields[$0]?.isEmpty == false }
+}
+
+public func ayuGramHasPythonPluginHeader(_ source: String) -> Bool {
+    guard source.contains("__id__") else {
+        return false
+    }
+    return ayuGramPythonMetadata(source)["id"]?.isEmpty == false
 }

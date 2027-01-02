@@ -89,6 +89,22 @@ def peer_of(dialog_id):
     return user_of(dialog_id) if dialog_id > 0 else chat_of(-dialog_id)
 
 
+def named(username):
+    wanted = str(username or "").strip().lstrip("@").lower()
+    if not wanted:
+        return None
+    for found in list(_users.values()) + list(_chats.values()):
+        names = [getattr(found, "username", None)] + [getattr(item, "username", None) for item in getattr(found, "usernames", None) or ()]
+        if wanted in [str(item).lower() for item in names if item]:
+            return found
+    found = _ayu_tl.native_object("tg.search", wanted)
+    if found is not None and getattr(type(found), "_type", "") == "User":
+        remember([found])
+    elif found is not None:
+        remember((), [found])
+    return found
+
+
 def is_channel(chat):
     return getattr(type(chat), "_name", "") in ("channel", "channelForbidden")
 
@@ -185,10 +201,17 @@ class DialogObject(JavaObject):
 
     @staticmethod
     def isEncryptedDialog(value):
+        dialog = number(value)
+        if dialog <= 0 or dialog >> 32 & 7 != 3:
+            return False
+        found = user_of(dialog)
+        return found is not None and number(getattr(found, "id", 0) or 0) != dialog
+
+    @staticmethod
+    def isFolderDialogId(value):
         return False
 
-    isFolderDialogId = isEncryptedDialog
-    isForum = isEncryptedDialog
+    isForum = isFolderDialogId
 
     @staticmethod
     def getPeerDialogId(peer):
@@ -732,6 +755,10 @@ class MessageObject(JavaObject):
     def isSecretMedia(self):
         return bool(number(getattr(self.getMedia(), "ttl_seconds", 0) or 0)) if self.getMedia() is not None else False
 
+    def hasExtendedMediaPreview(self):
+        media = self.getMedia()
+        return getattr(type(getattr(media, "extended_media", None)), "_name", "") == "messageExtendedMediaPreview" if media is not None else False
+
     needDrawBluredPreview = isSecretMedia
 
     def isMediaEmpty(self, *args):
@@ -1047,7 +1074,7 @@ class MessagesController(Controller):
 
     def getUserOrChat(self, value):
         if isinstance(value, str):
-            return _ayu_tl.native_object("tg.search", value.lstrip("@"))
+            return named(value)
         return peer_of(value)
 
     def getEncryptedChat(self, *args):
@@ -1142,7 +1169,9 @@ class MessagesController(Controller):
         chat = chat_of(value) if isinstance(value, int) else value
         return bool(getattr(chat, "noforwards", False))
 
-    isPeerNoForwards = isChatNoForwards
+    def isPeerNoForwards(self, value):
+        dialog = number(value) if isinstance(value, int) else dialog_id_of(value)
+        return dialog < 0 and self.isChatNoForwards(-dialog)
 
     def isPremiumUser(self, user):
         return bool(getattr(user, "premium", False))
@@ -1738,13 +1767,40 @@ class ImageLocation(JavaObject):
     _path = "org.telegram.messenger.ImageLocation"
     TYPE_BIG = 0
     TYPE_SMALL = 1
+    TYPE_STRIPPED = 2
+    TYPE_VIDEO_SMALL = 3
+    TYPE_VIDEO_BIG = 4
 
-    def __init__(self, reference=None):
+    def __init__(self, reference=None, location=None, size=None):
         self.reference = reference
+        self.location = location
+        self.photoSize = size
+        self.imageType = 0
+        self.photoId = 0
+        self.dc_id = number(getattr(location, "dc_id", 0) or 0) if location is not None else 0
 
     @staticmethod
-    def getForUserOrChat(value, *args):
-        return ImageLocation({"avatar": str(dialog_id_of(value))})
+    def _placed(args):
+        size = next((item for item in args if getattr(type(item), "_type", "") in ("PhotoSize", "VideoSize")), None)
+        if size is not None:
+            return real(getattr(size, "location", None)), size
+        return next((item for item in args if getattr(type(item), "_type", "") == "FileLocation"), None), None
+
+    @staticmethod
+    def getForUserOrChat(*args):
+        at = next((index for index, item in enumerate(args) if getattr(type(item), "_type", "") in ("User", "Chat")), None)
+        if at is None:
+            return ImageLocation({"avatar": str(dialog_id_of(args[0] if args else None))})
+        value = args[at]
+        kind = next((int(item) for item in args[at + 1:] if isinstance(item, int) and not isinstance(item, bool)), ImageLocation.TYPE_BIG)
+        photo = real(getattr(value, "photo", None))
+        place = None
+        if photo is not None and kind in (ImageLocation.TYPE_BIG, ImageLocation.TYPE_SMALL):
+            place = real(getattr(photo, "photo_big" if kind == ImageLocation.TYPE_BIG else "photo_small", None))
+        found = ImageLocation({"avatar": str(dialog_id_of(value))}, place)
+        found.imageType = kind
+        found.photoId = number(getattr(photo, "photo_id", 0) or 0) if place is not None else 0
+        return found
 
     getForUser = getForUserOrChat
     getForChat = getForUserOrChat
@@ -1752,19 +1808,19 @@ class ImageLocation(JavaObject):
     @staticmethod
     def getForDocument(*args):
         found = media_reference(args[-1])
-        return ImageLocation(dict(found, preview=True) if found and "document" in found and len(args) > 1 else found)
+        return ImageLocation(dict(found, preview=True) if found and "document" in found and len(args) > 1 else found, *ImageLocation._placed(args))
 
     @staticmethod
     def getForPhoto(*args):
-        return ImageLocation(media_reference(next((item for item in args if getattr(type(item), "_type", "") == "Photo"), None)))
+        return ImageLocation(media_reference(next((item for item in args if getattr(type(item), "_type", "") == "Photo"), None)), *ImageLocation._placed(args))
 
     @staticmethod
     def getForObject(size, owner=None):
-        return ImageLocation(media_reference(size) or media_reference(owner))
+        return ImageLocation(media_reference(size) or media_reference(owner), *ImageLocation._placed((size,)))
 
     @staticmethod
     def getForLocal(location):
-        return ImageLocation(media_reference(location))
+        return ImageLocation(media_reference(location), *ImageLocation._placed((location,)))
 
     @staticmethod
     def getForPath(path):
@@ -1802,7 +1858,10 @@ class FileLoader(Controller):
         reference = media_reference(parent if parent is not None and media_reference(parent) else value)
         if reference is None:
             return
-        name = FileLoader.getAttachFileName(source) or repr(reference)
+        if isinstance(source, ImageLocation):
+            name = FileLoader.getAttachFileName(source.location, *[item for item in args if isinstance(item, str)]) or repr(reference)
+        else:
+            name = FileLoader.getAttachFileName(source) or repr(reference)
         if name in _pending_files:
             return
         _pending_files[name] = _ayu.current()
@@ -1818,6 +1877,9 @@ class FileLoader(Controller):
         _ayu.call_async("media.fetch", [reference], done)
 
     def cancelLoadFile(self, value, *args):
+        if isinstance(value, ImageLocation):
+            _pending_files.pop(FileLoader.getAttachFileName(value.location, *[item for item in args if isinstance(item, str)]), None)
+            return
         _pending_files.pop(FileLoader.getAttachFileName(value), None)
 
     def isLoadingFile(self, name):

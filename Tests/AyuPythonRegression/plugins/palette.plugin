@@ -1,0 +1,270 @@
+__id__ = "palette"
+__name__ = "Palette"
+import gc
+import io
+import struct
+import traceback
+from base_plugin import BasePlugin
+from android_utils import log
+from PIL import Image, ImagePalette
+
+RGB3 = [255, 0, 0, 0, 255, 0, 0, 0, 255]
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+def blocks(data, at):
+    out = bytearray()
+    while data[at]:
+        out += data[at + 1:at + 1 + data[at]]
+        at += 1 + data[at]
+    return bytes(out), at + 1
+
+
+def unpack(data, size, count):
+    clear, stop = 1 << size, (1 << size) + 1
+    table = [bytes([index]) for index in range(clear)] + [b"", b""]
+    width, bits, held, out, before = size + 1, 0, 0, bytearray(), None
+    for byte in data:
+        held |= byte << bits
+        bits += 8
+        while bits >= width:
+            code = held & ((1 << width) - 1)
+            held >>= width
+            bits -= width
+            if code == clear:
+                table = table[:clear + 2]
+                width, before = size + 1, None
+                continue
+            if code == stop:
+                return bytes(out[:count])
+            if before is None:
+                entry = table[code]
+            else:
+                entry = table[code] if code < len(table) else before + before[:1]
+                table.append(before + entry[:1])
+            out += entry
+            before = entry
+            if len(table) == (1 << width) and width < 12:
+                width += 1
+    return bytes(out[:count])
+
+
+def read(data):
+    width, height, packed, ground, aspect = struct.unpack("<HHBBB", data[6:13])
+    info = {"version": data[:6].decode(), "size": (width, height), "loop": None, "delays": [], "disposal": [], "clear": [], "frames": [], "boxes": [], "colors": 0}
+    at = 13
+    if packed & 128:
+        info["colors"] = 2 << (packed & 7)
+        info["table"] = data[at:at + 3 * info["colors"]]
+        at += 3 * info["colors"]
+    control = (0, 0, None)
+    while data[at] != 0x3B:
+        if data[at] == 0x21:
+            label = data[at + 1]
+            body, at = blocks(data, at + 2)
+            if label == 0xF9:
+                flags, delay, index = struct.unpack("<BHB", body[:4])
+                control = (delay, flags >> 2 & 7, index if flags & 1 else None)
+            elif label == 0xFF and body[:11] == b"NETSCAPE2.0":
+                info["loop"] = struct.unpack("<H", body[12:14])[0]
+        else:
+            left, top, wide, tall, flags = struct.unpack("<HHHHB", data[at + 1:at + 10])
+            at += 10
+            if flags & 128:
+                at += 3 * (2 << (flags & 7))
+            size = data[at]
+            body, at = blocks(data, at + 1)
+            part = unpack(body, size, wide * tall)
+            canvas = bytearray([control[2] if control[2] is not None else ground]) * (width * height)
+            for row in range(tall):
+                canvas[(top + row) * width + left:(top + row) * width + left + wide] = part[row * wide:(row + 1) * wide]
+            info["frames"].append(bytes(canvas))
+            info["boxes"].append((left, top, wide, tall))
+            info["delays"].append(control[0])
+            info["disposal"].append(control[1])
+            info["clear"].append(control[2])
+            control = (0, 0, None)
+    info["end"] = at == len(data) - 1
+    return info
+
+
+def three():
+    image = Image.new("P", (3, 1))
+    image.putpalette(RGB3)
+    image.putpixel((1, 0), 1)
+    image.putpixel((2, 0), 2)
+    return image
+
+
+def strip(shift, side=8):
+    data = bytearray([3]) * (side * side)
+    for row in range(2, 6):
+        for column in range(1 + shift, 4 + shift):
+            data[row * side + column] = (row + column + shift) % 3
+    image = Image.frombytes("P", (side, side), bytes(data))
+    image.putpalette(RGB3 + [9, 9, 9])
+    return image
+
+
+def brief(data, frames):
+    info = read(data)
+    return info["version"], info["size"], info["loop"], info["delays"], info["disposal"], info["clear"], info["boxes"], info["colors"], info["end"], info["frames"] == [frame.tobytes() for frame in frames]
+
+
+class PalettePlugin(BasePlugin):
+    def on_plugin_load(self):
+        for name in ("basics", "colors", "reduce", "pieces", "tables", "movie", "noise"):
+            try:
+                getattr(self, name)()
+            except Exception:
+                log("BAD " + name + " " + traceback.format_exc())
+        log("done")
+
+    def basics(self):
+        image = Image.new("RGB", (8, 6), (1, 2, 3))
+        eq("draft", (image.draft("RGB", (4, 3)), image.size, image.mode), (None, (8, 6), "RGB"))
+        image = Image.new("P", (4, 3), 7)
+        eq("index", (image.mode, image.size, image.getpixel((1, 1)), image.tobytes(), image.getpalette()), ("P", (4, 3), 7, bytes([7]) * 12, []))
+        image = Image.new("P", (2, 2), (10, 20, 30))
+        eq("color", (image.getpixel((0, 0)), image.getpalette(), image.convert("RGB").getpixel((1, 1))), (0, [10, 20, 30], (10, 20, 30)))
+        eq("equal", (three() == three(), three() == Image.new("P", (3, 1))), (True, False))
+
+    def colors(self):
+        image = three()
+        eq("palette", (image.getpalette(), image.convert("RGB").tobytes(), image.convert("RGBA").tobytes(), image.convert("L").tobytes(), image.convert().mode), (RGB3, bytes(RGB3), b"\xff\x00\x00\xff\x00\xff\x00\xff\x00\x00\xff\xff", b"L\x96\x1d", "RGB"))
+        image.info["transparency"] = 2
+        clear = image.convert("RGBA")
+        eq("transparency", (clear.tobytes(), image.convert().mode, "transparency" in clear.info, image.has_transparency_data, Image.new("RGB", (1, 1)).has_transparency_data), (b"\xff\x00\x00\xff\x00\xff\x00\xff\x00\x00\xff\x00", "RGBA", False, True, False))
+        image.info["transparency"] = bytes([255, 128, 0])
+        eq("levels", image.convert("RGBA").tobytes(), b"\xff\x00\x00\xff\x00\xff\x00\x80\x00\x00\xff\x00")
+        image.info["transparency"] = 1
+        image.apply_transparency()
+        eq("applied", (image.mode, image.getpalette("RGBA")[:12], "transparency" in image.info), ("P", [255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 255], False))
+        palette = ImagePalette.ImagePalette("RGB", [1, 2, 3, 4, 5, 6])
+        eq("object", (palette.getcolor((4, 5, 6)), palette.getcolor((9, 9, 9)), bytes(palette.tobytes()), palette.mode), (1, 2, b"\x01\x02\x03\x04\x05\x06\t\t\t", "RGB"))
+
+    def reduce(self):
+        image = Image.new("RGB", (4, 4), (200, 10, 10))
+        image.paste((10, 200, 10), (2, 0, 4, 2))
+        image.paste((10, 10, 200), (0, 2, 2, 4))
+        image.paste((240, 240, 240), (2, 2, 4, 4))
+        small = image.quantize(colors=4)
+        eq("exact", (small.mode, small.size, len(set(small.tobytes())), small.convert("RGB").tobytes() == image.tobytes(), sorted(small.info)), ("P", (4, 4), 4, True, []))
+        base = Image.new("P", (1, 1))
+        base.putpalette([0, 0, 0, 255, 255, 255, 255, 0, 0])
+        image = Image.new("RGB", (4, 1))
+        for column, color in enumerate(((250, 5, 5), (10, 10, 10), (240, 240, 240), (200, 30, 30))):
+            image.putpixel((column, 0), color)
+        small = image.quantize(palette=base, dither=Image.Dither.NONE)
+        eq("nearest", (small.mode, small.tobytes(), small.getpalette()[:9], small.convert("RGB").tobytes()), ("P", b"\x02\x00\x01\x02", [0, 0, 0, 255, 255, 255, 255, 0, 0], b"\xff\x00\x00\x00\x00\x00\xff\xff\xff\xff\x00\x00"))
+        image = Image.new("RGB", (16, 16))
+        for row in range(16):
+            for column in range(16):
+                image.putpixel((column, row), (column * 16, row * 16, 128))
+        small = image.quantize(colors=16, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        back = small.convert("RGB")
+        worst = max(max(abs(one - two) for one, two in zip(back.getpixel((column, row)), image.getpixel((column, row)))) for row in range(16) for column in range(16))
+        eq("median", (small.mode, 12 <= len(set(small.tobytes())) <= 16, worst <= 80), ("P", True, True))
+        ramp = Image.frombytes("L", (16, 16), bytes(range(0, 256))).convert("RGB")
+        two = Image.new("P", (1, 1))
+        two.putpalette([0, 0, 0, 255, 255, 255])
+        mixed = ramp.quantize(palette=two, dither=Image.Dither.FLOYDSTEINBERG).tobytes()
+        flat = ramp.quantize(palette=two, dither=Image.Dither.NONE).tobytes()
+        eq("dither", (set(mixed) == {0, 1}, 96 <= sum(mixed) <= 160, flat == bytes([0]) * 128 + bytes([1]) * 128, mixed != flat), (True, True, True, True))
+        image = Image.new("RGBA", (4, 1), (200, 10, 10, 255))
+        image.putpixel((0, 0), (0, 0, 0, 0))
+        image.putpixel((3, 0), (10, 10, 200, 255))
+        small = image.quantize(colors=3, method=Image.Quantize.FASTOCTREE)
+        back = small.convert("RGBA")
+        eq("veil", (small.mode, back.getpixel((0, 0))[3], back.getpixel((1, 0)), back.getpixel((3, 0))), ("P", 0, (200, 10, 10, 255), (10, 10, 200, 255)))
+
+    def pieces(self):
+        image = Image.frombytes("P", (4, 3), bytes(range(12)))
+        image.putpalette(RGB3)
+        image.info["transparency"] = 5
+        part = image.crop((1, 0, 3, 2))
+        twin = image.copy()
+        twin.putpixel((0, 0), 9)
+        eq("crop", (part.mode, part.size, part.tobytes(), part.getpalette() == image.getpalette(), part.info.get("transparency")), ("P", (2, 2), b"\x01\x02\x05\x06", True, 5))
+        eq("copy", (twin.mode, twin.tobytes()[:2], image.tobytes()[:2], twin.info.get("transparency")), ("P", b"\t\x01", b"\x00\x01", 5))
+        base = Image.new("P", (4, 1), 0)
+        base.putpalette(RGB3)
+        stamp = Image.frombytes("P", (4, 1), bytes([5, 6, 7, 8]))
+        stamp.putpalette(RGB3)
+        base.paste(stamp, (0, 0), Image.frombytes("L", (4, 1), bytes([255, 0, 255, 0])))
+        first = base.tobytes()
+        base.paste(9, (0, 0, 2, 1))
+        second = base.tobytes()
+        base.paste(stamp, (2, 0))
+        eq("paste", (first, second, base.tobytes(), base.mode), (b"\x05\x00\x07\x00", b"\t\t\x07\x00", b"\t\t\x05\x06", "P"))
+        base = Image.new("P", (3, 1), 0)
+        base.putpalette(RGB3)
+        base.paste((0, 0, 255), (1, 0, 3, 1))
+        eq("tint", base.tobytes(), b"\x00\x02\x02")
+        image = Image.frombytes("P", (2, 2), bytes([0, 1, 2, 3]))
+        image.putpalette(RGB3)
+        big = image.resize((4, 4), Image.Resampling.NEAREST)
+        eq("resize", (big.mode, big.size, big.tobytes(), big.getpalette() == image.getpalette()), ("P", (4, 4), b"\x00\x00\x01\x01\x00\x00\x01\x01\x02\x02\x03\x03\x02\x02\x03\x03", True))
+
+    def tables(self):
+        gray = Image.frombytes("L", (4, 1), bytes([0, 10, 200, 255]))
+        color = Image.new("RGB", (1, 1), (1, 2, 3))
+        table = [255 - value for value in range(256)]
+        eq("point", (gray.point(lambda value: 255 - value).tobytes(), gray.point(table).tobytes(), color.point(table * 3).getpixel((0, 0)), gray.point(lambda value: value > 100 and 255).tobytes()), (b"\xff\xf57\x00", b"\xff\xf57\x00", (254, 253, 252), b"\x00\x00\xff\xff"))
+        mask = Image.frombytes("L", (4, 1), bytes([0, 7, 8, 255])).point(bytes([255] * 8 + [0] * 248))
+        eq("lookup", mask.tobytes(), b"\xff\xff\x00\x00")
+
+    def movie(self):
+        made = [strip(shift) for shift in range(3)]
+        out = io.BytesIO()
+        made[0].save(out, "GIF", save_all=True, append_images=made[1:], duration=40, loop=0, disposal=2, transparency=3)
+        eq("gif", brief(out.getvalue(), made), ("GIF89a", (8, 8), 0, [4, 4, 4], [2, 2, 2], [3, 3, 3], [(0, 0, 8, 8), (2, 2, 3, 4), (3, 2, 3, 4)], 4, True, True))
+        eq("table", read(out.getvalue())["table"], bytes(RGB3 + [9, 9, 9]))
+        out = io.BytesIO()
+        made[0].save(out, format="GIF", save_all=True, append_images=[made[0], made[2]], duration=[30, 50, 70], loop=2, disposal=2, transparency=3)
+        eq("merged", brief(out.getvalue(), [made[0], made[2]]), ("GIF89a", (8, 8), 2, [8, 7], [2, 2], [3, 3], [(0, 0, 8, 8), (3, 2, 3, 4)], 4, True, True))
+        out = io.BytesIO()
+        made[1].save(out, "GIF", transparency=3)
+        eq("single", brief(out.getvalue(), [made[1]]), ("GIF89a", (8, 8), None, [0], [0], [3], [(0, 0, 8, 8)], 4, True, True))
+        out = io.BytesIO()
+        made[0].save(out, "GIF", save_all=True, append_images=made[1:], duration=100)
+        info = read(out.getvalue())
+        eq("plain", (info["loop"], info["delays"], info["disposal"], info["frames"] == [frame.tobytes() for frame in made], info["end"]), (None, [10, 10, 10], [0, 0, 0], True, True))
+        wide = []
+        for shift in range(2):
+            data = bytes((row * 7 + column * 13 + shift * 31 + (row * column) % 11) % 251 for row in range(96) for column in range(96))
+            image = Image.frombytes("P", (96, 96), data)
+            image.putpalette([value for index in range(256) for value in (index, 255 - index, index * 7 % 256)])
+            wide.append(image)
+        out = io.BytesIO()
+        wide[0].save(out, "GIF", save_all=True, append_images=wide[1:], duration=20, loop=0, disposal=2, transparency=255)
+        info = read(out.getvalue())
+        eq("deep", (info["colors"], info["delays"], info["clear"], info["frames"] == [frame.tobytes() for frame in wide]), (256, [2, 2], [255, 255], True))
+        photo = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
+        photo.paste((250, 20, 20, 255), (2, 2, 10, 10))
+        other = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
+        other.paste((20, 20, 250, 255), (4, 4, 8, 8))
+        out = io.BytesIO()
+        photo.save(out, "GIF", save_all=True, append_images=[other], duration=50, loop=0, disposal=2)
+        info = read(out.getvalue())
+        table, index = info["table"], info["clear"][0]
+        first = info["frames"][0]
+        eq("photo", (info["delays"], info["disposal"], index is not None, first[0] == index, tuple(table[first[5 * 12 + 5] * 3:first[5 * 12 + 5] * 3 + 3]), info["boxes"][1]), ([5, 5], [2, 2], True, True, (250, 20, 20), (4, 4, 4, 4)))
+
+    def noise(self):
+        for index in range(40):
+            Image.new("RGB", (8, 8), (index, 0, 0))
+        gc.collect()
+        self.kept = Image.new("RGB", (8, 8), (7, 8, 9))
+        log("wasted")
+
+    def flood(self):
+        for index in range(8):
+            Image.new("RGB", (2000, 1600), (index, 0, 0))
+        log("flooded")
+
+    def probe(self):
+        eq("kept", self.kept.getpixel((0, 0)), (7, 8, 9))

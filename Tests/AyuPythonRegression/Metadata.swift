@@ -17,6 +17,17 @@ enum AyuGramPythonMetadataTests {
         precondition(!ayuGramLooksLikePythonPlugin("__name__='program'\nimport sys"))
         precondition(!ayuGramLooksLikePythonPlugin("from base_plugin import BasePlugin\n"))
         precondition(!ayuGramLooksLikePythonPlugin("print('not an extension')"))
+        let hidden = "__id__ = \"hidden\"\n__name__ = \"Hidden\"\nimport base64, zlib\nexec(zlib.decompress(base64.b64decode(\"eJwDAAAAAAE=\")))\n"
+        precondition(!ayuGramLooksLikePythonPlugin(hidden))
+        precondition(ayuGramHasPythonPluginHeader(hidden))
+        precondition(ayuGramPythonMetadata(hidden)["name"] == "Hidden")
+        let packed = "import base64;__id__='one';__name__=\"One\";exec('')"
+        precondition(ayuGramHasPythonPluginHeader(packed))
+        precondition(ayuGramPythonMetadata(packed)["id"] == "one")
+        precondition(ayuGramPythonMetadata(packed)["name"] == "One")
+        precondition(!ayuGramHasPythonPluginHeader("__name__='program'\nimport sys"))
+        precondition(!ayuGramHasPythonPluginHeader("print('__id__ = 1')"))
+        precondition(!ayuGramHasPythonPluginHeader("__id__ = ''\n"))
         if CommandLine.arguments.count == 2 {
             let sample = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8)
             precondition(ayuGramLooksLikePythonPlugin(sample))

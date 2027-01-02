@@ -807,7 +807,7 @@ private func ayuMarketVerdictText(_ verdict: String, locale: String) -> String {
 func ayuGramMarketScanText(_ scan: AyuGramMarketScan, locale: String) -> String {
     var lines = [i18n("Ayu.Market.Check", locale) + ": " + ayuMarketVerdictText(scan.verdict, locale: locale)]
     for finding in scan.findings.prefix(4) {
-        lines.append((finding.level == "danger" ? "⛔ " : "⚠️ ") + finding.text)
+        lines.append((finding.level == "danger" ? "⛔ " : (finding.level == "warn" ? "⚠️ " : "ℹ️ ")) + finding.text)
     }
     if !scan.ai.isEmpty {
         lines.append(scan.ai)

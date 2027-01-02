@@ -244,6 +244,8 @@ public final class TextAlertContentNode: AlertContentNode {
     
     private let titleNode: ImmediateTextNode?
     private let textNode: ImmediateTextNode
+    private let textScrollNode: ASScrollNode
+    private var isTextScrollable = false
     private let textAccessibilityNode: TextAlertTextAccessibilityNode
     
     private let actionNodesSeparator: ASDisplayNode
@@ -343,6 +345,16 @@ public final class TextAlertContentNode: AlertContentNode {
         
         self.textNode = ImmediateTextNode()
         self.textNode.maximumNumberOfLines = 0
+        self.textScrollNode = ASScrollNode()
+        if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
+            self.textScrollNode.view.contentInsetAdjustmentBehavior = .never
+        }
+        self.textScrollNode.view.delaysContentTouches = false
+        self.textScrollNode.view.showsHorizontalScrollIndicator = false
+        self.textScrollNode.view.showsVerticalScrollIndicator = false
+        self.textScrollNode.view.alwaysBounceVertical = false
+        self.textScrollNode.view.scrollsToTop = false
+        self.textScrollNode.view.isScrollEnabled = false
         if AyuAndroidUI.isEnabled {
             self.textNode.attributedText = NSAttributedString(string: text.string, font: Font.regular(15.0), textColor: theme.primaryColor.withAlphaComponent(0.7))
             self.textNode.textAlignment = .left
@@ -401,7 +413,8 @@ public final class TextAlertContentNode: AlertContentNode {
         if let titleNode = self.titleNode {
             self.addSubnode(titleNode)
         }
-        self.addSubnode(self.textNode)
+        self.textScrollNode.addSubnode(self.textNode)
+        self.addSubnode(self.textScrollNode)
         self.addSubnode(self.textAccessibilityNode)
         self.updateTextAccessibility()
 
@@ -495,6 +508,31 @@ public final class TextAlertContentNode: AlertContentNode {
         }
     }
     
+    private func visibleTextHeight(_ height: CGFloat, limit: CGFloat) -> CGFloat {
+        return min(height, max(min(height, 66.0), floor(limit - 40.0)))
+    }
+    
+    private func updateTextScroll(frame: CGRect, textSize: CGSize, transition: ContainedViewLayoutTransition) {
+        transition.updateFrame(node: self.textScrollNode, frame: frame)
+        transition.updateFrame(node: self.textNode, frame: CGRect(origin: CGPoint(), size: textSize))
+        if self.textScrollNode.view.contentSize != textSize {
+            self.textScrollNode.view.contentSize = textSize
+        }
+        let isScrollable = textSize.height > frame.height + 0.5
+        self.textScrollNode.view.isScrollEnabled = isScrollable
+        self.textScrollNode.view.showsVerticalScrollIndicator = isScrollable
+        if isScrollable != self.isTextScrollable {
+            self.isTextScrollable = isScrollable
+            if isScrollable {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: { [weak self] in
+                    self?.textScrollNode.view.flashScrollIndicators()
+                })
+            } else {
+                self.textScrollNode.view.contentOffset = CGPoint()
+            }
+        }
+    }
+    
     override public func updateLayout(size: CGSize, transition: ContainedViewLayoutTransition) -> CGSize {
         self.validLayout = size
         if AyuAndroidUI.isEnabled {
@@ -509,12 +547,6 @@ public final class TextAlertContentNode: AlertContentNode {
                 y += titleSize.height + 16.0
             }
 
-            let textSize = self.textNode.updateLayout(CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude))
-            let textFrame = CGRect(x: pad, y: y, width: textSize.width, height: textSize.height)
-            transition.updateFrame(node: self.textNode, frame: textFrame)
-            self.textAccessibilityNode.frame = textFrame
-            y += textSize.height + 24.0
-
             let buttonHeight: CGFloat = 40.0
             let buttonSpacing: CGFloat = 8.0
             var measuredWidths: [CGFloat] = []
@@ -528,6 +560,14 @@ public final class TextAlertContentNode: AlertContentNode {
             if !measuredWidths.isEmpty {
                 totalRowWidth += CGFloat(measuredWidths.count - 1) * buttonSpacing
             }
+            let buttonsHeight: CGFloat = totalRowWidth <= contentWidth ? buttonHeight + pad : (buttonHeight + 4.0) * CGFloat(measuredWidths.count) + pad - 4.0
+
+            let textSize = self.textNode.updateLayout(CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude))
+            let visibleTextHeight = self.visibleTextHeight(textSize.height, limit: size.height - y - 24.0 - buttonsHeight)
+            let textFrame = CGRect(x: pad, y: y, width: textSize.width, height: visibleTextHeight)
+            self.updateTextScroll(frame: textFrame, textSize: textSize, transition: transition)
+            self.textAccessibilityNode.frame = textFrame
+            y += visibleTextHeight + 24.0
 
             if totalRowWidth <= contentWidth {
                 var x = dialogWidth - pad
@@ -597,17 +637,19 @@ public final class TextAlertContentNode: AlertContentNode {
             let titleFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - titleSize.width) / 2.0), y: insets.top), size: titleSize)
             transition.updateFrame(node: titleNode, frame: titleFrame)
             
-            let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: titleFrame.maxY + spacing), size: textSize)
-            transition.updateFrame(node: self.textNode, frame: textFrame.offsetBy(dx: -1.0, dy: -1.0))
+            let visibleTextHeight = self.visibleTextHeight(textSize.height, limit: size.height - insets.top - titleSize.height - spacing - insets.bottom - actionsHeight)
+            let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: titleFrame.maxY + spacing), size: CGSize(width: textSize.width, height: visibleTextHeight))
+            self.updateTextScroll(frame: textFrame.offsetBy(dx: -1.0, dy: -1.0), textSize: textSize, transition: transition)
             self.textAccessibilityNode.frame = textFrame
             
-            resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: titleSize.height + spacing + textSize.height + actionsHeight + insets.top + insets.bottom)
+            resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: titleSize.height + spacing + visibleTextHeight + actionsHeight + insets.top + insets.bottom)
         } else {
-            let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: insets.top), size: textSize)
-            transition.updateFrame(node: self.textNode, frame: textFrame)
+            let visibleTextHeight = self.visibleTextHeight(textSize.height, limit: size.height - insets.top - insets.bottom - actionsHeight)
+            let textFrame = CGRect(origin: CGPoint(x: insets.left + floor((contentWidth - textSize.width) / 2.0), y: insets.top), size: CGSize(width: textSize.width, height: visibleTextHeight))
+            self.updateTextScroll(frame: textFrame, textSize: textSize, transition: transition)
             self.textAccessibilityNode.frame = textFrame
             
-            resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: textSize.height + actionsHeight + insets.top + insets.bottom)
+            resultSize = CGSize(width: contentWidth + insets.left + insets.right, height: visibleTextHeight + actionsHeight + insets.top + insets.bottom)
         }
         
         self.actionNodesSeparator.frame = CGRect(origin: CGPoint(x: 0.0, y: resultSize.height - actionsHeight - UIScreenPixel), size: CGSize(width: resultSize.width, height: UIScreenPixel))

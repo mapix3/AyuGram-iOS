@@ -4716,11 +4716,20 @@ class ChatActivity(_NativeScreen):
     getThreadId = getTopicId
 
     def getThreadMessage(self):
+        thread = self.getTopicId()
+        if not thread or not self._dialog():
+            return None
+        import _ayu_tg
+        return _ayu_tg.MessageObject({"dialogId": self._dialog(), "messageId": thread})
+
+    def getReplyMessage(self):
         return None
 
-    getReplyMessage = getThreadMessage
-    getReplyQuote = getThreadMessage
-    getCurrentEncryptedChat = getThreadMessage
+    getReplyQuote = getReplyMessage
+    getCurrentEncryptedChat = getReplyMessage
+
+    def getSendMonoForumPeerId(self):
+        return 0
 
     def isInScheduleMode(self):
         return False

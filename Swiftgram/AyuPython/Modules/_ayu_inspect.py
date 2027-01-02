@@ -106,7 +106,7 @@ def source(text, name="main.py"):
     info["requirements"] = _ayu_elyx.requirements(values.get("requirements"))
     requires = values.get("requires") or values.get("dependencies")
     info["requires"] = [str(item) for item in requires] if isinstance(requires, (list, tuple, dict)) else _ayu_elyx.requirements(requires)
-    info["plugin"] = bool(_subclasses(tree))
+    info["plugin"] = bool(_subclasses(tree)) or bool(info.get("id"))
     return info, tree
 
 
@@ -173,7 +173,7 @@ def folder(root):
                 text = file.read()
             if path == entry:
                 found, tree = source(text, info["entry"])
-                info["plugin"] = found["plugin"]
+                info["plugin"] = found["plugin"] or bool(info.get("id"))
                 info["requirements"] = info["requirements"] or found["requirements"]
             else:
                 tree = ast.parse(text, os.path.relpath(path, root))

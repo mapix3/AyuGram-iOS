@@ -71,6 +71,8 @@ private final class AlertScreenComponent: Component {
         private let dimView = UIView()
         private let containerView = GlassBackgroundContainerView()
         private let backgroundView = GlassBackgroundView()
+        private let contentScrollView = UIScrollView()
+        private var isContentScrollable = false
         
         private var disposable: Disposable?
         private var content: [AnyComponentWithIdentity<AlertComponentEnvironment>]?
@@ -115,6 +117,17 @@ private final class AlertScreenComponent: Component {
             self.addSubview(self.dimView)
             self.addSubview(self.containerView)
             self.containerView.contentView.addSubview(self.backgroundView)
+            
+            if #available(iOS 11.0, *) {
+                self.contentScrollView.contentInsetAdjustmentBehavior = .never
+            }
+            self.contentScrollView.delaysContentTouches = false
+            self.contentScrollView.showsHorizontalScrollIndicator = false
+            self.contentScrollView.showsVerticalScrollIndicator = false
+            self.contentScrollView.alwaysBounceVertical = false
+            self.contentScrollView.scrollsToTop = false
+            self.contentScrollView.isScrollEnabled = false
+            self.backgroundView.contentView.addSubview(self.contentScrollView)
             
             self.dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.dimTapped)))
             
@@ -392,12 +405,12 @@ private final class AlertScreenComponent: Component {
                         transition: itemTransition,
                         component: content.component,
                         environment: { alertEnvironment },
-                        containerSize: CGSize(width: alertWidth - contentSideInset * 2.0, height: availableSize.height)
+                        containerSize: CGSize(width: alertWidth - contentSideInset * 2.0, height: max(availableSize.height, 4000.0))
                     )
                     let itemFrame = CGRect(origin: CGPoint(x: contentSideInset, y: contentOriginY), size: itemSize)
                     if let itemView = item.view {
                         if itemView.superview == nil {
-                            self.backgroundView.contentView.addSubview(itemView)
+                            self.contentScrollView.addSubview(itemView)
                             item.parentState = state
                             
                             transition.animateAlpha(view: itemView, from: 0.0, to: 1.0)
@@ -423,10 +436,18 @@ private final class AlertScreenComponent: Component {
                 self.contentItems.removeValue(forKey: key)
             }
             
+            var contentHeight: CGFloat = 0.0
             if !contentOriginY.isZero {
-                alertHeight += contentOriginY
-                alertHeight += contentBottomInset
+                contentHeight = contentOriginY + contentBottomInset
             }
+            var heightLimit = availableSize.height - environment.statusBarHeight
+            if component.configuration.allowInputInset, environment.inputHeight > 0.0 {
+                heightLimit -= environment.inputHeight + 40.0
+            } else {
+                heightLimit -= max(20.0, environment.safeInsets.bottom) * 2.0
+            }
+            var visibleContentHeight = min(contentHeight, max(min(contentHeight, 80.0), floor(heightLimit)))
+            alertHeight = visibleContentHeight
             
             if let actions = self.actions {
                 let genericActionTheme = AlertActionComponent.Theme(
@@ -521,6 +542,8 @@ private final class AlertScreenComponent: Component {
                     } else {
                         actionsHeight = fullWidthActionSize.height
                     }
+                    visibleContentHeight = min(contentHeight, max(min(contentHeight, 80.0), floor(heightLimit - actionsHeight - actionSideInset)))
+                    alertHeight = visibleContentHeight
                     alertHeight += actionsHeight
                     alertHeight += actionSideInset
                 }
@@ -581,6 +604,29 @@ private final class AlertScreenComponent: Component {
                 }
                 for id in removeActionIds {
                     self.actionItems.removeValue(forKey: id)
+                }
+            }
+            
+            let isContentScrollable = contentHeight > visibleContentHeight + 0.5
+            if self.contentScrollView.superview !== self.backgroundView.contentView {
+                self.backgroundView.contentView.addSubview(self.contentScrollView)
+            }
+            transition.setFrame(view: self.contentScrollView, frame: CGRect(origin: CGPoint(), size: CGSize(width: alertWidth, height: visibleContentHeight)))
+            let scrollContentSize = CGSize(width: alertWidth, height: contentHeight)
+            if self.contentScrollView.contentSize != scrollContentSize {
+                self.contentScrollView.contentSize = scrollContentSize
+            }
+            self.contentScrollView.indicatorStyle = environment.theme.overallDarkAppearance ? .white : .black
+            self.contentScrollView.isScrollEnabled = isContentScrollable
+            self.contentScrollView.showsVerticalScrollIndicator = isContentScrollable
+            if isContentScrollable != self.isContentScrollable {
+                self.isContentScrollable = isContentScrollable
+                if isContentScrollable {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: { [weak self] in
+                        self?.contentScrollView.flashScrollIndicators()
+                    })
+                } else {
+                    self.contentScrollView.contentOffset = CGPoint()
                 }
             }
             

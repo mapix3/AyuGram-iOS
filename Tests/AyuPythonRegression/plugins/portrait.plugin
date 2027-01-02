@@ -1,0 +1,88 @@
+__id__ = "portrait"
+__name__ = "Portrait"
+import time
+import traceback
+from base_plugin import BasePlugin
+from android_utils import log
+from client_utils import get_file_loader, get_last_fragment, get_messages_controller, get_messages_storage
+from java import jint, jlong
+from java.util import ArrayList
+from org.telegram.messenger import DialogObject, FileLoader, ImageLocation, MessageObject
+from org.telegram.tgnet import TLRPC
+from org.telegram.ui import ChatActivity
+
+SECRET = (3 << 32) | 5
+
+
+def eq(name, got, want):
+    log(("ok " if got == want else "BAD ") + name + ("" if got == want else " got " + repr(got) + " want " + repr(want)))
+
+
+class PortraitPlugin(BasePlugin):
+    def on_plugin_load(self):
+        for name in ("places", "loading", "names", "guards", "screens"):
+            try:
+                getattr(self, name)()
+            except Exception:
+                log("BAD " + name + " " + traceback.format_exc())
+        log("done")
+
+    def places(self):
+        controller = get_messages_controller(0)
+        ann, bob, team = controller.getUser(555), controller.getUser(556), controller.getChat(900)
+        small = ImageLocation.getForUserOrChat(jint(0), ann, ImageLocation.TYPE_SMALL)
+        big = ImageLocation.getForUserOrChat(ann, ImageLocation.TYPE_BIG)
+        eq("small", (small.location.volume_id, small.location.local_id, small.imageType, small.photoId, small.dc_id), (-77, 97, 1, 77, 2))
+        eq("big", (big.location.local_id, big.imageType, FileLoader.getAttachFileName(big.location, "jpg")), (99, 0, "-77_99.jpg"))
+        eq("empty", (ImageLocation.getForUserOrChat(jint(0), bob, ImageLocation.TYPE_SMALL).location, ImageLocation.getForUserOrChat(bob, 0).reference), (None, {"avatar": "556"}))
+        eq("chat", (ImageLocation.getForUserOrChat(jint(0), team, ImageLocation.TYPE_BIG).reference, ImageLocation.getForChat(team, 1).location.volume_id), ({"avatar": "-900"}, -88))
+        eq("stripped", ImageLocation.getForUserOrChat(jint(0), ann, ImageLocation.TYPE_STRIPPED).location, None)
+        self.small = small
+
+    def loading(self):
+        loader = get_file_loader(0)
+        ann = get_messages_controller(0).getUser(555)
+        name = FileLoader.getAttachFileName(self.small.location, "jpg")
+        eq("name", name, "-77_97.jpg")
+        eq("missing", loader.getPathToAttach(self.small.location, "jpg", True).exists(), False)
+        loader.loadFile(self.small, ann, "jpg", FileLoader.PRIORITY_HIGH, jint(1))
+        eq("busy", loader.isLoadingFile(name), True)
+        started = time.monotonic()
+        while loader.isLoadingFile(name) and time.monotonic() - started < 5:
+            time.sleep(0.05)
+        eq("idle", loader.isLoadingFile(name), False)
+        found = loader.getPathToAttach(self.small.location, "jpg", True)
+        eq("ready", (found.exists(), found.length()), (True, 9))
+        loader.loadFile(self.small, ann, "jpg", FileLoader.PRIORITY_HIGH, jint(1))
+        loader.cancelLoadFile(self.small, "jpg")
+        eq("dropped", loader.isLoadingFile(name), False)
+
+    def names(self):
+        controller = get_messages_controller(0)
+        eq("unknown", controller.getUserOrChat("Kate_Test"), None)
+        kate = TLRPC.TL_user()
+        kate.id = 7001
+        kate.first_name = "Kate"
+        kate.username = "kate_test"
+        users = ArrayList()
+        users.add(kate)
+        controller.putUsers(users, False)
+        eq("named", (controller.getUserOrChat("Kate_Test") is kate, controller.getUserOrChat("@kate_test").id, controller.getUserOrChat(7001) is kate), (True, 7001, True))
+        eq("seen", controller.getUserOrChat("crew").id, 902)
+        eq("again", controller.getUserOrChat("CREW").title, "Crew")
+
+    def guards(self):
+        controller = get_messages_controller(0)
+        eq("forwards", (controller.isPeerNoForwards(jlong(555)), controller.isPeerNoForwards(jlong(-900)), controller.isPeerNoForwards(jlong(-901)), controller.isChatNoForwards(jlong(901)), controller.isChatNoForwards(jlong(900))), (False, False, True, True, False))
+        eq("secret", (DialogObject.isEncryptedDialog(jlong(555)), DialogObject.isEncryptedDialog(jlong(-900)), DialogObject.isEncryptedDialog(jlong(SECRET)), DialogObject.isEncryptedDialog(jlong(SECRET + 1)), DialogObject.isFolderDialogId(SECRET)), (False, False, True, False, False))
+        storage = get_messages_storage(0)
+        eq("preview", (MessageObject(0, storage.getMessage(555, 8), False, False).hasExtendedMediaPreview(), MessageObject(0, storage.getMessage(555, 9), False, False).hasExtendedMediaPreview()), (False, True))
+
+    def screens(self):
+        screen = get_last_fragment()
+        thread = screen.getThreadMessage()
+        eq("topic", (isinstance(screen, ChatActivity), screen.getDialogId(), thread.getId(), thread.getDialogId(), screen.getSendMonoForumPeerId(), screen.getReplyMessage()), (True, -900, 41, -900, 0, None))
+
+    def plain(self):
+        screen = get_last_fragment()
+        eq("flat", (screen.getDialogId(), screen.getThreadMessage(), screen.getTopicId()), (555, None, 0))

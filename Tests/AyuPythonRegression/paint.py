@@ -228,23 +228,85 @@ class Painter:
 
     def pil_convert(self, identifier, mode, *args):
         image = self.images[identifier]
+        mode = {"PA": "RGBA", "P": image["mode"], "RGBX": "RGB", "CMYK": "RGB", "YCbCr": "RGB", "HSV": "RGB", "I": "L", "F": "L", "I;16": "L"}.get(mode, mode)
         out = dict(image, data=bytearray(image["data"]), mode=mode)
-        if mode == "RGB":
-            out["data"][3::4] = b"\xff" * (image["w"] * image["h"])
+        data = out["data"]
+        if mode in ("L", "1", "LA"):
+            gray = bytes((red * 299 + green * 587 + blue * 114 + 500) // 1000 for red, green, blue in zip(data[0::4], data[1::4], data[2::4]))
+            if mode == "1":
+                gray = bytes(255 if value >= 128 else 0 for value in gray)
+            for side in range(3):
+                data[side::4] = gray
+        if mode in ("L", "1", "RGB"):
+            data[3::4] = b"\xff" * (image["w"] * image["h"])
         return self.info(out)
 
     def pil_crop(self, identifier, left, top, right, bottom):
-        image, out = self.images[identifier], self.make(right - left, bottom - top)
-        for row in range(bottom - top):
-            for column in range(right - left):
+        image = self.images[identifier]
+        width, height = max(1, right - left), max(1, bottom - top)
+        out = self.make(width, height, image["mode"], (0, 0, 0, 0) if image["mode"] in ("RGBA", "LA") else (0, 0, 0, 255))
+        for row in range(height):
+            for column in range(width):
                 x, y = left + column, top + row
                 if 0 <= x < image["w"] and 0 <= y < image["h"]:
-                    at, to = (y * image["w"] + x) * 4, (row * (right - left) + column) * 4
+                    at, to = (y * image["w"] + x) * 4, (row * width + column) * 4
                     out["data"][to:to + 4] = image["data"][at:at + 4]
         return self.info(out)
 
+    def pil_paste(self, identifier, source, dx, dy, mask=None, width=None, height=None):
+        target = self.images[identifier]
+        veil = self.images.get(mask) if mask is not None else None
+        stamp = self.images.get(source) if isinstance(source, int) and not isinstance(source, bool) else None
+        if stamp is None:
+            value = [max(0, min(255, int(item))) for item in (source if isinstance(source, list) else [source])]
+            value = value * 3 + [255] if len(value) == 1 else [value[0]] * 3 + [value[1]] if len(value) == 2 else value + [255] if len(value) == 3 else value[:4]
+            stamp = self.make(max(1, width if width is not None else veil["w"] if veil else target["w"]), max(1, height if height is not None else veil["h"] if veil else target["h"]), "RGBA", value)
+        side = 3 if veil is not None and veil["mode"] in ("RGBA", "LA") else 0
+        for row in range(stamp["h"]):
+            for column in range(stamp["w"]):
+                x, y = column + dx, row + dy
+                if not (0 <= x < target["w"] and 0 <= y < target["h"]):
+                    continue
+                at, to = (row * stamp["w"] + column) * 4, (y * target["w"] + x) * 4
+                if veil is None:
+                    target["data"][to:to + 4] = stamp["data"][at:at + 4]
+                elif column < veil["w"] and row < veil["h"]:
+                    weight = veil["data"][(row * veil["w"] + column) * 4 + side]
+                    if weight:
+                        target["data"][to:to + 4] = bytes((stamp["data"][at + channel] * weight + target["data"][to + channel] * (255 - weight) + 127) // 255 for channel in range(4))
+        if target["mode"] not in ("RGBA", "LA"):
+            target["data"][3::4] = b"\xff" * (target["w"] * target["h"])
+        if target["mode"] in ("L", "LA", "1"):
+            target["data"][1::4] = target["data"][0::4]
+            target["data"][2::4] = target["data"][0::4]
+        return {"id": identifier, "w": target["w"], "h": target["h"], "mode": target["mode"]}
+
+    def pil_merge(self, mode, bands):
+        planes = [self.images[item] for item in bands]
+        first = planes[0]
+        out = self.make(first["w"], first["h"], mode, (255, 255, 255, 255))
+        if mode == "RGBA" and len(planes) >= 4:
+            for side in range(4):
+                out["data"][side::4] = planes[side]["data"][0::4]
+        elif mode == "LA" and len(planes) >= 2:
+            for side in range(3):
+                out["data"][side::4] = planes[0]["data"][0::4]
+            out["data"][3::4] = planes[1]["data"][0::4]
+        else:
+            for side in range(3):
+                out["data"][side::4] = planes[min(side, len(planes) - 1)]["data"][0::4]
+        return self.info(out)
+
+    def pil_histogram(self, identifier):
+        image = self.images[identifier]
+        out = [0] * 1024
+        for side in range(4):
+            for value in image["data"][side::4]:
+                out[side * 256 + value] += 1
+        return out
+
     def pil_resize(self, identifier, width, height, *args):
-        image, out = self.images[identifier], self.make(width, height)
+        image, out = self.images[identifier], self.make(width, height, self.images[identifier]["mode"])
         for row in range(height):
             for column in range(width):
                 at, to = (int((row + 0.5) * image["h"] / height) * image["w"] + int((column + 0.5) * image["w"] / width)) * 4, (row * width + column) * 4
@@ -272,6 +334,10 @@ class Painter:
         elif mode == "RGB":
             for side in range(3):
                 out["data"][side::4] = data[side::3]
+        elif mode == "LA":
+            for side in range(3):
+                out["data"][side::4] = data[0::2]
+            out["data"][3::4] = data[1::2]
         else:
             for side in range(3):
                 out["data"][side::4] = data
@@ -286,7 +352,12 @@ class Painter:
             for side in range(3):
                 out[side::3] = data[side::4]
             data = out
-        elif mode in ("L", "1"):
+        elif mode == "LA":
+            out = bytearray(image["w"] * image["h"] * 2)
+            out[0::2] = data[0::4]
+            out[1::2] = data[3::4]
+            data = out
+        elif mode in ("L", "1", "P"):
             data = data[0::4]
         return base64.b64encode(bytes(data)).decode()
 

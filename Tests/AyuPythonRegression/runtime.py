@@ -1221,6 +1221,33 @@ class Honest(BasePlugin):
 '''
 
 
+def test_hidden():
+    import zlib
+    bench = Bench()
+    inner = "from base_plugin import BasePlugin, HookResult, HookStrategy\nclass Hidden(BasePlugin):\n    def on_plugin_load(self):\n        self.add_on_send_message_hook()\n        self.log('hidden loaded')\n    def on_send_message_hook(self, account, params):\n        if params.message == '.hid':\n            params.message = 'unpacked'\n            return HookResult(strategy=HookStrategy.MODIFY, params=params)\n        return HookResult()\n"
+    packed = "import base64, zlib\nexec(zlib.decompress(base64.b64decode('" + base64.b64encode(zlib.compress(inner.encode())).decode() + "')))\n"
+    source = "__id__ = 'hid'\n__name__ = 'Hid'\n__version__ = '2.1'\n" + packed
+    path = bench.folder / "temporary" / "hid.plugin"
+    path.write_text(source)
+    info = bench.ask("", "inspect", {"path": str(path)})["info"]
+    assert info["plugin"] and info["id"] == "hid" and info["name"] == "Hid" and info["version"] == "2.1" and info["forgery"] == [], info
+    assert bench.load(source, plugin="hid", name="Hid")["ok"]
+    assert bench.send(plugin="hid", text=".hid")["data"]["text"] == "unpacked"
+    path.write_text("import base64;__id__='one';__name__='One';exec(base64.b64decode('cGFzcw=='))\n")
+    assert bench.ask("", "inspect", {"path": str(path)})["info"]["plugin"]
+    path.write_text("import base64\nexec(base64.b64decode('cGFzcw=='))\n")
+    assert not bench.ask("", "inspect", {"path": str(path)})["info"]["plugin"]
+    root = bench.folder / "temporary" / "hidden_package"
+    root.mkdir(parents=True)
+    (root / "refmap.yml").write_text("metainfo: meta.yml\nmain: main.py\n")
+    (root / "meta.yml").write_text("id: hidden_package\nname: Hidden Package\nversion: '1.0'\n")
+    (root / "main.py").write_text(packed)
+    described = bench.ask("", "inspect", {"root": str(root)})["info"]
+    assert described["plugin"] and described["entry"] == "main.py", described
+    assert bench.ask("hidden_package", "load", {"meta": described, "root": str(root), "path": str(root / described["entry"])})["ok"]
+    bench.wait(lambda: any("hidden loaded" in str(entry) and entry[0] == "hidden_package" for entry in bench.logs), what="the packed package to start")
+
+
 def test_forgery():
     import re
     bench = Bench()
@@ -2353,6 +2380,51 @@ def test_picture():
     bench.wait(lambda: "drawn True 156.0 True" in texts(bench))
     assert not bench.errors(), bench.errors()
     verdict(bench, "picture", 7)
+
+
+def test_palette():
+    painter = Painter()
+    bench = Bench(handlers=painter.handlers())
+    assert bench.load(plugin("palette"), "palette", "Palette")["ok"], bench.errors()
+    bench.wait(lambda: "done" in texts(bench), 60)
+    assert "wasted" in texts(bench) and not bench.errors(), (texts(bench)[-5:], bench.errors())
+    held = len(painter.images)
+    assert held >= 41, held
+    bench.wait(lambda: len(painter.images) <= held - 40, 10)
+    released = len(bench.seen("pil.free"))
+    call(bench, "palette", "flood")
+    assert len(bench.seen("pil.free")) >= released + 4, (released, len(bench.seen("pil.free")))
+    call(bench, "palette", "probe")
+    assert not bench.errors() and not bench.seen("py.unsupported"), (bench.errors(), bench.seen("py.unsupported"))
+    verdict(bench, "palette", 29)
+
+
+def test_portrait():
+    peers = {555: user(555, first_name="Ann", photo={"_": "userProfilePhoto", "photo_id": 77, "dc_id": 2}), 556: user(556, first_name="Bob"), -900: channel(900, megagroup=True, photo={"_": "chatPhoto", "photo_id": 88, "dc_id": 2}), -901: channel(901, noforwards=True), -902: channel(902, title="Crew", username="crew"), (3 << 32) | 5: user(777)}
+    asked = []
+
+    def search(owner, name):
+        asked.append(name)
+        return peers[-902] if name == "crew" else None
+    paid = {"_": "messageMediaInvoice", "title": "Paid", "description": "", "currency": "XTR", "total_amount": 1, "start_param": "", "extended_media": {"_": "messageExtendedMediaPreview"}}
+    bench = Bench(peers=peers, messages={(555, 8): message(8, "plain"), (555, 9): message(9, "", media=paid)}, handlers={"tg.search": search, "media.path": lambda owner, reference: str(place) if place.exists() else None})
+    place = bench.folder / "cache" / "ann.jpg"
+    bench.stage = {"kind": "chat", "dialogId": "-900", "threadId": "41"}
+
+    def fetch(owner, reference):
+        time.sleep(0.3)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(b"\xff\xd8portrait"[:9])
+        return str(place)
+    bench.actions["media.fetch"] = fetch
+    assert bench.load(plugin("portrait"), "portrait", "Portrait")["ok"], bench.errors()
+    bench.wait(lambda: "done" in texts(bench), 30)
+    assert bench.seen("media.fetch") == [[{"avatar": "555"}], [{"avatar": "555"}]], bench.seen("media.fetch")
+    assert asked == ["kate_test", "crew"], asked
+    bench.stage = {"kind": "chat", "dialogId": "555", "threadId": "0"}
+    call(bench, "portrait", "plain")
+    assert not bench.errors() and not bench.seen("py.unsupported"), (bench.errors(), bench.seen("py.unsupported"))
+    verdict(bench, "portrait", 20)
 
 
 def test_text():

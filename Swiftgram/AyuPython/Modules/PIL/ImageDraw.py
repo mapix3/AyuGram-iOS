@@ -27,6 +27,9 @@ class ImageDraw:
     def _color(self, value):
         if value is None:
             return None
+        if self.im.palette is not None:
+            index = self.im._index(value)
+            return [index, index, index, 255]
         return _Image._color(value, self.im.mode)
 
     def _run(self, op):
