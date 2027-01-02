@@ -2,7 +2,7 @@ import { paymentHealth, paymentHealthText } from './badges.js';
 import { botUsername, profileAdmin, profileVerify } from './profile.js';
 import { marketCallback, marketPendingText } from './market.js';
 import { BUILTIN_DANGEROUS_HOSTS, normalizeHost, resetLinkCache } from './links.js';
-import { BAN_REASONS, COPY_REASONS, OFFICIAL_REPO, copyMenu, copyMessage, reasonLabel, reasonNote, reportMessage, statsStub } from './stats.js';
+import { reasonNote, reportMessage, statsStub } from './stats.js';
 
 const kyiv = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -63,13 +63,6 @@ function statusLines(review) {
   } else {
     lines.push('AyuGram: ❌ не установлен или выключена статистика');
   }
-  if (target.ban) {
-    lines.push('Статус: ⛔ забанен ' + when(target.ban.time) + ' · причина: ' + reasonLabel(target.ban.reason, target.ban.note));
-  } else if (target.warning) {
-    lines.push('Статус: ⚠️ предупреждён ' + when(target.warning.time));
-  } else {
-    lines.push('Статус: без мер');
-  }
   return lines;
 }
 
@@ -79,10 +72,8 @@ function reviewText(review) {
 
 function menu(review) {
   const rid = review.report.rid;
-  const banned = review.target && review.target.ban;
   return {
     inline_keyboard: [
-      [{ text: '⚠️ Предупредить', callback_data: 'w:' + rid }, banned ? { text: '✅ Разбанить', callback_data: 'u:' + rid } : { text: '⛔ Забанить', callback_data: 'b:' + rid }],
       [{ text: '📋 Полные данные', callback_data: 'd:' + rid }],
       [{ text: '« Назад', callback_data: 'm:' + rid }],
     ],
@@ -94,9 +85,6 @@ function profileLines(profile) {
     return [];
   }
   const lines = ['Метка: #' + profile.tag + ' · жалоб с этой установки: ' + profile.reports + ' · аккаунтов: ' + profile.accounts];
-  if (profile.banned) {
-    lines.push('⛔ Сам жалобщик в бане');
-  }
   if (profile.self) {
     lines.push('⚠️ Жалоба на собственный аккаунт');
   }
@@ -113,8 +101,6 @@ export function detailsText(review) {
     lines.push('ID: ' + target.id);
     lines.push('Юзернейм и имя: ' + (target.name || '-'));
     lines.push('AyuGram: ' + (target.installs.length ? 'установлен на ' + target.installs.length + ' устр.' : 'не установлен или выключена статистика'));
-    lines.push('Бан: ' + (target.ban ? 'да, ' + when(target.ban.time) + ', причина: ' + reasonLabel(target.ban.reason, target.ban.note) : 'нет'));
-    lines.push('Предупреждение: ' + (target.warning ? 'да, ' + when(target.warning.time) : 'нет'));
     target.installs.forEach((install, index) => lines.push((index + 1) + '. ' + installLine(install)));
   } else {
     lines.push('не определён: ' + (report.targetName || 'в жалобе нет @юзернейма'));
@@ -132,33 +118,6 @@ export function detailsText(review) {
     lines.push('сборка ' + (report.build || '?') + ' · ' + report.source + ' · ' + report.status + ' · ' + report.country);
   }
   return lines.join('\n').slice(0, 4000);
-}
-
-function repoName(value) {
-  const match = /^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(String(value || '').trim());
-  return match ? (match[1] + '/' + match[2]).toLowerCase() : '';
-}
-
-async function repoCommand(env, owner, text) {
-  const trimmed = text.trim();
-  const [command, raw] = trimmed.split(/\s+/);
-  const name = command.replace(/@.*$/, '');
-  const repo = repoName(raw);
-  if (!repo) {
-    await telegram(env, 'sendMessage', { chat_id: owner, text: 'Напиши репозиторий: ' + name + ' владелец/репо' + (name === '/blockrepo' ? ' причина (необязательно)' : '') });
-    return;
-  }
-  if (repo === OFFICIAL_REPO.toLowerCase()) {
-    await telegram(env, 'sendMessage', { chat_id: owner, text: 'Это официальный репозиторий, его блокировать нельзя.' });
-    return;
-  }
-  const unblock = name === '/unblockrepo';
-  const note = unblock ? '' : reasonNote(trimmed.slice(trimmed.indexOf(raw) + raw.length).trim());
-  const query = '?repo=' + encodeURIComponent(repo) + (note ? '&note=' + encodeURIComponent(note) : '&reason=fork');
-  const response = await stats(env, (unblock ? '/repo-block/unblock' : '/repo-block/block') + query, 'POST');
-  const ok = response && response.ok;
-  const text2 = unblock ? '✅ Блокировка снята: github.com/' + repo : '⛔ Заблокированы все сборки из github.com/' + repo + '\nПричина: ' + reasonLabel(note ? 'custom' : 'fork', note) + '\nПри запуске они покажут экран скам-копии.';
-  await telegram(env, 'sendMessage', { chat_id: owner, text: ok ? text2 : 'Не получилось, попробуй ещё раз', link_preview_options: { is_disabled: true } });
 }
 
 async function linkCommand(env, owner, text) {
@@ -203,206 +162,9 @@ async function stats(env, path, method, body) {
   return response;
 }
 
-function reasonQuery(reason, note) {
-  return note ? '?note=' + encodeURIComponent(note) : '?reason=' + encodeURIComponent(reason || 'other');
-}
-
-function reasonMenu(reasons, prefix, cancel) {
-  return { inline_keyboard: [...reasons.map(([code, label]) => [{ text: '⛔ ' + label, callback_data: prefix + ':' + code }]), [{ text: '✏️ Своя причина', callback_data: prefix + ':custom' }], [{ text: 'Отмена', callback_data: cancel }]] };
-}
-
-async function handleCopyCallback(env, query, action, cid, answer, reason, note) {
-  const message = query.message;
-  const response = await stats(env, '/copy/' + cid);
-  if (!response || !response.ok || !message) {
-    await answer('Копия не найдена', true);
-    return;
-  }
-  let copy = await response.json();
-  const edit = (markup) => telegram(env, 'editMessageText', {
-    chat_id: message.chat.id,
-    message_id: message.message_id,
-    text: copyMessage(copy),
-    link_preview_options: { is_disabled: true },
-    reply_markup: markup || copyMenu(copy),
-  });
-  if (action === 'y') {
-    await edit();
-    await answer('Обновлено');
-    return;
-  }
-  if (action === 'k') {
-    if (!copy.blockable.length) {
-      await answer('Заблокировать нечем', true);
-      return;
-    }
-    await edit(reasonMenu(COPY_REASONS, 'K:' + cid, 'y:' + cid));
-    await answer('Блок по ' + copy.blockable.join(', ') + '. Выбери причину', true);
-    return;
-  }
-  const moderated = await stats(env, '/copy-moderate/' + (action === 'K' ? 'block/' + cid + reasonQuery(reason, note) : 'unblock/' + cid), 'POST');
-  if (!moderated || !moderated.ok) {
-    await answer('Не получилось, попробуй ещё раз', true);
-    return;
-  }
-  copy = await moderated.json();
-  await edit();
-  await answer(action === 'K' ? '⛔ Заблокирована, AyuGram в ней закроется при следующем запуске' : '✅ Разблокирована', true);
-}
-
-function copyLabel(copy) {
-  return copy.repo && copy.repo !== OFFICIAL_REPO ? copy.repo : (copy.team || copy.kind || copy.cid);
-}
-
-function bansText(data) {
-  const lines = ['🔐 Активные блокировки', ''];
-  lines.push('Забаненные аккаунты (' + data.accounts.length + '):');
-  if (data.accounts.length) {
-    data.accounts.forEach((ban) => lines.push('• ' + (ban.name || 'без имени') + ' · ' + when(ban.time) + ' · ' + reasonLabel(ban.reason, ban.note)));
-  } else {
-    lines.push('нет');
-  }
-  lines.push('');
-  lines.push('Заблокированные копии (' + data.copies.length + '):');
-  if (data.copies.length) {
-    data.copies.forEach((copy) => lines.push('• ' + copyLabel(copy) + ' · ' + when(copy.time) + ' · ' + reasonLabel(copy.reason, copy.note)));
-  } else {
-    lines.push('нет');
-  }
-  const repos = data.repos || [];
-  lines.push('');
-  lines.push('Заблокированные репозитории (' + repos.length + '):');
-  if (repos.length) {
-    repos.forEach((item) => lines.push('• github.com/' + item.repo + ' · ' + when(item.time) + ' · ' + reasonLabel(item.reason, item.note)));
-    lines.push('Снять: /unblockrepo владелец/репо');
-  } else {
-    lines.push('нет');
-  }
-  return lines.join('\n').slice(0, 4000);
-}
-
-const BANS_PAGE = 40;
-
-function bansRows(data) {
-  const rows = [];
-  for (const ban of data.accounts) {
-    if (ban.id) {
-      rows.push({ text: '✅ Разбанить ' + (ban.name || ban.id), data: 'V:' + ban.id });
-    } else if (ban.rid) {
-      rows.push({ text: '✅ Разбанить ' + (ban.name || ban.rid), data: 'U:' + ban.rid });
-    }
-  }
-  for (const copy of data.copies) {
-    rows.push({ text: '✅ Разблокировать ' + copyLabel(copy), data: 'X:' + copy.cid });
-  }
-  return rows;
-}
-
-function bansStart(data, offset) {
-  const total = bansRows(data).length;
-  const wanted = Number.isInteger(Number(offset)) && Number(offset) > 0 ? Number(offset) : 0;
-  return Math.min(wanted, Math.max(0, Math.floor((total - 1) / BANS_PAGE) * BANS_PAGE));
-}
-
-function bansMenu(data, offset) {
-  const all = bansRows(data);
-  const start = bansStart(data, offset);
-  const rows = all.slice(start, start + BANS_PAGE).map((row) => [{ text: row.text.slice(0, 60), callback_data: row.data + ':' + start }]);
-  const turn = [];
-  if (start > 0) {
-    turn.push({ text: '◀', callback_data: 'L:' + (start - BANS_PAGE) });
-  }
-  turn.push({ text: '🔄 Обновить', callback_data: 'L:' + start });
-  if (start + BANS_PAGE < all.length) {
-    turn.push({ text: '▶', callback_data: 'L:' + (start + BANS_PAGE) });
-  }
-  rows.push(turn);
-  return { inline_keyboard: rows };
-}
-
-function bansPage(data, offset) {
-  const total = bansRows(data).length;
-  const start = bansStart(data, offset);
-  const note = total > BANS_PAGE ? 'Кнопки: ' + (start + 1) + '–' + Math.min(total, start + BANS_PAGE) + ' из ' + total + '. Листай ◀ ▶ или снимай по ID: /unban ID\n\n' : '';
-  return { text: (note + bansText(data)).slice(0, 4000), link_preview_options: { is_disabled: true }, reply_markup: bansMenu(data, offset) };
-}
-
-async function banById(env, chatId, text) {
-  const [command, raw] = text.trim().split(/\s+/);
-  const action = command.startsWith('/unban') ? 'unban' : 'ban';
-  const id = String(raw || '').replace(/^ID/i, '');
-  if (!/^[1-9][0-9]{0,19}$/.test(id)) {
-    await telegram(env, 'sendMessage', { chat_id: chatId, text: 'Напиши числовой ID: /' + action + ' 123456789' });
-    return;
-  }
-  if (action === 'ban') {
-    await telegram(env, 'sendMessage', { chat_id: chatId, text: 'Бан ID ' + id + '. Выбери причину:', reply_markup: reasonMenu(BAN_REASONS, 'Z:' + id, 'L:x') });
-    return;
-  }
-  const response = await stats(env, '/ban-id/unban/' + id, 'POST');
-  if (!response || !response.ok) {
-    await telegram(env, 'sendMessage', { chat_id: chatId, text: 'Не получилось, попробуй ещё раз' });
-    return;
-  }
-  await telegram(env, 'sendMessage', { chat_id: chatId, text: '✅ Разбанен ID ' + id + '.' });
-}
-
-async function banByIdWithReason(env, query, id, reason, answer, note) {
-  const message = query.message;
-  if (!/^[1-9][0-9]{0,19}$/.test(id || '')) {
-    await answer('Неверный ID', true);
-    return;
-  }
-  const response = await stats(env, '/ban-id/ban/' + id + reasonQuery(reason, note), 'POST');
-  if (!response || !response.ok) {
-    await answer('Не получилось, попробуй ещё раз', true);
-    return;
-  }
-  const result = await response.json();
-  const installed = result.installs ? 'AyuGram у него: ✅ найден (' + result.installs + ' устр.)' : 'AyuGram у него: ❌ не найден или выключена статистика';
-  const text = '⛔ Забанен ID ' + id + '. Причина: ' + reasonLabel(reason, note) + '. Сработает при следующем запуске AyuGram.\n' + installed;
-  if (message) {
-    await telegram(env, 'editMessageText', { chat_id: message.chat.id, message_id: message.message_id, text, reply_markup: { inline_keyboard: [[{ text: '✅ Разбанить', callback_data: 'V:' + id }]] } });
-  }
-  await answer('⛔ Забанен', false);
-}
-
-async function sendBans(env, chatId) {
-  const response = await stats(env, '/bans');
-  const data = response && response.ok ? await response.json() : { accounts: [], copies: [] };
-  const page = bansPage(data, 0);
-  const sent = await telegram(env, 'sendMessage', { chat_id: chatId, ...page });
-  if (!sent || !sent.ok) {
-    await telegram(env, 'sendMessage', { chat_id: chatId, text: page.text, link_preview_options: page.link_preview_options });
-  }
-}
-
-async function handleBansCallback(env, query, action, id, answer, offset) {
-  const message = query.message;
-  if (action === 'U') {
-    const review = await stats(env, '/review/' + id);
-    if (!review || !review.ok) {
-      await answer('Жалоба устарела, разбан отсюда недоступен', true);
-      return;
-    }
-    const done = await stats(env, '/moderate/unban/' + id, 'POST');
-    await answer(done && done.ok ? '✅ Разбанен' : 'Не получилось', true);
-  } else if (action === 'V') {
-    const done = await stats(env, '/ban-id/unban/' + id, 'POST');
-    await answer(done && done.ok ? '✅ Разбанен' : 'Не получилось', true);
-  } else if (action === 'X') {
-    const done = await stats(env, '/copy-moderate/unblock/' + id, 'POST');
-    await answer(done && done.ok ? '✅ Разблокирована' : 'Не получилось', true);
-  }
-  const response = await stats(env, '/bans');
-  const data = response && response.ok ? await response.json() : { accounts: [], copies: [] };
-  if (message) {
-    await telegram(env, 'editMessageText', { chat_id: message.chat.id, message_id: message.message_id, ...bansPage(data, action === 'L' ? id : offset) });
-    if (action === 'L') {
-      await answer();
-    }
-  }
-}
+const RETIRED_ACTIONS = ['w', 'b', 'B', 'u', 'U', 'V', 'X', 'L', 'Z', 'k', 'K', 'x', 'y'];
+const RETIRED_COMMANDS = /^\/(bans|blocks|ban|unban|blockrepo|unblockrepo)(\s|$|@)/;
+const RETIRED_TEXT = 'Баны и блокировки убраны: никто не забанен, копии не отслеживаются.';
 
 async function handleCallback(env, query, note) {
   const message = query.message;
@@ -412,14 +174,8 @@ async function handleCallback(env, query, note) {
     await marketCallback(env, query, action, rid, reason, note, answer, (data) => stats(env, '/pending', 'POST', { data, chat: message.chat.id, message: message.message_id }));
     return;
   }
-  if (reason === 'custom' && !note && ['Z', 'K', 'B'].includes(action)) {
-    if (!message) {
-      await answer('Не получилось', true);
-      return;
-    }
-    await stats(env, '/pending', 'POST', { data: action + ':' + rid + ':custom', chat: message.chat.id, message: message.message_id });
-    await telegram(env, 'sendMessage', { chat_id: message.chat.id, text: 'Напиши причину одним сообщением, до 200 символов. Её увидит пользователь в окне блокировки. /cancel — отмена.', reply_parameters: { message_id: message.message_id } });
-    await answer();
+  if (RETIRED_ACTIONS.includes(action)) {
+    await answer(RETIRED_TEXT, true);
     return;
   }
   if (action === 'G' || action === 'D') {
@@ -453,24 +209,12 @@ async function handleCallback(env, query, note) {
     await answer(done ? texts[action] : 'Не получилось', true);
     return;
   }
-  if (['U', 'V', 'X', 'L'].includes(action)) {
-    await handleBansCallback(env, query, action, rid, answer, reason);
-    return;
-  }
-  if (action === 'Z') {
-    await banByIdWithReason(env, query, rid, reason, answer, note);
-    return;
-  }
-  if (['k', 'K', 'x', 'y'].includes(action)) {
-    await handleCopyCallback(env, query, action, rid, answer, reason, note);
-    return;
-  }
   const response = await stats(env, '/review/' + rid);
   if (!response || !response.ok || !message) {
     await answer('Жалоба не найдена', true);
     return;
   }
-  let review = await response.json();
+  const review = await response.json();
   const edit = (markup, text) => telegram(env, 'editMessageText', {
     chat_id: message.chat.id,
     message_id: message.message_id,
@@ -498,34 +242,7 @@ async function handleCallback(env, query, note) {
     await answer();
     return;
   }
-  if (['w', 'b', 'B', 'u'].includes(action) && !review.target) {
-    await answer('Не на кого: в жалобе нет @юзернейма, который удалось найти', true);
-    return;
-  }
-  if (action === 'b') {
-    await edit(reasonMenu(BAN_REASONS, 'B:' + rid, 'v:' + rid));
-    await answer(review.target.installs.length ? 'Выбери причину бана' : 'AyuGram у него не найден. Бан сработает, если он его установит. Выбери причину', !review.target.installs.length);
-    return;
-  }
-  const actions = { w: 'warn', B: 'ban', u: 'unban' };
-  if (!actions[action]) {
-    await answer();
-    return;
-  }
-  const moderated = await stats(env, '/moderate/' + actions[action] + '/' + rid + (action === 'B' ? reasonQuery(reason, note) : ''), 'POST');
-  if (!moderated || !moderated.ok) {
-    await answer('Не получилось, попробуй ещё раз', true);
-    return;
-  }
-  review = await moderated.json();
-  await edit(menu(review));
-  const installed = review.target.installs.length > 0;
-  const texts = {
-    w: installed ? '⚠️ Предупреждение покажется при следующем запуске AyuGram' : '⚠️ AyuGram у него не найден, предупреждение покажется, если он его установит',
-    B: installed ? '⛔ Забанен, AyuGram заблокируется при следующем запуске' : '⛔ Забанен заранее: AyuGram заблокируется, если он его установит',
-    u: '✅ Разбанен',
-  };
-  await answer(texts[action], true);
+  await answer();
 }
 
 const CHECK_COMMAND = /^\/check(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/;
@@ -599,11 +316,6 @@ function checkText(target, data) {
     lines.push('AyuGram: ✅ установлен (' + data.installs.length + ' устр.), последняя активность ' + when(data.installs[0].seen));
   } else {
     lines.push('AyuGram: ❌ не найден. Либо не установлен, либо в нём выключена статистика, либо этот аккаунт в нём ни разу не открывали.');
-  }
-  if (data.ban) {
-    lines.push('Статус: ⛔ забанен ' + when(data.ban.time) + ' · причина: ' + reasonLabel(data.ban.reason, data.ban.note));
-  } else if (data.warning) {
-    lines.push('Статус: ⚠️ предупреждён ' + when(data.warning.time));
   }
   data.installs.slice(0, 10).forEach((install, index) => lines.push((index + 1) + '. ' + installLine(install)));
   return lines.join('\n').slice(0, 4000);
@@ -844,8 +556,8 @@ export async function handleBot(request, env, ctx) {
         const response = await stats(env, '/growth', 'GET');
         const data = response && response.ok ? await response.json() : null;
         await telegram(env, 'sendMessage', { chat_id: owner, text: data ? growthText(data) : 'Не получилось, попробуй ещё раз' });
-      } else if (message.text.startsWith('/bans') || message.text.startsWith('/blocks')) {
-        await sendBans(env, owner);
+      } else if (RETIRED_COMMANDS.test(message.text)) {
+        await telegram(env, 'sendMessage', { chat_id: owner, text: RETIRED_TEXT });
       } else if (/^\/pay(\s|$|@)/.test(message.text)) {
         await telegram(env, 'sendMessage', { chat_id: owner, text: paymentHealthText(await paymentHealth(env)) });
       } else if (/^\/(un)?badge(\s|$)/.test(message.text)) {
@@ -870,12 +582,8 @@ export async function handleBot(request, env, ctx) {
           const texts = { block: '⛔ Профиль стёрт (фейк-NFT, юзернеймы, фон), менять его больше нельзя: ID ', unblock: '✅ Запрет на профиль снят: ID ', background: '🗑 Фон профиля удалён: ID ' };
           await telegram(env, 'sendMessage', { chat_id: owner, text: done ? texts[action] + id : 'Не получилось, попробуй ещё раз' });
         }
-      } else if (/^\/(un)?blockrepo(\s|$|@)/.test(message.text)) {
-        await repoCommand(env, owner, message.text);
       } else if (/^\/(un)?blocklink(\s|$|@)/.test(message.text) || /^\/links(\s|$|@)/.test(message.text)) {
         await linkCommand(env, owner, message.text);
-      } else if (/^\/(un)?ban(\s|$)/.test(message.text)) {
-        await banById(env, owner, message.text);
       } else if (message.text.startsWith('/cancel')) {
         const taken = await stats(env, '/pending/take', 'POST');
         const pending = taken && taken.ok ? await taken.json() : null;
@@ -890,7 +598,7 @@ export async function handleBot(request, env, ctx) {
           await telegram(env, 'sendMessage', { chat_id: owner, text: (said.length ? said[said.length - 1] : 'Готово.') + '\nПричина: ' + note });
         }
       } else if (message.text.startsWith('/start')) {
-        await telegram(env, 'sendMessage', { chat_id: owner, text: 'Готов. Жалобы на скам и заявки в маркетплейс плагинов приходят сюда. /bans — список банов и блокировок с кнопками снятия. /market — плагины, которые ждут проверки. /stats — рост: новые установки за день, неделю и всё время. /check — стоит ли у человека AyuGram: ответь так на его сообщение в группе, перешли мне его сообщение или напиши /check ID. /links — опасные домены, /blocklink домен — добавить, /unblocklink домен — убрать. /blockrepo владелец/репо причина — заблокировать все сборки из чужого репозитория, /unblockrepo — снять.' });
+        await telegram(env, 'sendMessage', { chat_id: owner, text: 'Готов. Жалобы на скам и заявки в маркетплейс плагинов приходят сюда. /market — плагины, которые ждут проверки. /stats — рост: новые установки за день, неделю и всё время. /check — стоит ли у человека AyuGram: ответь так на его сообщение в группе, перешли мне его сообщение или напиши /check ID. /links — опасные домены, /blocklink домен — добавить, /unblocklink домен — убрать.' });
       }
     }
   })().catch(() => console.log('bot update failed'));

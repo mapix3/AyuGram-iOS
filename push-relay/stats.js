@@ -9,8 +9,6 @@ const REPORTS_PER_DAY_TOTAL = 300;
 const NEW_INSTALLS_PER_IP = 12;
 const NEW_INSTALLS_PER_DAY = 20000;
 const REPORTS_HARD_LIMIT = 3000;
-const NEW_COPIES_PER_IP = 3;
-const NEW_COPIES_PER_DAY = 500;
 const ACCOUNTS_PER_INSTALL = 16;
 const PURGE_EVERY_MS = 24 * 60 * 60 * 1000;
 const MAX_BODY = 4096;
@@ -74,130 +72,11 @@ export function cleanInstall(body, country, now) {
   };
 }
 
-export const OFFICIAL_REPO = 'mapix3/AyuGram-iOS';
-
-export const BAN_REASONS = [['scam', 'Мошенничество'], ['resale', 'Продажа AyuGram'], ['abuse', 'Спам и злоупотребления'], ['other', 'Без причины']];
-export const COPY_REASONS = [['testflight', 'Раздача через TestFlight / App Store'], ['resale', 'Продажа AyuGram'], ['modified', 'Изменённая сборка'], ['fork', 'Неофициальный форк'], ['other', 'Без причины']];
-
-export function banReasonCode(value) {
-  return BAN_REASONS.some(([code]) => code === value) ? value : 'other';
-}
-
-export function copyReasonCode(value) {
-  return COPY_REASONS.some(([code]) => code === value) ? value : 'other';
-}
-
 export function reasonNote(value) {
   return text(value, 400).replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
-export function reasonLabel(code, note) {
-  if (note) {
-    return note;
-  }
-  const found = [...BAN_REASONS, ...COPY_REASONS].find(([value]) => value === code);
-  return found ? found[1] : 'Без причины';
-}
-
-function reasonRecord(code, params) {
-  const note = reasonNote(params.get('note'));
-  return note ? { reason: 'custom', note } : { reason: code(params.get('reason')) };
-}
-
-function shownReason(value) {
-  if (value && value.note) {
-    return value.note;
-  }
-  return value && value.reason && value.reason !== 'other' && value.reason !== 'custom' ? value.reason : null;
-}
-const COPIES_PER_DAY = 20;
-const COPY_TTL_MS = 365 * 24 * 60 * 60 * 1000;
-
-function signature(value) {
-  return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) ? value : '';
-}
-
-export const PLATFORMS = { github: 'GitHub Actions', gitlab: 'GitLab CI', bitrise: 'Bitrise', codemagic: 'Codemagic', circleci: 'CircleCI', 'xcode-cloud': 'Xcode Cloud', ci: 'неизвестный CI', local: 'локально, не на CI' };
-
-export function originLines(record, details) {
-  const platform = details.platform || (record.repo ? 'github' : '');
-  if (!platform) {
-    return ['Где собрана: неизвестно (старая сборка или печать вырезана)'];
-  }
-  const own = record.repo === OFFICIAL_REPO;
-  const lines = ['Где собрана: ' + (PLATFORMS[platform] || platform) + (own ? ' (наш репозиторий)' : '')];
-  const server = details.server || (platform === 'github' ? 'https://github.com' : '');
-  if (record.repo && server) {
-    const base = server + '/' + record.repo;
-    const gitlab = platform === 'gitlab';
-    const usual = { github: 'https://github.com', gitlab: 'https://gitlab.com' }[platform];
-    lines.push('Репозиторий: ' + base + (usual && server !== usual ? ' ⚠️ хост не ' + usual.slice(8) + ', со слов сборки' : ''));
-    if (details.commit) {
-      lines.push('Коммит: ' + base + (gitlab ? '/-/commit/' : '/commit/') + details.commit);
-    }
-    if (details.run) {
-      lines.push('Сборка на CI: ' + base + (gitlab ? '/-/pipelines/' : '/actions/runs/') + details.run);
-    }
-  } else if (record.repo) {
-    lines.push('Репозиторий: ' + record.repo);
-  }
-  return lines;
-}
-
-export function cleanCheck(body, country, now) {
-  if (!body || body.check !== true) {
-    return null;
-  }
-  const install = cleanInstall(body, country, now);
-  if (!install) {
-    return null;
-  }
-  const repo = text(body.repo, 120);
-  const commit = text(body.commit, 40);
-  const run = text(body.run, 24);
-  return {
-    ...install,
-    repo: /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/.test(repo) ? repo : '',
-    platform: PLATFORMS[text(body.platform, 16)] ? text(body.platform, 16) : '',
-    server: /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/.test(text(body.server, 120)) ? text(body.server, 120) : '',
-    commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : '',
-    run: /^[0-9]{1,20}$/.test(run) ? run : '',
-    plistBuild: Number.parseInt(text(body.plistBuild, 12), 10) || 0,
-    tsig: signature(body.tsig),
-    bsig: signature(body.bsig),
-    official: body.official === true,
-  };
-}
-
-export function copyKind(check) {
-  if (!check) {
-    return null;
-  }
-  if (check.repo !== OFFICIAL_REPO) {
-    return 'fork';
-  }
-  if (check.status === 'modified') {
-    return 'modified';
-  }
-  if (['enterprise', 'testflight', 'appstore'].includes(check.source) || check.devices > 3) {
-    return 'distributor';
-  }
-  return null;
-}
-
-export function copyBlockKeys(copy) {
-  const keys = [];
-  if (copy.tsig) {
-    keys.push(['blk:t:' + copy.tsig, 'сертификату']);
-  }
-  if (copy.bsig && !copy.official) {
-    keys.push(['blk:b:' + copy.bsig, 'bundle id']);
-  }
-  if (copy.repo && copy.repo !== OFFICIAL_REPO) {
-    keys.push(['blk:r:' + copy.repo.toLowerCase(), 'репозиторию']);
-  }
-  return keys;
-}
+const RETIRED = ['ban:', 'warn:', 'blk:', 'c:'];
 
 async function shortHash(value) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -406,10 +285,8 @@ export class Stats {
         }
       }
     }
-    for (const [key, value] of await storage.list({ prefix: 'c:' })) {
-      if (now - value.seen > COPY_TTL_MS) {
-        stale.push(key);
-      }
+    for (const prefix of RETIRED) {
+      stale.push(...(await storage.list({ prefix })).keys());
     }
     stale.push(...(await badgePurge(storage, now)));
     const unique = [...new Set(stale)];
@@ -462,14 +339,6 @@ export class Stats {
     if (badge) {
       return badge;
     }
-    if (request.method === 'POST' && url.pathname === '/profile-guard') {
-      const body = await request.json();
-      if (!/^[1-9][0-9]{0,15}$/.test(String(body.id || ''))) {
-        return new Response('bad request\n', { status: 400 });
-      }
-      const ban = await storage.get('ban:' + (await accountHash(body.id)));
-      return Response.json({ banned: Boolean(ban) });
-    }
     if (request.method === 'POST' && url.pathname === '/ping') {
       const install = await request.json();
       const previous = await storage.get('i:' + install.id);
@@ -482,50 +351,6 @@ export class Stats {
       await storage.put('i:' + install.id, install);
       return new Response('ok\n');
     }
-    if (request.method === 'POST' && url.pathname === '/status') {
-      const body = await request.json();
-      let banned = false;
-      let warning = null;
-      for (const hash of cleanAccounts(body.accounts)) {
-        if (await storage.get('ban:' + hash)) {
-          banned = true;
-        }
-        const warn = await storage.get('warn:' + hash);
-        if (warn && (!warning || warn.time > warning.time)) {
-          warning = warn;
-        }
-      }
-      let banReason = null;
-      for (const hash of cleanAccounts(body.accounts)) {
-        const ban = await storage.get('ban:' + hash);
-        if (shownReason(ban)) {
-          banReason = shownReason(ban);
-        }
-      }
-      const check = body.check || null;
-      let blocked = false;
-      let blockReason = null;
-      let notify = null;
-      if (check) {
-        const keys = copyBlockKeys(check).map(([key]) => key);
-        if (keys.length) {
-          const found = await storage.get(keys);
-          for (const value of found.values()) {
-            if (value) {
-              blocked = true;
-              if (shownReason(value)) {
-                blockReason = shownReason(value);
-              }
-            }
-          }
-        }
-        const kind = copyKind(check);
-        if (kind) {
-          notify = await this.noteCopy(check, kind, now, request);
-        }
-      }
-      return Response.json({ banned, warning: warning ? warning.id : null, blocked, banReason: banned ? banReason : null, blockReason: blocked ? blockReason : null, notify });
-    }
     if (request.method === 'GET' && url.pathname === '/growth') {
       return Response.json(await this.growth(now));
     }
@@ -537,21 +362,6 @@ export class Stats {
       const pending = await storage.get('pend');
       await storage.delete('pend');
       return Response.json(pending && now - pending.time < 15 * 60 * 1000 ? pending : null);
-    }
-    if (request.method === 'GET' && url.pathname === '/bans') {
-      return Response.json(await this.bans());
-    }
-    if (request.method === 'POST' && (url.pathname === '/repo-block/block' || url.pathname === '/repo-block/unblock')) {
-      const repo = String(url.searchParams.get('repo') || '').toLowerCase();
-      if (!/^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(repo) || repo === OFFICIAL_REPO.toLowerCase()) {
-        return new Response('bad request\n', { status: 400 });
-      }
-      if (url.pathname === '/repo-block/block') {
-        await storage.put('blk:r:' + repo, { time: now, repo, ...reasonRecord(copyReasonCode, url.searchParams) });
-      } else {
-        await storage.delete('blk:r:' + repo);
-      }
-      return Response.json({ ok: true, repo });
     }
     if (request.method === 'GET' && url.pathname === '/linkblock') {
       return Response.json((await storage.get('linkblock')) || []);
@@ -569,27 +379,6 @@ export class Stats {
       await storage.put('linkblock', list.slice(-5000));
       return Response.json({ ok: true, count: list.length });
     }
-    if (request.method === 'POST' && url.pathname.startsWith('/ban-id/')) {
-      const [, , action, id] = url.pathname.split('/');
-      if (!/^[1-9][0-9]{0,19}$/.test(id || '')) {
-        return new Response('bad request\n', { status: 400 });
-      }
-      const hash = await accountHash(id);
-      if (action === 'ban') {
-        await storage.put('ban:' + hash, { time: now, id, ...reasonRecord(banReasonCode, url.searchParams) });
-      } else if (action === 'unban') {
-        await storage.delete('ban:' + hash);
-      } else {
-        return new Response('not found\n', { status: 404 });
-      }
-      let installs = 0;
-      for (const [, value] of await storage.list({ prefix: 'i:' })) {
-        if ((value.accounts || []).includes(hash)) {
-          installs += 1;
-        }
-      }
-      return Response.json({ ok: true, installs });
-    }
     if (request.method === 'GET' && url.pathname.startsWith('/check/')) {
       const id = url.pathname.slice(7);
       if (!/^[1-9][0-9]{0,19}$/.test(id)) {
@@ -604,7 +393,7 @@ export class Stats {
         }
       }
       installs.sort((a, b) => (b.seen || 0) - (a.seen || 0));
-      return Response.json({ id, installs, ban: (await storage.get('ban:' + hash)) || null, warning: (await storage.get('warn:' + hash)) || null });
+      return Response.json({ id, installs });
     }
     if (request.method === 'GET' && url.pathname === '/check-name') {
       const name = String(url.searchParams.get('name') || '').toLowerCase();
@@ -625,58 +414,9 @@ export class Stats {
       const ids = [...counts].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count).slice(0, 8);
       return found ? Response.json({ id: found.target, name: found.targetName, ids }) : new Response('not found\n', { status: 404 });
     }
-    if (request.method === 'GET' && url.pathname.startsWith('/copy/')) {
-      const copy = await this.copy(url.pathname.slice(6));
-      return copy ? Response.json(copy) : new Response('not found\n', { status: 404 });
-    }
-    if (request.method === 'POST' && url.pathname.startsWith('/copy-moderate/')) {
-      const [, , action, cid] = url.pathname.split('/');
-      const copy = await this.copy(cid);
-      if (!copy) {
-        return new Response('not found\n', { status: 404 });
-      }
-      const keys = copyBlockKeys(copy.record).map(([key]) => key);
-      if (!keys.length) {
-        return new Response('nothing to block\n', { status: 409 });
-      }
-      if (action === 'block') {
-        const entries = {};
-        const reason = reasonRecord(copyReasonCode, url.searchParams);
-        for (const key of keys) {
-          entries[key] = { time: now, cid, ...reason };
-        }
-        await storage.put(entries);
-      } else if (action === 'unblock') {
-        await storage.delete(keys);
-      } else {
-        return new Response('not found\n', { status: 404 });
-      }
-      return Response.json(await this.copy(cid));
-    }
     if (request.method === 'GET' && url.pathname.startsWith('/review/')) {
       const review = await this.review(url.pathname.slice(8));
       return review ? Response.json(review) : new Response('not found\n', { status: 404 });
-    }
-    if (request.method === 'POST' && url.pathname.startsWith('/moderate/')) {
-      const [, , action, rid] = url.pathname.split('/');
-      const review = await this.review(rid);
-      if (!review) {
-        return new Response('not found\n', { status: 404 });
-      }
-      if (!review.target) {
-        return new Response('no target\n', { status: 409 });
-      }
-      const hash = review.target.hash;
-      if (action === 'warn') {
-        await storage.put('warn:' + hash, { id: rid + '-' + now, time: now, rid });
-      } else if (action === 'ban') {
-        await storage.put('ban:' + hash, { time: now, rid, ...reasonRecord(banReasonCode, url.searchParams) });
-      } else if (action === 'unban') {
-        await storage.delete('ban:' + hash);
-      } else {
-        return new Response('not found\n', { status: 404 });
-      }
-      return Response.json(await this.review(rid));
     }
     if (request.method === 'POST' && url.pathname === '/report') {
       const report = await request.json();
@@ -757,88 +497,6 @@ export class Stats {
     return new Response('not found\n', { status: 404 });
   }
 
-  async noteCopy(check, kind, now, request) {
-    const storage = this.state.storage;
-    const cid = await shortHash([kind, check.tsig, check.official ? '' : check.bsig, check.repo.toLowerCase(), check.team].join('|'));
-    const existing = await storage.get('c:' + cid);
-    if (!existing && !(await this.allowIp(request, 'cip', NEW_COPIES_PER_IP, NEW_COPIES_PER_DAY, now))) {
-      return null;
-    }
-    const { id, accounts, ...details } = check;
-    const record = existing || { cid, kind, first: now, installs: [], notified: false };
-    record.seen = now;
-    record.details = details;
-    record.tsig = check.tsig;
-    record.bsig = check.bsig;
-    record.official = check.official;
-    record.repo = check.repo;
-    if (!record.installs.includes(id)) {
-      record.installs = [...record.installs, id].slice(-200);
-    }
-    let fresh = false;
-    if (!record.notified) {
-      const day = Math.floor(now / 86400000);
-      const limitKey = 'lc:' + day;
-      const count = (await storage.get(limitKey)) || 0;
-      if (count < COPIES_PER_DAY) {
-        await storage.put(limitKey, count + 1);
-        record.notified = true;
-        fresh = true;
-      }
-    }
-    await storage.put('c:' + cid, record);
-    return fresh ? await this.copy(cid) : null;
-  }
-
-  async bans() {
-    const storage = this.state.storage;
-    const accounts = [];
-    for (const [, value] of await storage.list({ prefix: 'ban:' })) {
-      const key = value && value.rid ? await storage.get('q:' + value.rid) : null;
-      const report = key ? await storage.get(key) : null;
-      const id = (value && value.id) || (report ? report.target : '');
-      accounts.push({ rid: (value && value.rid) || '', id, name: report && report.targetName ? report.targetName : (id ? 'ID ' + id : ''), time: value ? value.time : 0, reason: (value && value.reason) || 'other', note: (value && value.note) || '' });
-    }
-    accounts.sort((a, b) => b.time - a.time);
-    const seen = new Map();
-    for (const [, value] of await storage.list({ prefix: 'blk:' })) {
-      if (value && value.cid && !seen.has(value.cid)) {
-        seen.set(value.cid, { time: value.time, reason: value.reason || 'other', note: value.note || '' });
-      }
-    }
-    const copies = [];
-    for (const [cid, { time, reason, note }] of seen) {
-      const record = await storage.get('c:' + cid);
-      copies.push({ cid, kind: record ? record.kind : '', repo: record ? record.repo : '', team: record && record.details ? record.details.team : '', time, reason, note });
-    }
-    copies.sort((a, b) => b.time - a.time);
-    const repos = [];
-    for (const [, value] of await storage.list({ prefix: 'blk:r:' })) {
-      if (value && value.repo && !value.cid) {
-        repos.push({ repo: value.repo, time: value.time || 0, reason: value.reason || 'other', note: value.note || '' });
-      }
-    }
-    repos.sort((a, b) => b.time - a.time);
-    return { accounts, copies, repos };
-  }
-
-  async copy(cid) {
-    if (!/^[0-9a-f]{12}$/.test(cid || '')) {
-      return null;
-    }
-    const storage = this.state.storage;
-    const record = await storage.get('c:' + cid);
-    if (!record) {
-      return null;
-    }
-    const keys = copyBlockKeys(record);
-    const found = keys.length ? await storage.get(keys.map(([key]) => key)) : new Map();
-    const blockedBy = keys.filter(([key]) => found.get(key)).map(([, label]) => label);
-    const firstBlock = keys.map(([key]) => found.get(key)).find(Boolean);
-    const { installs, ...rest } = record;
-    return { record: rest, installs: installs.length, blockable: keys.map(([, label]) => label), blockedBy, blockReason: firstBlock ? firstBlock.reason || 'other' : null, blockNote: firstBlock ? firstBlock.note || '' : '' };
-  }
-
   async review(rid) {
     if (!/^[0-9a-f]{12}$/.test(rid || '')) {
       return null;
@@ -868,8 +526,6 @@ export class Stats {
         name: report.targetName || '',
         hash,
         installs: installs.map(({ id, accounts, ...rest }) => rest),
-        ban: (await storage.get('ban:' + hash)) || null,
-        warning: (await storage.get('warn:' + hash)) || null,
       };
     }
     let reporterInstall = null;
@@ -885,18 +541,11 @@ export class Stats {
       }
     }
     history.sort((a, b) => b.time - a.time);
-    let reporterBanned = false;
-    for (const hash of reporterAccounts) {
-      if (await storage.get('ban:' + hash)) {
-        reporterBanned = true;
-      }
-    }
     const profile = {
       tag: await reporterTag(report.id),
       reports: history.length,
       others: history.filter((item) => item.rid !== report.rid).slice(0, 5),
       accounts: reporterAccounts.length,
-      banned: reporterBanned,
       self: Boolean(target && reporterAccounts.includes(target.hash)),
     };
     const { id, ...publicReport } = report;
@@ -967,84 +616,10 @@ export function reportMessage(report) {
   return lines.join('\n');
 }
 
-const kyivTime = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-
 const kyivDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 export function kyivDay(time) {
   return kyivDate.format(new Date(time));
-}
-
-function kyiv(time) {
-  return time ? kyivTime.format(new Date(time)) : '-';
-}
-
-const COPY_TITLES = { fork: '🍴 Форк AyuGram', modified: '✂️ Изменённая сборка AyuGram', distributor: '📤 Нашу сборку раздают' };
-
-export function copyMessage(copy) {
-  const record = copy.record;
-  const details = record.details || {};
-  const lines = [COPY_TITLES[record.kind] || '📦 Копия AyuGram', ''];
-  lines.push(...originLines(record, details));
-  const build = details.build || '?';
-  const plist = details.plistBuild && details.plistBuild !== details.build ? ' (в Info.plist ' + details.plistBuild + ')' : '';
-  lines.push(['Сборка ' + build + plist + (details.variant ? ' ' + details.variant : ''), details.status, details.source, details.country].filter(Boolean).join(' · '));
-  if (details.team || details.teamName || details.cert) {
-    lines.push('Сертификат: ' + [details.team, details.teamName, details.cert].filter(Boolean).join(' / '));
-  }
-  if (details.profile || details.bundle) {
-    lines.push('Профиль: ' + [details.profile, details.bundle].filter(Boolean).join(' / ') + (record.official ? ' (bundle id наш)' : ''));
-  }
-  if (details.devices) {
-    lines.push('Устройств в профиле: ' + details.devices);
-  }
-  if (details.device || details.os) {
-    lines.push('Устройство: ' + [details.device, details.os ? 'iOS ' + details.os : ''].filter(Boolean).join(' '));
-  }
-  lines.push('Установок: ' + (copy.installs || 0) + ', первая ' + kyiv(record.first) + ', последняя ' + kyiv(record.seen));
-  lines.push('Всё выше прислала сама сборка, это можно подделать. Блок по сертификату заденет всех, кто на нём.');
-  lines.push('');
-  if (copy.blockedBy && copy.blockedBy.length) {
-    lines.push('Статус: ⛔ заблокирована по ' + copy.blockedBy.join(', '));
-    lines.push('Причина: ' + reasonLabel(copy.blockReason, copy.blockNote));
-  } else if (copy.blockable && copy.blockable.length) {
-    lines.push('Статус: работает. Блок сработает по ' + copy.blockable.join(', '));
-  } else {
-    lines.push('Статус: работает. Заблокировать нечем: нет ни сертификата, ни чужого bundle id, ни репозитория');
-  }
-  return lines.join('\n').slice(0, 4000);
-}
-
-export function copyMenu(copy) {
-  const cid = copy.record.cid;
-  const rows = [];
-  if (copy.blockedBy && copy.blockedBy.length) {
-    rows.push([{ text: '✅ Разблокировать', callback_data: 'x:' + cid }]);
-  } else if (copy.blockable && copy.blockable.length) {
-    rows.push([{ text: '⛔ Заблокировать', callback_data: 'k:' + cid }]);
-  }
-  rows.push([{ text: '🔄 Обновить', callback_data: 'y:' + cid }]);
-  return { inline_keyboard: rows };
-}
-
-export async function notifyCopy(copy, env) {
-  if (!env || !env.REPORT_BOT_TOKEN || !env.REPORT_CHAT_ID || !copy || !copy.record) {
-    return false;
-  }
-  const response = await fetch('https://api.telegram.org/bot' + env.REPORT_BOT_TOKEN + '/sendMessage', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: env.REPORT_CHAT_ID,
-      text: copyMessage(copy),
-      link_preview_options: { is_disabled: true },
-      reply_markup: copyMenu(copy),
-    }),
-  });
-  if (!response.ok) {
-    console.log('copy not sent to Telegram: ' + response.status);
-  }
-  return response.ok;
 }
 
 export async function notifyReport(report, env) {
@@ -1110,13 +685,13 @@ function moderationKey(env) {
   return moderationKeyPromise;
 }
 
-async function moderationSignature(env, id, banned, blocked, now) {
+async function clearSignature(env, id, now) {
   const key = env && env.MODERATION_KEY ? await moderationKey(env) : null;
   if (!key) {
     return null;
   }
   const ts = Math.floor(now / 1000);
-  const message = new TextEncoder().encode('ayugram-mod|' + id + '|' + (banned ? 1 : 0) + '|' + (blocked ? 1 : 0) + '|' + ts);
+  const message = new TextEncoder().encode('ayugram-mod|' + id + '|0|0|' + ts);
   const signature = new Uint8Array(await crypto.subtle.sign('Ed25519', key, message));
   return { ts, sig: btoa(String.fromCharCode(...signature)) };
 }
@@ -1201,24 +776,11 @@ export async function handleStats(request, env, url, ctx) {
     if (!body || !/^[A-Za-z0-9-]{8,64}$/.test(text(body.id, 64))) {
       return new Response('bad request\n', { status: 400 });
     }
-    const check = cleanCheck(body, country, now);
-    const response = await stub.fetch('https://stats.ayugram.invalid/status', { method: 'POST', headers: await forwardHeaders(request), body: JSON.stringify({ accounts: cleanAccounts(body.accounts), check }) });
-    if (!response.ok) {
-      return response;
-    }
-    const { notify, ...result } = await response.json();
-    const signed = await moderationSignature(env, text(body.id, 64), result.banned, result.blocked, now);
+    const result = { banned: false, warning: null, blocked: false, banReason: null, blockReason: null };
+    const signed = await clearSignature(env, text(body.id, 64), now);
     if (signed) {
       result.ts = signed.ts;
       result.sig = signed.sig;
-    }
-    if (notify) {
-      const sent = notifyCopy(notify, env).catch((error) => console.log('copy not sent to Telegram: ' + error));
-      if (ctx && typeof ctx.waitUntil === 'function') {
-        ctx.waitUntil(sent);
-      } else {
-        await sent;
-      }
     }
     return Response.json(result);
   }

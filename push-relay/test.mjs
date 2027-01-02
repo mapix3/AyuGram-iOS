@@ -374,45 +374,30 @@ assert.equal(stashRecord({ loc_key: 'MESSAGE_TEXT', loc_args: ['A', 'x'], custom
     await press('v:' + rid);
     let edit = calls.find((call) => call.method === 'editMessageText');
     assert.ok(edit.body.text.includes('AyuGram: ✅ установлен (1 устр.)'), 'The review checks whether the scammer has AyuGram');
-    assert.deepEqual(edit.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data), ['w:' + rid, 'b:' + rid, 'd:' + rid, 'm:' + rid]);
-    assert.deepEqual(await status([scammerHash]), { banned: false, warning: null, blocked: false, banReason: null, blockReason: null });
-    calls.length = 0;
-    await press('w:' + rid);
-    const warned = await status([scammerHash]);
-    assert.equal(warned.banned, false);
-    assert.ok(warned.warning.startsWith(rid), 'A warning reaches the scammer install');
-    assert.deepEqual(await status([await accountHash('556')]), { banned: false, warning: null, blocked: false, banReason: null, blockReason: null }, 'Other accounts are not affected');
-    calls.length = 0;
-    await press('b:' + rid);
-    edit = calls.find((call) => call.method === 'editMessageText');
-    assert.equal(edit.body.reply_markup.inline_keyboard[0][0].callback_data, 'B:' + rid + ':scam', 'A ban asks for a reason');
-    assert.deepEqual(edit.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data).slice(-1), ['v:' + rid], 'The reason picker can be cancelled');
-    assert.equal((await status([scammerHash])).banned, false);
-    calls.length = 0;
-    await press('B:' + rid + ':scam');
-    const bannedStatus = await status(['0'.repeat(32), scammerHash]);
-    assert.equal(bannedStatus.banned, true, 'The ban reaches the scammer install');
-    assert.equal(bannedStatus.banReason, 'scam', 'The ban carries its reason to the app');
-    edit = calls.find((call) => call.method === 'editMessageText');
-    assert.ok(edit.body.text.includes('⛔ забанен') && edit.body.text.includes('причина: Мошенничество'), 'The review shows the ban reason');
-    assert.equal(edit.body.reply_markup.inline_keyboard[0][1].callback_data, 'u:' + rid);
+    assert.deepEqual(edit.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data), ['d:' + rid, 'm:' + rid], 'A report offers no warning or ban');
+    assert.ok(!edit.body.text.includes('Статус:'), 'and shows no moderation status');
+    const clean = { banned: false, warning: null, blocked: false, banReason: null, blockReason: null };
+    assert.deepEqual(await status([scammerHash]), clean);
+    for (const old of ['w:' + rid, 'b:' + rid, 'B:' + rid + ':scam', 'u:' + rid]) {
+      calls.length = 0;
+      await press(old);
+      const retired = calls.find((call) => call.method === 'answerCallbackQuery');
+      assert.ok(retired.body.show_alert && retired.body.text.includes('Баны и блокировки убраны'), 'An old moderation button only says bans are gone: ' + old);
+      assert.equal(calls.length, 1, 'and changes nothing in the chat');
+    }
+    assert.deepEqual(await status(['0'.repeat(32), scammerHash]), clean, 'Old buttons ban and warn nobody');
+    assert.equal([...data.keys()].some((key) => key.startsWith('ban:') || key.startsWith('warn:')), false, 'and store nothing');
     calls.length = 0;
     await press('d:' + rid);
     const details = calls.find((call) => call.method === 'sendMessage');
     assert.ok(details.body.text.includes('ID: 555') && details.body.text.includes('установлен на 1 устр.') && details.body.text.includes('Установка: ✅ найдена') === false);
     assert.ok(details.body.text.includes('Установка: ❌ не найдена'), 'A report from an install that never pinged is marked');
     assert.ok(!details.body.text.includes('scammer-001') && !details.body.text.includes(scammerHash), 'Install ids and hashes stay inside the worker');
-    calls.length = 0;
-    await press('u:' + rid);
-    assert.equal((await status([scammerHash])).banned, false, 'Unban lifts it');
+    assert.ok(!details.body.text.includes('Бан:') && !details.body.text.includes('Предупреждение:'), 'The details carry no ban or warning lines');
     calls.length = 0;
     const other = await worker.fetch(new Request('https://relay.example/stats/report', { method: 'POST', body: JSON.stringify({ ...base, id: 'install-0001', text: 'no username here' }) }), botEnv);
     assert.equal(other.status, 200);
     const plainRid = calls.pop().body.reply_markup.inline_keyboard[0][0].callback_data.slice(2);
-    calls.length = 0;
-    await press('w:' + plainRid);
-    const refused = calls.find((call) => call.method === 'answerCallbackQuery');
-    assert.ok(refused.body.show_alert && refused.body.text.startsWith('Не на кого'), 'Without a scammer there is nobody to warn');
     calls.length = 0;
     await press('d:' + plainRid);
     assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('Установка: ✅ найдена'), 'A report from a real install is marked');
@@ -460,146 +445,52 @@ assert.equal(stashRecord({ loc_key: 'MESSAGE_TEXT', loc_args: ['A', 'x'], custom
       return (await worker.fetch(request, botEnv)).json();
     };
     calls.length = 0;
-    assert.deepEqual(await check({}), { banned: false, warning: null, blocked: false, banReason: null, blockReason: null }, 'Our build signed for yourself is not a copy');
-    assert.equal(calls.length, 0);
-    const forkBody = { id: 'fork-000001', status: 'modified', repo: 'scammer/AyuGram-iOS', commit: 'abcdef123456', run: '99', official: false, tsig: sig('EVIL123456'), bsig: sig('com.evil.ayu'), team: 'EVIL123456', teamName: 'Evil LLC', cert: 'Apple Development: Evil', profile: 'Evil Profile', bundle: 'com.evil.ayu', devices: 50, device: 'iPhone17,1', os: '26.1' };
-    assert.deepEqual(await check(forkBody), { banned: false, warning: null, blocked: false, banReason: null, blockReason: null }, 'A fork learns nothing from the reply');
-    const forkNotice = calls.find((call) => call.method === 'sendMessage');
-    assert.equal(forkNotice.body.chat_id, '1272887902', 'Forks reach the owner');
-    assert.ok(forkNotice.body.text.startsWith('🍴 Форк AyuGram') && forkNotice.body.text.includes('github.com/scammer/AyuGram-iOS') && forkNotice.body.text.includes('EVIL123456 / Evil LLC') && forkNotice.body.text.includes('com.evil.ayu'));
-    assert.ok(!forkNotice.body.text.includes('fork-000001'), 'Install ids stay inside the worker');
-    assert.ok(forkNotice.body.text.includes('Где собрана: GitHub Actions') && forkNotice.body.text.includes('https://github.com/scammer/AyuGram-iOS/commit/abcdef123456') && forkNotice.body.text.includes('https://github.com/scammer/AyuGram-iOS/actions/runs/99'), 'A fork card links its repository, commit and CI run');
-    const cid = forkNotice.body.reply_markup.inline_keyboard[0][0].callback_data.slice(2);
-    assert.equal(forkNotice.body.reply_markup.inline_keyboard[0][0].callback_data, 'k:' + cid);
-    calls.length = 0;
-    await check({ ...forkBody, id: 'fork-000002' });
-    assert.equal(calls.length, 0, 'A copy is announced once');
-    await press('y:' + cid);
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('Установок: 2'), 'Refresh counts every install of the copy');
-    calls.length = 0;
-    await press('k:' + cid);
-    assert.equal(calls.find((call) => call.method === 'editMessageText').body.reply_markup.inline_keyboard[0][0].callback_data, 'K:' + cid + ':testflight', 'A block asks for a reason');
-    assert.equal((await check(forkBody)).blocked, false);
-    calls.length = 0;
-    await press('K:' + cid + ':fork', 999);
-    assert.equal((await check(forkBody)).blocked, false, 'Only the owner blocks');
-    await press('K:' + cid + ':fork');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('заблокирована по сертификату, bundle id, репозиторию'));
-    const blockedCheck = await check(forkBody);
-    assert.equal(blockedCheck.blocked, true, 'The block reaches the copy');
-    assert.equal(blockedCheck.blockReason, 'fork', 'The block carries its reason to the app');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('Причина: Неофициальный форк'), 'The copy card shows the reason');
-    assert.equal((await check({ ...forkBody, bsig: sig('com.other.bundle'), repo: 'other/repo' })).blocked, true, 'Changing the bundle id or repository does not escape the certificate');
-    assert.equal((await check({ ...forkBody, tsig: sig('NEW1234567'), bsig: sig('com.other.bundle') })).blocked, true, 'A new certificate in the same repository stays blocked');
-    assert.equal((await check({ ...forkBody, tsig: sig('NEW1234567'), repo: 'SCAMMER/ayugram-ios', bsig: sig('x.y') })).blocked, true, 'Repository names are compared case-insensitively');
-    assert.equal((await check({})).blocked, false, 'Official installs stay open');
-    assert.equal((await check({ status: 'modified', tsig: '', bsig: sig('org.example.app'), team: 'OURTEST001' })).blocked, false, 'Our own bundle id is never blocked');
-    calls.length = 0;
-    await press('x:' + cid);
-    assert.equal((await check(forkBody)).blocked, false, 'Unblock lifts it');
-    calls.length = 0;
-    await check({ id: 'dist-000001', source: 'enterprise', tsig: sig('DIST123456'), official: false, bsig: sig('com.dist.app'), team: 'DIST123456', bundle: 'com.dist.app' });
-    const distNotice = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(distNotice.body.text.startsWith('📤 Нашу сборку раздают'), 'Redistributed official builds reach the owner');
-    assert.ok(distNotice.body.text.includes('Где собрана: GitHub Actions (наш репозиторий)'), 'Our own builds are marked as ours');
-    calls.length = 0;
-    await check({ id: 'gitlab-00001', repo: 'grp/sub/ayu', platform: 'gitlab', server: 'https://gitlab.example.com', commit: 'abcdef1', run: '5', official: false, tsig: sig('GLAB123456') });
-    const glNotice = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(glNotice.body.text.includes('Где собрана: GitLab CI') && glNotice.body.text.includes('https://gitlab.example.com/grp/sub/ayu/-/pipelines/5') && glNotice.body.text.includes('https://gitlab.example.com/grp/sub/ayu/-/commit/abcdef1'), 'GitLab builds link their pipeline');
-    calls.length = 0;
-    await check({ id: 'local-000001', repo: '', platform: 'local', server: 'javascript:x', official: false, tsig: sig('LOCAL12345') });
-    const localNotice = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(localNotice.body.text.includes('Где собрана: локально, не на CI') && !localNotice.body.text.includes('javascript'), 'Local builds say so and forged servers are dropped');
-    calls.length = 0;
-    await check({ id: 'mod-0000001', status: 'modified', official: true, tsig: '', bsig: sig('org.example.app'), plistBuild: 999999 });
-    const modified = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(modified.body.text.startsWith('✂️ Изменённая сборка') && modified.body.text.includes('в Info.plist 999999') && modified.body.text.includes('Заблокировать нечем'));
-    assert.deepEqual(modified.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data.slice(0, 2)), ['y:'], 'Nothing to block offers only a refresh');
-    calls.length = 0;
-    for (let i = 0; i < 25; i += 1) {
-      await check({ id: 'spam-' + String(i).padStart(6, '0'), repo: 'spam' + i + '/x', tsig: sig('SPAM' + i), official: false });
-    }
-    assert.equal(calls.filter((call) => call.method === 'sendMessage').length, 11, 'New copies are announced at most twenty a day');
-    calls.length = 0;
-    await press('y:ffffffffffff');
-    assert.equal(calls.find((call) => call.method === 'answerCallbackQuery').body.text, 'Копия не найдена');
-
-    await press('b:' + rid);
-    await press('B:' + rid);
-    await press('k:' + cid);
-    await press('K:' + cid);
-    assert.equal((await status([scammerHash])).banned, true);
-    assert.equal((await check(forkBody)).blocked, true);
-    calls.length = 0;
-    await sendText('/bans');
-    const list = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(list.body.text.includes('Забаненные аккаунты (1)') && list.body.text.includes('@scam Scam'), 'The ban list names the banned account');
-    assert.ok(list.body.text.includes('Заблокированные копии (1)') && list.body.text.includes('scammer/AyuGram-iOS'), 'The ban list names the blocked copy');
-    const buttons = list.body.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
-    assert.ok(buttons.includes('V:555:0') && buttons.includes('X:' + cid + ':0') && buttons.includes('L:0'), 'The list offers unban by id and unblock');
-    assert.equal((await sendText('/bans', 999)).status, 200);
-    assert.equal(calls.filter((call) => call.method === 'sendMessage').length, 1, 'Only the owner lists bans');
-    calls.length = 0;
-    await press('V:555');
-    assert.equal((await status([scammerHash])).banned, false, 'Unban from the list lifts the ban');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('Забаненные аккаунты (0)'), 'The list refreshes in place');
-    calls.length = 0;
-    await press('X:' + cid);
-    assert.equal((await check(forkBody)).blocked, false, 'Unblock from the list lifts the block');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('Заблокированные копии (0)'));
+    assert.deepEqual(await check({}), clean);
+    const forkBody = { id: 'fork-000001', status: 'modified', repo: 'scammer/AyuGram-iOS', commit: 'abcdef123456', run: '99', official: false, tsig: sig('EVIL123456'), bsig: sig('com.evil.ayu'), team: 'EVIL123456', teamName: 'Evil LLC', cert: 'Apple Development: Evil', profile: 'Evil profile', bundle: 'com.evil.ayu', device: 'iPhone16,1', os: '26.0' };
+    assert.deepEqual(await check(forkBody), clean, 'A fork gets the same clean answer');
+    assert.deepEqual(await check({ id: 'dist-000001', source: 'enterprise', tsig: sig('DIST123456'), official: false, bsig: sig('com.dist.app'), team: 'DIST123456', bundle: 'com.dist.app' }), clean);
+    assert.deepEqual(await check({ id: 'mod-0000001', status: 'modified', official: true, tsig: '', bsig: sig('org.example.app'), plistBuild: 999999 }), clean);
+    assert.equal(calls.length, 0, 'Forks, modified builds and shared builds are not reported to the owner');
+    assert.equal([...data.keys()].some((key) => key.startsWith('c:') || key.startsWith('lc:') || key.startsWith('cip:')), false, 'and nothing about them is stored');
+    assert.equal((await worker.fetch(new Request('https://relay.example/stats/status', { method: 'POST', body: '{"id":"x"}' }), botEnv)).status, 400, 'A status check still needs an install id');
 
     const hash777 = await accountHash('777');
+    data.set('ban:' + scammerHash, { time: 1, rid, reason: 'scam' });
+    data.set('ban:' + hash777, { time: 2, id: '777', reason: 'custom', note: 'old note' });
+    data.set('warn:' + scammerHash, { id: rid + '-1', time: 1, rid });
+    data.set('blk:t:' + sig('EVIL123456'), { time: 1, cid: 'aaaaaaaaaaaa', reason: 'fork' });
+    data.set('blk:r:scammer/ayugram-ios', { time: 1, repo: 'scammer/ayugram-ios', reason: 'fork' });
+    data.set('c:aaaaaaaaaaaa', { cid: 'aaaaaaaaaaaa', kind: 'fork', first: 1, seen: Date.now(), installs: ['fork-000001'], notified: true });
+    assert.deepEqual(await status([scammerHash, hash777]), clean, 'Accounts banned before are answered as not banned');
+    assert.deepEqual(await check(forkBody), clean, 'and copies blocked before are answered as not blocked');
+    const kept = [...data.keys()].filter((key) => /^(i|r|q|t):/.test(key)).length;
+    data.delete('purged');
+    assert.equal((await object.fetch(new Request('https://stats.ayugram.invalid/purge', { method: 'POST' }))).status, 200);
+    assert.equal([...data.keys()].some((key) => /^(ban|warn|blk|c):/.test(key)), false, 'The daily sweep erases every old ban, warning, block and copy record');
+    assert.equal([...data.keys()].filter((key) => /^(i|r|q|t):/.test(key)).length, kept, 'and leaves installs and reports alone');
+
+    for (const command of ['/bans', '/blocks', '/ban 777', '/unban 777', '/blockrepo scammer/AyuGram-iOS причина', '/unblockrepo scammer/AyuGram-iOS']) {
+      calls.length = 0;
+      await sendText(command);
+      assert.ok(calls.length === 1 && calls[0].method === 'sendMessage' && calls[0].body.text.includes('Баны и блокировки убраны') && !calls[0].body.reply_markup, 'A retired command only says bans are gone: ' + command);
+    }
     calls.length = 0;
-    await sendText('/ban 777');
-    const picker = calls.find((call) => call.method === 'sendMessage');
-    assert.ok(picker.body.text.includes('Выбери причину'), 'A ban by id asks for a reason');
-    assert.ok(picker.body.reply_markup.inline_keyboard.flat().some((b) => b.callback_data === 'Z:777:resale'));
-    assert.equal((await status([hash777])).banned, false, 'Nothing is banned before a reason is picked');
+    await sendText('/bans', 999);
+    assert.equal(calls.length, 0, 'Strangers still get no answer');
+    for (const old of ['Z:777:resale', 'Z:777:custom', 'V:555:0', 'U:' + rid + ':0', 'X:aaaaaaaaaaaa:0', 'L:0', 'k:aaaaaaaaaaaa', 'K:aaaaaaaaaaaa:fork', 'x:aaaaaaaaaaaa', 'y:aaaaaaaaaaaa']) {
+      calls.length = 0;
+      await press(old);
+      assert.ok(calls.length === 1 && calls[0].method === 'answerCallbackQuery' && calls[0].body.text.includes('Баны и блокировки убраны'), 'An old ban-list or copy button does nothing: ' + old);
+    }
     calls.length = 0;
-    await press('Z:777:resale');
-    const banned777 = calls.find((call) => call.method === 'editMessageText');
-    assert.ok(banned777.body.text.includes('⛔ Забанен ID 777') && banned777.body.text.includes('Продажа AyuGram'), 'The owner can ban by id with a reason');
-    const status777 = await status([hash777]);
-    assert.equal(status777.banned, true, 'A ban by id reaches that account');
-    assert.equal(status777.banReason, 'resale');
+    await sendText('слив исходников в паблик');
+    assert.equal(calls.length, 0, 'Plain text after an old reason picker is ignored');
+    assert.equal([...data.keys()].some((key) => /^(ban|warn|blk|c|pend):/.test(key) || key === 'pend'), false, 'None of that stores anything');
+    assert.deepEqual(await status([hash777]), clean);
     calls.length = 0;
-    await sendText('/bans');
-    assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('ID 777 · ') && calls.find((call) => call.method === 'sendMessage').body.text.includes('Продажа AyuGram'), 'The ban list shows reasons');
-    calls.length = 0;
-    await sendText('/unban 777');
-    assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('✅ Разбанен ID 777'));
-    assert.equal((await status([hash777])).banned, false, 'Unban by id lifts it');
-    await press('Z:777:scam', 999);
-    assert.equal((await status([hash777])).banned, false, 'Only the owner bans by id');
-    calls.length = 0;
-    await sendText('/ban nonsense');
-    assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('числовой ID'), 'A non-numeric id is rejected');
-    await press('Z:777:bogus');
-    assert.equal((await status([hash777])).banReason, null, 'An unknown reason is stored as none');
-    calls.length = 0;
-    assert.equal((await ping({ ...base, id: 'target-7777', accounts: [hash777] }, 'RU')).status, 200);
-    await press('Z:777:abuse');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.includes('✅ найден (1 устр.)'), 'A direct ban reports whether AyuGram is installed');
-    await sendText('/unban 777');
-    calls.length = 0;
-    await press('Z:777:custom');
-    assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('Напиши причину'), 'A custom reason is asked for as text');
-    assert.equal((await status([hash777])).banned, false, 'Nothing is banned before the custom reason arrives');
-    calls.length = 0;
-    await sendText('слив  исходников\nв паблик');
-    const custom777 = await status([hash777]);
-    assert.equal(custom777.banned, true, 'The custom reason applies the ban');
-    assert.equal(custom777.banReason, 'слив исходников в паблик', 'The custom reason reaches the app as text');
-    calls.length = 0;
-    await sendText('/bans');
-    assert.ok(calls.find((call) => call.method === 'sendMessage').body.text.includes('слив исходников в паблик'), 'The ban list shows the custom reason');
-    await sendText('просто текст');
-    assert.equal((await status([hash777])).banReason, 'слив исходников в паблик', 'Text without a pending question changes nothing');
-    await sendText('/unban 777');
-    await press('Z:777:custom');
-    await sendText('/cancel');
-    await sendText('поздно');
-    assert.equal((await status([hash777])).banned, false, 'A cancelled custom reason bans nobody');
+    await sendText('/start');
+    const help = calls.find((call) => call.method === 'sendMessage').body.text;
+    assert.ok(!/\/bans|\/blockrepo|\/unban/.test(help) && help.includes('/check') && help.includes('/market'), 'The help no longer lists ban commands');
   } finally {
     globalThis.fetch = realFetch2;
   }
@@ -948,7 +839,6 @@ async function testAbuseLimits() {
 }
 await testModerationSignature();
 await testLinks();
-await testRepoBlock();
 await testCheck();
 async function testModerationSignature() {
   const data = new Map();
@@ -977,16 +867,19 @@ async function testModerationSignature() {
   assert.equal(await verify(clean), true, 'The raw public key verifies the relay signature the way the app will');
 
   const scammer = await accountHash('42');
-  await object.fetch(new Request('https://stats.ayugram.invalid/ban-id/ban/42?reason=scam', { method: 'POST' }));
-  const banned = await status([scammer]);
-  assert.equal(banned.banned, true, 'The ban reaches the account');
-  assert.equal(await verify(banned), true, 'A ban is signed over its own banned flag');
-  const forged = { ...banned, banned: false };
-  assert.equal(await verify(forged), false, 'Flipping banned to false breaks the signature');
+  data.set('ban:' + scammer, { time: 1, id: '42', reason: 'scam' });
+  const lifted = await status([scammer]);
+  assert.deepEqual([lifted.banned, lifted.blocked, lifted.warning], [false, false, null], 'An account banned before is answered as not banned');
+  assert.equal(await verify(lifted), true, 'and the answer is signed, so a build that trusted the old ban lifts it');
+  assert.equal(await verify({ ...lifted, banned: true }), false, 'The signature cannot be reused to claim a ban');
+  assert.equal((await object.fetch(new Request('https://stats.ayugram.invalid/ban-id/ban/42?reason=scam', { method: 'POST' }))).status, 404, 'The relay has no way to ban an account');
+  assert.equal((await object.fetch(new Request('https://stats.ayugram.invalid/moderate/ban/aaaaaaaaaaaa', { method: 'POST' }))).status, 404);
+  assert.equal((await object.fetch(new Request('https://stats.ayugram.invalid/copy-moderate/block/aaaaaaaaaaaa', { method: 'POST' }))).status, 404);
+  assert.equal((await object.fetch(new Request('https://stats.ayugram.invalid/repo-block/block?repo=a/b', { method: 'POST' }))).status, 404);
 
   const noKey = await worker.fetch(new Request('https://relay.example/stats/status', { method: 'POST', body: JSON.stringify({ id, accounts: [] }) }), { STATS, STATS_TOKEN: 'secret-token' }).then((r) => r.json());
   assert.equal(noKey.sig, undefined, 'Without a key the response stays unsigned (backward compatible)');
-  console.log('push relay: moderation responses are Ed25519-signed and verify with the raw public key');
+  console.log('push relay: status answers are always clean and Ed25519-signed');
 }
 
 await testProfiles();
@@ -1436,9 +1329,8 @@ async function testProfiles() {
     await call('/profile', { method: 'DELETE', headers: auth('760', second) });
 
     await statsObject.fetch(new Request('https://stats.ayugram.invalid/ban-id/ban/800?reason=scam', { method: 'POST' }));
-    const banned = await put('800', { bubbles: true });
-    assert.equal(banned.status, 403);
-    assert.equal((await banned.json()).error, 'banned', 'Banned accounts cannot set extras');
+    const lifted = await put('800', { bubbles: true });
+    assert.notEqual((await lifted.json()).error, 'banned', 'No account is refused profile extras as banned');
 
     assert.equal((await call('/profile/admin/500', { method: 'DELETE' })).status, 403, 'Admin calls need the token');
     assert.equal((await put('500', { bubbles: true })).status, 200);
@@ -2381,45 +2273,6 @@ async function testCheck() {
   console.log('push relay: /check shows whether a person has AyuGram by ID, reply, forward or a reported username');
 }
 
-async function testRepoBlock() {
-  const data = new Map();
-  const storage = {
-    async get(k) { if (Array.isArray(k)) { return new Map(k.map((key) => [key, data.get(key)])); } return data.get(k); },
-    async put(k, v) { if (typeof k === 'object') { for (const [key, value] of Object.entries(k)) data.set(key, value); } else { data.set(k, v); } },
-    async delete(keys) { for (const k of [].concat(keys)) data.delete(k); },
-    async list({ prefix }) { return new Map([...data].filter(([k]) => k.startsWith(prefix)).sort()); },
-  };
-  const object = new Stats({ storage });
-  const STATS = { idFromName(name) { return name; }, get() { return { fetch: (url, init) => object.fetch(new Request(url, init)) }; } };
-  const env = { STATS, REPORT_BOT_TOKEN: '1:a', REPORT_CHAT_ID: '1272887902', REPORT_WEBHOOK_SECRET: 'h' };
-  const real = globalThis.fetch;
-  const telegram = [];
-  globalThis.fetch = async (url, init) => { telegram.push(init && init.body ? JSON.parse(init.body) : null); return new Response('{"ok":true}'); };
-  const status = async (repo) => (await object.fetch(new Request('https://stats.ayugram.invalid/status', { method: 'POST', body: JSON.stringify({ id: 'install-0001', accounts: [], check: { repo, build: 219701 } }) }))).json();
-  try {
-    const hook = (text, from = 1272887902) => worker.fetch(new Request('https://relay.example/tg/hook', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'h' }, body: JSON.stringify({ message: { from: { id: from }, chat: { id: from }, text } }) }), env);
-    assert.equal((await status('pengwnenok/AyuGram-iOS')).blocked, false);
-    await hook('/blockrepo https://github.com/pengwnenok/AyuGram-iOS фейковые покупки подарков');
-    const blocked = await status('pengwnenok/AyuGram-iOS');
-    assert.equal(blocked.blocked, true, 'Every build from a blocked repository is blocked');
-    assert.equal(blocked.blockReason, 'фейковые покупки подарков', 'The owner writes their own reason');
-    assert.equal((await status('someone/AyuGram-iOS')).blocked, false, 'Other forks are not affected');
-    await hook('/blockrepo mapix3/AyuGram-iOS');
-    assert.equal((await status('mapix3/AyuGram-iOS')).blocked, false, 'The official repository cannot be blocked');
-    await hook('/blockrepo other/fork-repo', 555);
-    assert.equal((await status('other/fork-repo')).blocked, false, 'Only the owner can block repositories');
-    await hook('/blockrepo plain/fork');
-    assert.equal((await status('plain/fork')).blockReason, 'fork', 'Without a reason the fork reason is used');
-    await hook('/bans');
-    assert.ok(telegram.some((body) => body && String(body.text).includes('github.com/pengwnenok/ayugram-ios')), 'Blocked repositories are listed in /bans');
-    await hook('/unblockrepo pengwnenok/AyuGram-iOS');
-    assert.equal((await status('pengwnenok/AyuGram-iOS')).blocked, false, 'A repository block can be lifted');
-  } finally {
-    globalThis.fetch = real;
-  }
-  console.log('push relay: the owner blocks every build of a fork by repository with an own reason');
-}
-
 {
   const { pickSearchResult, lyricsCacheKey } = await import('./lyrics.js');
   assert.equal(pickSearchResult([{ id: '4cOdK2wGLETKBW3PvgPWqT', tier: 'exact', duration: 213.5 }], 213.0), '4cOdK2wGLETKBW3PvgPWqT');
@@ -2758,15 +2611,17 @@ async function testStatsHardening() {
     await post('/stats/report', { ...base, id: 'resold-0001', source: 'enterprise', teamName: 'Evil LLC', cert: 'iPhone Distribution: Evil LLC', text: 'bought it from a seller' }, '203.0.113.91');
     assert.ok(sent.find((call) => call.method === 'sendMessage').body.text.includes('Evil LLC'), 'A build signed by a seller still shows whose certificate it is');
     const statsModule = await import('./stats.js');
-    assert.ok(statsModule.copyMessage({ record: { kind: 'fork', repo: 'a/b', details: {}, first: 0, seen: 0 }, installs: 1 }).includes('можно подделать'), 'Copy notices say their data is unverified');
-    assert.ok(statsModule.originLines({ repo: 'a/b' }, { platform: 'github', server: 'https://github.com.evil.example' }).join(' ').includes('⚠️'), 'and flag a repository host that is not the real one');
-    assert.ok(!statsModule.originLines({ repo: 'a/b' }, { platform: 'github', server: 'https://github.com' }).join(' ').includes('⚠️'));
-
-    const sig = (value) => createHash('sha256').update(value).digest('hex').slice(0, 32);
-    for (let i = 0; i < 10; i += 1) {
-      await post('/stats/status', { ...base, id: 'forger-0001', accounts: [], check: true, repo: 'evil' + i + '/ayugram-ios', tsig: sig('T' + i), bsig: sig('b' + i), team: 'TEAM00000' + i, official: false }, '203.0.113.40');
+    for (const gone of ['copyMessage', 'copyMenu', 'notifyCopy', 'cleanCheck', 'copyKind', 'copyBlockKeys', 'originLines', 'BAN_REASONS', 'COPY_REASONS']) {
+      assert.equal(statsModule[gone], undefined, 'The relay no longer carries ' + gone);
     }
-    assert.equal([...data.keys()].filter((key) => key.startsWith('c:')).length, 3, 'One address cannot register copies without bound');
+    const sig = (value) => createHash('sha256').update(value).digest('hex').slice(0, 32);
+    sent.length = 0;
+    for (let i = 0; i < 10; i += 1) {
+      const answer = await post('/stats/status', { ...base, id: 'forger-0001', accounts: [], check: true, repo: 'evil' + i + '/ayugram-ios', tsig: sig('T' + i), bsig: sig('b' + i), team: 'TEAM00000' + i, official: false }, '203.0.113.40');
+      assert.deepEqual(await answer.json(), { banned: false, warning: null, blocked: false, banReason: null, blockReason: null });
+    }
+    assert.equal([...data.keys()].filter((key) => key.startsWith('c:') || key.startsWith('cip:') || key.startsWith('lc:')).length, 0, 'Status checks store nothing about the build that asks');
+    assert.equal(sent.length, 0, 'and tell the owner nothing');
 
     const reported = await post('/stats/report', { ...base, id: 'victim-0001', text: 'he scammed me', target: '424242', targetName: '@some_scammer' }, '203.0.113.50');
     const ticket = await reported.json();
@@ -3044,45 +2899,28 @@ async function testBotHardening() {
     const say = (text) => hook({ message: { message_id: 3, from: { id: 1272887902 }, chat: { id: 1272887902, type: 'private' }, text } });
     for (let i = 0; i < 150; i += 1) {
       data.set('ban:' + (await accountHash(String(100000 + i))), { id: String(100000 + i), time: 1000000 - i, reason: 'scam' });
+      data.set('warn:' + (await accountHash(String(200000 + i))), { id: 'r-' + i, time: 1, rid: 'aaaaaaaaaaaa' });
     }
     await say('/bans');
-    const first = calls.find((call) => call.method === 'sendMessage').body;
-    const keys = (body) => body.reply_markup.inline_keyboard.flat().map((button) => button.callback_data);
-    assert.equal(first.reply_markup.inline_keyboard.length, 41, 'A long ban list shows one page of buttons');
-    assert.ok(first.text.startsWith('Кнопки: 1–40 из 150') && first.text.length <= 4000);
-    assert.ok(keys(first).includes('L:40') && !keys(first).includes('L:-40') && keys(first).includes('V:100000:0'));
-    calls.length = 0;
-    await press('L:40');
-    const second = calls.find((call) => call.method === 'editMessageText').body;
-    assert.ok(keys(second).includes('L:0') && keys(second).includes('L:80') && keys(second).includes('V:100040:40'), 'The next page is reachable');
-    calls.length = 0;
-    await press('L:9999');
-    const last = calls.find((call) => call.method === 'editMessageText').body;
-    assert.ok(last.text.startsWith('Кнопки: 121–150 из 150') && last.reply_markup.inline_keyboard.length === 31, 'An offset past the end lands on the last page');
-    calls.length = 0;
-    await press('V:100130:120');
-    assert.equal(data.has('ban:' + (await accountHash('100130'))), false, 'Unban from a later page works');
-    assert.ok(calls.find((call) => call.method === 'editMessageText').body.text.startsWith('Кнопки: 121–149 из 149'), 'and stays on that page');
+    const listed = calls.filter((call) => call.method === 'sendMessage');
+    assert.ok(listed.length === 1 && listed[0].body.text.includes('Баны и блокировки убраны') && !listed[0].body.reply_markup, 'The ban list is gone even with old records in storage');
     calls.length = 0;
     failKeyboard = true;
-    await say('/bans');
+    await press('V:100130:120');
     failKeyboard = false;
-    const sends = calls.filter((call) => call.method === 'sendMessage');
-    assert.ok(sends.length === 2 && !sends[1].body.reply_markup && sends[1].body.text.includes('Забаненные аккаунты'), 'If Telegram refuses the keyboard, the list still arrives as text');
+    assert.equal(calls.filter((call) => call.method !== 'answerCallbackQuery').length, 0, 'An old unban button edits nothing');
+    const banned = await worker.fetch(new Request('https://relay.example/stats/status', { method: 'POST', body: JSON.stringify({ id: 'install-0001', accounts: [await accountHash('100007')] }) }), env);
+    assert.equal((await banned.json()).banned, false, 'Everyone banned before is answered as not banned at once');
+    const cron = await worker.fetch(new Request('https://relay.example/__cron', { method: 'POST', headers: { 'x-cron': 'secret-token' } }), env);
+    assert.equal(cron.status, 200);
+    assert.equal([...data.keys()].filter((key) => key.startsWith('ban:') || key.startsWith('warn:')).length, 0, 'The scheduled run erases all 300 old records');
 
-    calls.length = 0;
-    await press('B:aaaaaaaaaaaa:custom');
-    assert.ok(calls.some((call) => call.method === 'sendMessage' && call.body.text.startsWith('Напиши причину')));
+    data.set('pend', { data: 'MR:aaaaaaaaaaaa:custom', chat: 1272887902, message: 7, time: Date.now() });
     calls.length = 0;
     await say('he sells fake gifts');
     const failed = calls.filter((call) => call.method === 'sendMessage').at(-1).body.text;
-    assert.ok(failed.includes('Жалоба не найдена') && !failed.includes('Готово') && !failed.includes('⛔'), 'A custom-reason ban that did not happen is not reported as done: ' + failed);
-    calls.length = 0;
-    await press('Z:424242:custom');
-    calls.length = 0;
-    await say('he sells fake gifts');
-    const done = calls.filter((call) => call.method === 'sendMessage').at(-1).body.text;
-    assert.ok(done.startsWith('⛔ Забанен') && done.includes('Причина: he sells fake gifts'), 'A successful one says what happened: ' + done);
+    assert.ok(failed.startsWith('Маркетплейс недоступен') && failed.includes('Причина: he sells fake gifts') && !failed.includes('Готово'), 'A custom-reason action that did not happen is not reported as done: ' + failed);
+    assert.equal(data.has('pend'), false, 'The pending question is used once');
   } finally {
     globalThis.fetch = real;
   }

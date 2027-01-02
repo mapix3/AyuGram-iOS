@@ -34,18 +34,16 @@ public struct AyuGramSigningInfo: Equatable {
     }
 }
 
-public struct AyuGramBlockRules: Equatable {
-    public var teams: Set<String> = []
-    public var builds: Set<Int> = []
-    public var modified = false
+public struct AyuGramReleaseRules: Equatable {
+    public var retiredBuilds: Set<Int> = []
     public var message: String?
     public var publishedBuild: Int?
     public var testers: Set<Int64> = []
 
     public init() {}
 
-    public static func parse(_ data: Data) -> AyuGramBlockRules {
-        var rules = AyuGramBlockRules()
+    public static func parse(_ data: Data) -> AyuGramReleaseRules {
+        var rules = AyuGramReleaseRules()
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return rules
         }
@@ -69,11 +67,8 @@ public struct AyuGramBlockRules: Equatable {
                 return nil
             })
         }
-        if let teams = block["teams"] as? [String] {
-            rules.teams = Set(teams.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty })
-        }
         if let builds = block["builds"] as? [Any] {
-            rules.builds = Set(builds.compactMap { item -> Int? in
+            rules.retiredBuilds = Set(builds.compactMap { item -> Int? in
                 if let number = item as? Int {
                     return number
                 }
@@ -83,21 +78,14 @@ public struct AyuGramBlockRules: Equatable {
                 return nil
             })
         }
-        rules.modified = (block["modified"] as? Bool) ?? false
         if let message = block["message"] as? String, !message.isEmpty {
             rules.message = String(message.prefix(1000))
         }
         return rules
     }
 
-    public func matches(teamId: String, build: Int, status: AyuGramBuildStatus) -> Bool {
-        if !teamId.isEmpty && self.teams.contains(teamId.uppercased()) {
-            return true
-        }
-        if self.builds.contains(build) {
-            return true
-        }
-        return self.modified && status == .modified
+    public func retires(build: Int) -> Bool {
+        return self.retiredBuilds.contains(build)
     }
 }
 
@@ -161,30 +149,18 @@ public final class AyuGramSecurity {
     public static let didChange = Notification.Name("AyuGram.Security.didChange")
     public static let releaseURL = "https://github.com/mapix3/AyuGram-iOS/releases/download/build-"
 
-    public static let officialRepository = "mapix3/AyuGram-iOS"
-
     public let signing: AyuGramSigningInfo
     public let origin: AyuGramOrigin?
 
     private let lock = NSLock()
-    private var currentVariant = "standard"
-    private let flagsKey = "ayugram.stats.flags"
-    private let banReasonKey = "ayugram.moderation.reason"
-    private let blockReasonKey = "ayugram.stats.note"
     private var currentStatus: AyuGramBuildStatus = .checking
-    private var rules = AyuGramBlockRules()
+    private var rules = AyuGramReleaseRules()
     private var started = false
     private var watchdogArmed = false
     private let statsMarkerKey = "ayugram.stats.last"
     private let installIdKey = "ayugram.stats.id"
     private let accountsKey = "ayugram.stats.accounts"
-    private let banKey = "ayugram.moderation.banned"
-    private let banVerifiedKey = "ayugram.moderation.banverified"
-    private let blockVerifiedKey = "ayugram.moderation.blockverified"
-    private let modTsKey = "ayugram.moderation.ts"
-    private let warningSeenKey = "ayugram.moderation.warning"
-    private var lastModerationCheck: Date?
-    private var currentWarning: String?
+    private let retiredKeys = ["ayugram.stats.flags", "ayugram.stats.note", "ayugram.moderation.banned", "ayugram.moderation.reason", "ayugram.moderation.banverified", "ayugram.moderation.blockverified", "ayugram.moderation.ts", "ayugram.moderation.warning"]
 
     private init() {
         self.signing = AyuGramSecurity.readSigning()
@@ -205,27 +181,6 @@ public final class AyuGramSecurity {
         }
         let digest = SHA256.hash(data: Data("ayugram-sig|\(value)".utf8))
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(32))
-    }
-
-    public static func copyKind(origin: AyuGramOrigin?, status: AyuGramBuildStatus, signing: AyuGramSigningInfo) -> String? {
-        if origin?.repository != AyuGramSecurity.officialRepository {
-            return "fork"
-        }
-        if status == .modified {
-            return "modified"
-        }
-        let distributing: Set<AyuGramInstallSource> = [.enterprise, .testflight, .appstore]
-        if distributing.contains(signing.source) || signing.devices > 3 {
-            return "distributor"
-        }
-        return nil
-    }
-
-    public var isOfficialBundle: Bool {
-        guard let expected = self.origin?.bundle, !expected.isEmpty else {
-            return false
-        }
-        return AyuGramSecurity.signature(Bundle.main.bundleIdentifier ?? "") == expected
     }
 
     public var status: AyuGramBuildStatus {
@@ -259,10 +214,10 @@ public final class AyuGramSecurity {
         })
     }
 
-    public var isBlocked: Bool {
+    public var isRetired: Bool {
         self.lock.lock()
         defer { self.lock.unlock() }
-        return self.rules.matches(teamId: self.signing.teamId, build: self.build, status: self.currentStatus) || UserDefaults.standard.bool(forKey: self.banKey) || UserDefaults.standard.bool(forKey: self.flagsKey)
+        return self.rules.retires(build: self.build)
     }
 
     private let publishedBuildKey = "ayugram.release.published"
@@ -280,45 +235,6 @@ public final class AyuGramSecurity {
         var allowed: [Int64] = [1272887902, 8914323197]
         allowed.append(contentsOf: (UserDefaults.standard.array(forKey: self.testersKey) as? [NSNumber] ?? []).map { $0.int64Value })
         return !allowed.contains(where: { hashes.contains(AyuGramSecurity.accountHash($0)) })
-    }
-
-    public var isBanned: Bool {
-        return UserDefaults.standard.bool(forKey: self.banKey)
-    }
-
-    public static let moderationPublicKey: [UInt8] = [65, 233, 236, 154, 181, 70, 184, 86, 220, 26, 24, 9, 43, 62, 1, 212, 18, 138, 78, 120, 115, 95, 11, 22, 31, 63, 184, 70, 121, 188, 94, 143]
-
-    public static let reasonCodes: Set<String> = ["scam", "resale", "abuse", "testflight", "modified", "fork"]
-
-    public static func reasonText(_ value: String?) -> String? {
-        guard let value else {
-            return nil
-        }
-        let cleaned = value.components(separatedBy: .whitespacesAndNewlines).filter({ !$0.isEmpty }).joined(separator: " ")
-        guard !cleaned.isEmpty, cleaned != "other", cleaned != "custom" else {
-            return nil
-        }
-        return String(cleaned.prefix(200))
-    }
-
-    public var banReason: String? {
-        guard self.isBanned else {
-            return nil
-        }
-        return AyuGramSecurity.reasonText(UserDefaults.standard.string(forKey: self.banReasonKey))
-    }
-
-    public var blockReason: String? {
-        guard UserDefaults.standard.bool(forKey: self.flagsKey) else {
-            return nil
-        }
-        return AyuGramSecurity.reasonText(UserDefaults.standard.string(forKey: self.blockReasonKey))
-    }
-
-    public var pendingWarning: String? {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return self.currentWarning
     }
 
     public static func accountHash(_ id: Int64) -> String {
@@ -343,152 +259,7 @@ public final class AyuGramSecurity {
         UserDefaults.standard.set(Array(hashes.suffix(8)), forKey: self.accountsKey)
     }
 
-    public func acknowledgeWarning() {
-        self.lock.lock()
-        let warning = self.currentWarning
-        self.currentWarning = nil
-        self.lock.unlock()
-        if let warning {
-            UserDefaults.standard.set(warning, forKey: self.warningSeenKey)
-        }
-    }
-
-    private func checkPayload() -> [String: Any] {
-        let status = self.status
-        var body: [String: Any] = ["id": self.installId, "accounts": self.accountHashes]
-        guard status != .checking else {
-            return body
-        }
-        self.lock.lock()
-        let variant = self.currentVariant
-        self.lock.unlock()
-        let bundle = Bundle.main.bundleIdentifier ?? ""
-        body["check"] = true
-        body["build"] = self.build
-        body["variant"] = variant
-        body["status"] = status.rawValue
-        body["source"] = self.signing.source.rawValue
-        body["devices"] = self.signing.devices
-        body["tsig"] = AyuGramSecurity.signature(self.signing.teamId.uppercased())
-        body["bsig"] = AyuGramSecurity.signature(bundle)
-        body["official"] = self.isOfficialBundle
-        body["repo"] = self.origin?.repository ?? ""
-        if AyuGramSecurity.copyKind(origin: self.origin, status: status, signing: self.signing) != nil {
-            let version = ProcessInfo.processInfo.operatingSystemVersion
-            body["commit"] = self.origin?.commit ?? ""
-            body["run"] = self.origin?.run ?? ""
-            body["platform"] = self.origin?.platform ?? ""
-            body["server"] = self.origin?.server ?? ""
-            body["plistBuild"] = self.plistBuild
-            body["team"] = self.signing.teamId
-            body["teamName"] = AyuGramSecurity.signature(self.signing.teamName)
-            body["cert"] = AyuGramSecurity.signature(self.signing.certificate)
-            body["profile"] = self.signing.profileName
-            body["bundle"] = bundle
-            body["os"] = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-            body["device"] = AyuGramSecurity.deviceModel
-        }
-        return body
-    }
-
-    private func moderationTrusted(object: [String: Any]) -> Bool {
-        guard let ts = object["ts"] as? Int, let signatureText = object["sig"] as? String, let signature = Data(base64Encoded: signatureText) else {
-            return false
-        }
-        let banned = (object["banned"] as? Bool) ?? false
-        let blocked = (object["blocked"] as? Bool) ?? false
-        let message = "ayugram-mod|\(self.installId)|\(banned ? 1 : 0)|\(blocked ? 1 : 0)|\(ts)"
-        guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: Data(AyuGramSecurity.moderationPublicKey)), key.isValidSignature(signature, for: Data(message.utf8)) else {
-            return false
-        }
-        guard ts > UserDefaults.standard.integer(forKey: self.modTsKey) else {
-            return false
-        }
-        UserDefaults.standard.set(ts, forKey: self.modTsKey)
-        return true
-    }
-
-    public func refreshModeration(force: Bool = false) {
-        guard AyuGramServer.isEnabled else {
-            return
-        }
-        self.lock.lock()
-        if !force, let last = self.lastModerationCheck, Date().timeIntervalSince(last) < 600.0 {
-            self.lock.unlock()
-            return
-        }
-        self.lastModerationCheck = Date()
-        self.lock.unlock()
-        guard let url = AyuGramServer.url("/stats/status"), let body = try? JSONSerialization.data(withJSONObject: self.checkPayload()) else {
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20.0)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-        let session = URLSession(configuration: .ephemeral)
-        session.dataTask(with: request, completionHandler: { data, response, error in
-            session.finishTasksAndInvalidate()
-            guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return
-            }
-            let trusted = self.moderationTrusted(object: object)
-            let banned = (object["banned"] as? Bool) ?? false
-            var changed = false
-            if banned {
-                if !UserDefaults.standard.bool(forKey: self.banKey) {
-                    changed = true
-                }
-                UserDefaults.standard.set(true, forKey: self.banKey)
-                if trusted {
-                    UserDefaults.standard.set(true, forKey: self.banVerifiedKey)
-                }
-            } else if trusted || !UserDefaults.standard.bool(forKey: self.banVerifiedKey) {
-                if UserDefaults.standard.bool(forKey: self.banKey) {
-                    changed = true
-                }
-                UserDefaults.standard.set(false, forKey: self.banKey)
-                UserDefaults.standard.set(false, forKey: self.banVerifiedKey)
-            }
-            if let blocked = object["blocked"] as? Bool {
-                if blocked {
-                    if UserDefaults.standard.bool(forKey: self.flagsKey) != blocked {
-                        changed = true
-                    }
-                    UserDefaults.standard.set(true, forKey: self.flagsKey)
-                    if trusted {
-                        UserDefaults.standard.set(true, forKey: self.blockVerifiedKey)
-                    }
-                } else if trusted || !UserDefaults.standard.bool(forKey: self.blockVerifiedKey) {
-                    if UserDefaults.standard.bool(forKey: self.flagsKey) {
-                        changed = true
-                    }
-                    UserDefaults.standard.set(false, forKey: self.flagsKey)
-                    UserDefaults.standard.set(false, forKey: self.blockVerifiedKey)
-                }
-            }
-            for (field, key) in [("banReason", self.banReasonKey), ("blockReason", self.blockReasonKey)] {
-                let reason = object[field] as? String
-                if UserDefaults.standard.string(forKey: key) != reason {
-                    changed = true
-                    UserDefaults.standard.set(reason, forKey: key)
-                }
-            }
-            if let warning = object["warning"] as? String, !warning.isEmpty, warning != UserDefaults.standard.string(forKey: self.warningSeenKey) {
-                self.lock.lock()
-                if self.currentWarning != warning {
-                    self.currentWarning = warning
-                    changed = true
-                }
-                self.lock.unlock()
-            }
-            if changed {
-                self.notify()
-            }
-        }).resume()
-    }
-
-    public var blockMessage: String? {
+    public var retiredMessage: String? {
         self.lock.lock()
         defer { self.lock.unlock() }
         return self.rules.message
@@ -504,7 +275,7 @@ public final class AyuGramSecurity {
     }
 
     public func applyManifest(_ data: Data) {
-        let parsed = AyuGramBlockRules.parse(data)
+        let parsed = AyuGramReleaseRules.parse(data)
         let wasLocked = self.isPrereleaseLocked
         if let published = parsed.publishedBuild {
             UserDefaults.standard.set(published, forKey: self.publishedBuildKey)
@@ -527,14 +298,15 @@ public final class AyuGramSecurity {
             return
         }
         self.started = true
-        self.currentVariant = variant
         self.lock.unlock()
+        for key in self.retiredKeys {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         let variants = variant == "custom" ? ["custom", "standard"] : ["standard", "custom"]
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3.0, execute: {
             let local = AyuGramSecurity.localFingerprint()
             self.verify(local: local, variants: variants, completion: { status in
                 self.setStatus(status)
-                self.refreshModeration(force: true)
                 if statsEnabled() {
                     self.sendStats(variant: variant)
                 }

@@ -18,8 +18,6 @@ var ayuGramVariant: String {
 }
 
 private var ayuGramSecurityObserver: NSObjectProtocol?
-private var ayuGramActiveObserver: NSObjectProtocol?
-private var ayuGramWarningPresented = false
 
 func ayuGramStartSecurity(context: AccountContext) {
     AyuGramUpdates.manifestObserver = { data in
@@ -33,14 +31,7 @@ func ayuGramStartSecurity(context: AccountContext) {
             return
         }
         ayuGramPresentPrereleaseIfNeeded()
-        ayuGramPresentBlockIfNeeded(context: context)
-        ayuGramPresentWarningIfNeeded(context: context)
-    })
-    if let observer = ayuGramActiveObserver {
-        NotificationCenter.default.removeObserver(observer)
-    }
-    ayuGramActiveObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: { _ in
-        AyuGramSecurity.shared.refreshModeration()
+        ayuGramPresentRetiredIfNeeded(context: context)
     })
     AyuGramSecurity.shared.noteAccount(context.account.peerId.id._internalGetInt64Value())
     ayuGramAccountsDisposable?.dispose()
@@ -52,13 +43,11 @@ func ayuGramStartSecurity(context: AccountContext) {
         }
         ayuGramPresentPrereleaseIfNeeded()
     })
-    AyuGramSecurity.shared.refreshModeration()
     AyuGramSecurity.shared.start(variant: ayuGramVariant, statsEnabled: {
         return AyuGramSettings.shared.extra.anonymousStats
     })
     ayuGramPresentPrereleaseIfNeeded()
-    ayuGramPresentBlockIfNeeded(context: context)
-    ayuGramPresentWarningIfNeeded(context: context)
+    ayuGramPresentRetiredIfNeeded(context: context)
     ayuGramPresentVulnerableNoticeIfNeeded(context: context)
     AyuGramSessionGuard.shared.start(context: context)
 }
@@ -350,11 +339,7 @@ func ayuGramScamReportPrompt(context: AccountContext, completion: @escaping () -
     })
 }
 
-private func ayuGramReasonText(_ reason: String, _ locale: String) -> String {
-    return AyuGramSecurity.reasonCodes.contains(reason) ? i18n("Ayu.Reason." + reason, locale) : reason
-}
-
-private final class AyuGramBlockScreenController: UIViewController {
+private final class AyuGramRetiredScreenController: UIViewController {
     struct Action {
         let title: String
         let primary: Bool
@@ -463,18 +448,17 @@ private final class AyuGramBlockScreenController: UIViewController {
     }
 }
 
-private var ayuGramBlockWindow: UIWindow?
-private var ayuGramBlockKind: Bool?
-private var ayuGramBlockAllowed = Set<EnginePeer.Id>()
-private var ayuGramBlockAway = false
-private var ayuGramBlockArrived = false
-private var ayuGramBlockDeadline: Double = 0.0
-private var ayuGramBlockTimer: SwiftSignalKit.Timer?
-private var ayuGramBlockResolve: Disposable?
-private let ayuGramBlockDeveloperUsername = "distressedx2x"
-private let ayuGramBlockChannelUsername = "ayugramiosupdates"
+private var ayuGramRetiredWindow: UIWindow?
+private var ayuGramRetiredAllowed = Set<EnginePeer.Id>()
+private var ayuGramRetiredAway = false
+private var ayuGramRetiredArrived = false
+private var ayuGramRetiredDeadline: Double = 0.0
+private var ayuGramRetiredTimer: SwiftSignalKit.Timer?
+private var ayuGramRetiredResolve: Disposable?
+private let ayuGramRetiredDeveloperUsername = "distressedx2x"
+private let ayuGramRetiredChannelUsername = "ayugramiosupdates"
 
-private func ayuGramBlockFocusMainWindow(except window: UIWindow) {
+private func ayuGramRetiredFocusMainWindow(except window: UIWindow) {
     guard let scene = window.windowScene else {
         return
     }
@@ -483,37 +467,36 @@ private func ayuGramBlockFocusMainWindow(except window: UIWindow) {
     }
 }
 
-private func ayuGramBlockDismiss() {
-    ayuGramBlockTimer?.invalidate()
-    ayuGramBlockTimer = nil
-    ayuGramBlockResolve?.dispose()
-    ayuGramBlockResolve = nil
-    ayuGramBlockAway = false
-    ayuGramBlockArrived = false
-    if let window = ayuGramBlockWindow {
+private func ayuGramRetiredDismiss() {
+    ayuGramRetiredTimer?.invalidate()
+    ayuGramRetiredTimer = nil
+    ayuGramRetiredResolve?.dispose()
+    ayuGramRetiredResolve = nil
+    ayuGramRetiredAway = false
+    ayuGramRetiredArrived = false
+    if let window = ayuGramRetiredWindow {
         window.isHidden = true
-        ayuGramBlockFocusMainWindow(except: window)
+        ayuGramRetiredFocusMainWindow(except: window)
     }
-    ayuGramBlockWindow = nil
-    ayuGramBlockKind = nil
+    ayuGramRetiredWindow = nil
 }
 
-private func ayuGramBlockReturn() {
-    ayuGramBlockTimer?.invalidate()
-    ayuGramBlockTimer = nil
-    ayuGramBlockResolve?.dispose()
-    ayuGramBlockResolve = nil
-    ayuGramBlockAway = false
-    ayuGramBlockArrived = false
-    guard AyuGramSecurity.shared.isBlocked, let window = ayuGramBlockWindow else {
-        ayuGramBlockDismiss()
+private func ayuGramRetiredReturn() {
+    ayuGramRetiredTimer?.invalidate()
+    ayuGramRetiredTimer = nil
+    ayuGramRetiredResolve?.dispose()
+    ayuGramRetiredResolve = nil
+    ayuGramRetiredAway = false
+    ayuGramRetiredArrived = false
+    guard AyuGramSecurity.shared.isRetired, let window = ayuGramRetiredWindow else {
+        ayuGramRetiredDismiss()
         return
     }
     window.isHidden = false
     window.makeKeyAndVisible()
 }
 
-private func ayuGramBlockTopChatPeer(context: AccountContext) -> EnginePeer.Id? {
+private func ayuGramRetiredTopChatPeer(context: AccountContext) -> EnginePeer.Id? {
     guard let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController else {
         return nil
     }
@@ -523,41 +506,41 @@ private func ayuGramBlockTopChatPeer(context: AccountContext) -> EnginePeer.Id? 
     return chat.chatLocation.peerId
 }
 
-private func ayuGramBlockWatch(context: AccountContext) {
-    ayuGramBlockTimer?.invalidate()
+private func ayuGramRetiredWatch(context: AccountContext) {
+    ayuGramRetiredTimer?.invalidate()
     let timer = SwiftSignalKit.Timer(timeout: 0.4, repeat: true, completion: { [weak context] in
-        guard let context, ayuGramBlockAway else {
-            ayuGramBlockReturn()
+        guard let context, ayuGramRetiredAway else {
+            ayuGramRetiredReturn()
             return
         }
-        if !AyuGramSecurity.shared.isBlocked {
-            ayuGramBlockDismiss()
+        if !AyuGramSecurity.shared.isRetired {
+            ayuGramRetiredDismiss()
             return
         }
-        if let peerId = ayuGramBlockTopChatPeer(context: context), ayuGramBlockAllowed.contains(peerId) {
-            ayuGramBlockArrived = true
+        if let peerId = ayuGramRetiredTopChatPeer(context: context), ayuGramRetiredAllowed.contains(peerId) {
+            ayuGramRetiredArrived = true
             return
         }
-        if ayuGramBlockArrived || CFAbsoluteTimeGetCurrent() > ayuGramBlockDeadline {
-            ayuGramBlockReturn()
+        if ayuGramRetiredArrived || CFAbsoluteTimeGetCurrent() > ayuGramRetiredDeadline {
+            ayuGramRetiredReturn()
         }
     }, queue: Queue.mainQueue())
-    ayuGramBlockTimer = timer
+    ayuGramRetiredTimer = timer
     timer.start()
 }
 
-private func ayuGramBlockOpenChat(context: AccountContext, username: String) {
-    guard let window = ayuGramBlockWindow, !ayuGramBlockAway else {
+private func ayuGramRetiredOpenChat(context: AccountContext, username: String) {
+    guard let window = ayuGramRetiredWindow, !ayuGramRetiredAway else {
         return
     }
-    ayuGramBlockAway = true
-    ayuGramBlockArrived = false
-    ayuGramBlockDeadline = CFAbsoluteTimeGetCurrent() + 10.0
+    ayuGramRetiredAway = true
+    ayuGramRetiredArrived = false
+    ayuGramRetiredDeadline = CFAbsoluteTimeGetCurrent() + 10.0
     window.isHidden = true
-    ayuGramBlockFocusMainWindow(except: window)
-    ayuGramBlockWatch(context: context)
-    ayuGramBlockResolve?.dispose()
-    ayuGramBlockResolve = (context.engine.peers.resolvePeerByName(name: username, referrer: nil)
+    ayuGramRetiredFocusMainWindow(except: window)
+    ayuGramRetiredWatch(context: context)
+    ayuGramRetiredResolve?.dispose()
+    ayuGramRetiredResolve = (context.engine.peers.resolvePeerByName(name: username, referrer: nil)
     |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
         if case let .result(peer) = result {
             return .single(peer)
@@ -567,101 +550,55 @@ private func ayuGramBlockOpenChat(context: AccountContext, username: String) {
     |> take(1)
     |> timeout(8.0, queue: .mainQueue(), alternate: .single(nil))
     |> deliverOnMainQueue).startStrict(next: { [weak context] peer in
-        guard let context, ayuGramBlockAway else {
+        guard let context, ayuGramRetiredAway else {
             return
         }
         guard let peer, let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController else {
-            ayuGramBlockReturn()
+            ayuGramRetiredReturn()
             return
         }
-        ayuGramBlockAllowed.insert(peer.id)
-        ayuGramBlockDeadline = CFAbsoluteTimeGetCurrent() + 4.0
+        ayuGramRetiredAllowed.insert(peer.id)
+        ayuGramRetiredDeadline = CFAbsoluteTimeGetCurrent() + 4.0
         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), forceOpenChat: true))
     })
 }
 
-func ayuGramPresentBlockIfNeeded(context: AccountContext) {
-    guard AyuGramSecurity.shared.isBlocked else {
-        ayuGramBlockDismiss()
+func ayuGramPresentRetiredIfNeeded(context: AccountContext) {
+    guard AyuGramSecurity.shared.isRetired else {
+        ayuGramRetiredDismiss()
         return
     }
-    let banned = AyuGramSecurity.shared.isBanned
-    if ayuGramBlockWindow != nil && ayuGramBlockKind == banned {
+    if ayuGramRetiredWindow != nil {
         return
     }
-    ayuGramBlockAllowed.insert(EnginePeer.Id(AyuGramUpdates.developerId))
+    ayuGramRetiredAllowed.insert(EnginePeer.Id(AyuGramUpdates.developerId))
     let data = context.sharedContext.currentPresentationData.with { $0 }
     let locale = data.strings.baseLanguageCode
-    let title: String
-    var text: String
-    if banned {
-        title = i18n("Ayu.BannedTitle", locale)
-        text = i18n("Ayu.BannedText", locale)
-        if let reason = AyuGramSecurity.shared.banReason {
-            text = i18n("Ayu.BannedTextReason", locale) + "\n\n" + i18n("Ayu.Reason", locale, ayuGramReasonText(reason, locale))
-        }
-    } else {
-        title = i18n("Ayu.ScamTitle", locale)
-        text = AyuGramSecurity.shared.blockMessage ?? i18n("Ayu.ScamText", locale)
-        if let reason = AyuGramSecurity.shared.blockReason {
-            text += "\n\n" + i18n("Ayu.Reason", locale, ayuGramReasonText(reason, locale))
-        }
-    }
-    var actions: [AyuGramBlockScreenController.Action] = [
-        AyuGramBlockScreenController.Action(title: i18n("Ayu.ScamChannel", locale), primary: true, handler: { [weak context] in
+    let title = i18n("Ayu.Outdated.Title", locale)
+    let text = AyuGramSecurity.shared.retiredMessage ?? i18n("Ayu.Outdated.Text", locale)
+    let actions: [AyuGramRetiredScreenController.Action] = [
+        AyuGramRetiredScreenController.Action(title: i18n("Ayu.ScamChannel", locale), primary: true, handler: { [weak context] in
             guard let context else {
                 return
             }
-            ayuGramBlockOpenChat(context: context, username: ayuGramBlockChannelUsername)
+            ayuGramRetiredOpenChat(context: context, username: ayuGramRetiredChannelUsername)
         }),
-        AyuGramBlockScreenController.Action(title: i18n("Ayu.Block.Developer", locale), primary: false, handler: { [weak context] in
+        AyuGramRetiredScreenController.Action(title: i18n("Ayu.Block.Developer", locale), primary: false, handler: { [weak context] in
             guard let context else {
                 return
             }
-            ayuGramBlockOpenChat(context: context, username: ayuGramBlockDeveloperUsername)
+            ayuGramRetiredOpenChat(context: context, username: ayuGramRetiredDeveloperUsername)
         })
     ]
-    if !banned {
-        actions.append(AyuGramBlockScreenController.Action(title: i18n("Ayu.ReportScam", locale), primary: false, handler: { [weak context] in
-            guard let context, let window = ayuGramBlockWindow, !ayuGramBlockAway else {
-                return
-            }
-            ayuGramBlockAway = true
-            window.isHidden = true
-            ayuGramBlockFocusMainWindow(except: window)
-            context.sharedContext.mainWindow?.present(ayuGramScamReportPrompt(context: context, completion: {
-                ayuGramBlockReturn()
-            }), on: .root)
-        }))
-    }
-    let window = ayuGramBlockWindow ?? UIWindow(frame: UIScreen.main.bounds)
-    if window.windowScene == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
         window.windowScene = scene
     }
     window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.alert.rawValue + 1.5)
     window.backgroundColor = .black
-    window.rootViewController = AyuGramBlockScreenController(title: title, text: text, actions: actions)
-    ayuGramBlockWindow = window
-    ayuGramBlockKind = banned
-    if !ayuGramBlockAway {
-        window.makeKeyAndVisible()
-    }
-}
-
-func ayuGramPresentWarningIfNeeded(context: AccountContext) {
-    guard AyuGramSecurity.shared.pendingWarning != nil, !AyuGramSecurity.shared.isBlocked, !ayuGramWarningPresented else {
-        return
-    }
-    ayuGramWarningPresented = true
-    let data = context.sharedContext.currentPresentationData.with { $0 }
-    let locale = data.strings.baseLanguageCode
-    let alert = textAlertController(context: context, title: i18n("Ayu.WarnTitle", locale), text: i18n("Ayu.WarnText", locale), actions: [
-        TextAlertAction(type: .defaultAction, title: i18n("Ayu.WarnOk", locale), action: {
-            AyuGramSecurity.shared.acknowledgeWarning()
-            ayuGramWarningPresented = false
-        })
-    ], actionLayout: .vertical, dismissOnOutsideTap: false)
-    context.sharedContext.mainWindow?.present(alert, on: .root)
+    window.rootViewController = AyuGramRetiredScreenController(title: title, text: text, actions: actions)
+    ayuGramRetiredWindow = window
+    window.makeKeyAndVisible()
 }
 
 struct AyuGramAttachment {

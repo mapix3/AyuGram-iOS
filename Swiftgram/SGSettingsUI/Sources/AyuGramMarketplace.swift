@@ -820,7 +820,7 @@ private func ayuMarketErrorText(_ status: Int, _ object: [String: Any], locale: 
     if status == 0 {
         return i18n(AyuGramServer.isEnabled ? "Ayu.Market.Error.Network" : "Ayu.Server.Needed", locale)
     }
-    let known = ["unverified", "media_required", "slug_taken", "version_not_newer", "rate_limited", "bad_plugin", "bad_plugin_id", "file_too_large", "media_too_large", "too_many_media", "bad_description", "bad_name", "author_blocked", "plugin_blocked", "too_many_plugins", "unsupported_media", "bad_media", "storage_full", "banned", "too_large"]
+    let known = ["unverified", "media_required", "slug_taken", "version_not_newer", "rate_limited", "bad_plugin", "bad_plugin_id", "file_too_large", "media_too_large", "too_many_media", "bad_description", "bad_name", "author_blocked", "plugin_blocked", "too_many_plugins", "unsupported_media", "bad_media", "storage_full", "too_large"]
     if known.contains(code) {
         if code == "version_not_newer", let current = object["current"] as? String {
             return i18n("Ayu.Market.Error.version_not_newer", locale) + " (" + current + ")"

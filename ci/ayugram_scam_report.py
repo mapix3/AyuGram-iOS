@@ -49,8 +49,6 @@ def render(summary):
     else:
         lines.append('None so far.')
     lines.append('')
-    lines.append('Copies and forks reach the bot with a block button.')
-    lines.append('')
     lines.append('## Reports from users (%d)' % len(summary['reports']))
     lines.append('')
     for report in summary['reports']:

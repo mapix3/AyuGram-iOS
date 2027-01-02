@@ -763,7 +763,6 @@ public enum AyuGramProfileError: Error, Equatable {
     case unavailable
     case locked
     case unverified
-    case banned
     case blocked
     case rateLimited
     case tooLarge
@@ -1673,8 +1672,6 @@ public final class AyuGramProfileRelay {
             return .unsupported
         case 403:
             switch code {
-            case "banned":
-                return .banned
             case "blocked":
                 return .blocked
             case "unverified":

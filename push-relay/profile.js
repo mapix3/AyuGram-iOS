@@ -1,6 +1,6 @@
 import { sharedCache } from './memcache.js';
 import { accountId, lockOf } from './badges.js';
-import { ipTag, sameToken, statsStub } from './stats.js';
+import { ipTag, sameToken } from './stats.js';
 
 export const PROFILE_LIMITS = { nfts: 30, pinned: 6, usernames: 10, numbers: 1, holders: 100, body: 16384, photo: 1572864, video: 20971520, ids: 50, stickers: 6, sticker: 8388608, bio: 600 };
 
@@ -1685,18 +1685,6 @@ async function identify(request, env) {
   const lock = await lockOf(request.headers.get('x-ayugram-secret') || '');
   if (!id || !lock) {
     return { error: fail('bad_auth', 401) };
-  }
-  let guard = { banned: false };
-  const stats = statsStub(env);
-  if (stats) {
-    const response = await stats.fetch('https://stats.ayugram.invalid/profile-guard', { method: 'POST', body: JSON.stringify({ id }) }).catch(() => null);
-    if (!response || !response.ok) {
-      return { error: fail('unavailable', 503) };
-    }
-    guard = await response.json();
-  }
-  if (guard.banned) {
-    return { error: fail('banned', 403) };
   }
   const ip = network(request.headers.get('cf-connecting-ip') || '');
   const wide = wideNetwork(ip);

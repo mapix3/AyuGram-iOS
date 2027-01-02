@@ -352,7 +352,7 @@ public func ayuGramProfileErrorText(_ error: AyuGramProfileError, locale: String
         return i18n("Ayu.ProfileExtras.Error.Locked", locale)
     case .unverified:
         return i18n("Ayu.ProfileExtras.Error.Unverified", locale)
-    case .banned, .blocked:
+    case .blocked:
         return i18n("Ayu.ProfileExtras.Error.Banned", locale)
     case .rateLimited:
         return i18n("Ayu.ProfileExtras.Error.RateLimited", locale)

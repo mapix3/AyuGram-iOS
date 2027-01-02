@@ -6,20 +6,17 @@ struct SecurityTests {
     static func data(_ json: String) -> Data { json.data(using: .utf8)! }
 
     static func main() {
-        let rules = AyuGramBlockRules.parse(data(#"{"build": 1, "block": {"teams": ["scam123456", " "], "builds": [207301, "207401"], "modified": true, "message": "Scam"}}"#))
-        expect(rules.teams == ["SCAM123456"], "Team IDs are compared case-insensitively")
-        expect(rules.builds == [207301, 207401], "Builds may be numbers or strings")
-        expect(rules.message == "Scam", "A custom message is kept")
-        expect(rules.matches(teamId: "Scam123456", build: 1, status: .official), "A blocked team is blocked")
-        expect(rules.matches(teamId: "", build: 207401, status: .official), "A blocked build is blocked")
-        expect(rules.matches(teamId: "OWN1234567", build: 1, status: .modified), "Modified builds are blocked when asked")
-        expect(!rules.matches(teamId: "OWN1234567", build: 1, status: .unknown), "An unverified build is not blocked")
-        let bare = AyuGramBlockRules.parse(data(#"{"build": 1}"#))
-        expect(bare.teams.isEmpty && bare.builds.isEmpty && !bare.modified && bare.message == nil && bare.testers.isEmpty, "No block list blocks nothing")
-        expect(bare.publishedBuild == 1 && !bare.matches(teamId: "", build: 2, status: .official), "The published build is read without blocking anything")
-        let testers = AyuGramBlockRules.parse(data(#"{"build": "216601", "block": {"testers": [8914323197, "123", "x"]}}"#))
+        let rules = AyuGramReleaseRules.parse(data(#"{"build": 1, "block": {"teams": ["scam123456", " "], "builds": [207301, "207401"], "modified": true, "message": "Old"}}"#))
+        expect(rules.retiredBuilds == [207301, 207401], "Retired builds may be numbers or strings")
+        expect(rules.message == "Old", "A custom message is kept")
+        expect(rules.retires(build: 207401), "A retired build is retired")
+        expect(!rules.retires(build: 1), "A team or a modified flag in the manifest retires nothing")
+        let bare = AyuGramReleaseRules.parse(data(#"{"build": 1}"#))
+        expect(bare.retiredBuilds.isEmpty && bare.message == nil && bare.testers.isEmpty, "No list retires nothing")
+        expect(bare.publishedBuild == 1 && !bare.retires(build: 2), "The published build is read without retiring anything")
+        let testers = AyuGramReleaseRules.parse(data(#"{"build": "216601", "block": {"testers": [8914323197, "123", "x"]}}"#))
         expect(testers.publishedBuild == 216601 && testers.testers == [8914323197, 123], "Published build and tester ids accept numbers and strings")
-        expect(!AyuGramBlockRules().matches(teamId: "", build: 0, status: .modified), "Modified builds are not blocked by default")
+        expect(!AyuGramReleaseRules().retires(build: 0), "Nothing is retired by default")
 
         let remote = ["Telegram": "aa", "Frameworks/TelegramUIFramework.framework/TelegramUIFramework": "bb", "Frameworks/libswiftCore.dylib": "cc"]
         expect(AyuGramSecurity.compare(local: ["Telegram": "aa", "Frameworks/TelegramUIFramework.framework/TelegramUIFramework": "bb"], remote: remote) == .official, "Matching code is official")
@@ -63,14 +60,6 @@ struct SecurityTests {
         expect(AyuGramOrigin.open([]) == nil, "No seal is no origin")
         expect(AyuGramSecurity.signature("org.example.app") == "7196821efee31af21d991a4edfb58722", "Signatures match the CI seal")
         expect(AyuGramSecurity.signature("") == "", "Nothing has no signature")
-        expect(AyuGramSecurity.copyKind(origin: nil, status: .official, signing: own) == "fork", "A build without our seal is a fork")
-        var foreign = origin!
-        foreign.repository = "scammer/AyuGram-iOS"
-        expect(AyuGramSecurity.copyKind(origin: foreign, status: .official, signing: own) == "fork", "Another repository is a fork")
-        expect(AyuGramSecurity.copyKind(origin: origin, status: .modified, signing: own) == "modified", "Changed code is a copy")
-        expect(AyuGramSecurity.copyKind(origin: origin, status: .official, signing: own) == nil, "Our build signed for yourself is fine")
-        expect(AyuGramSecurity.copyKind(origin: origin, status: .unknown, signing: AyuGramSigningInfo(teamId: "EVIL123456", teamName: "", certificate: "", profileName: "", source: .enterprise, devices: 0)) == "distributor", "Enterprise signing is a distributor")
-        expect(AyuGramSecurity.copyKind(origin: origin, status: .official, signing: paid) == "distributor", "Many devices is a distributor")
-        print("Security: block list, code fingerprints and anonymous signing info")
+        print("Security: retired builds, code fingerprints and anonymous signing info")
     }
 }
